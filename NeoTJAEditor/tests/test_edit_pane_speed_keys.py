@@ -49,12 +49,32 @@ class PaneKeyTests(unittest.TestCase):
         self.assertEqual(lane._playback_rate, SPEED_STEPS[max(0, i - 1)])
         self.assertIn("再生速度", lane._toast_text)
         lane.set_playback_rate(1.0)
-        lane._play_state = object()            # 演奏モード中は変えない
+        lane._play_state = object()            # 演奏モードでも z / c は効く
         try:
             lane.step_speed_key(-1)
         finally:
             lane._play_state = None
-        self.assertEqual(lane._playback_rate, 1.0)
+        self.assertEqual(lane._playback_rate, SPEED_STEPS[max(0, i - 1)])
+
+    def test_lane_z_c_work_while_playing_in_play_mode(self):
+        from PySide6.QtCore import Qt
+        from neotja.chart_preview_widget import (ChartPreviewWidget,
+                                                  SPEED_STEPS)
+        lane = ChartPreviewWidget()
+        self.addCleanup(lane.deleteLater)
+        lane.set_playback_rate(1.0)
+        i = SPEED_STEPS.index(1.0)
+        old_state = lane._state
+        lane._play_state = object()
+        lane._state = "playing"
+        try:
+            _key(lane, Qt.Key_Z)
+            self.assertEqual(lane._playback_rate, SPEED_STEPS[max(0, i - 1)])
+            _key(lane, Qt.Key_C)
+            self.assertEqual(lane._playback_rate, 1.0)
+        finally:
+            lane._play_state = None
+            lane._state = old_state
 
 
 class DockWiringTests(unittest.TestCase):

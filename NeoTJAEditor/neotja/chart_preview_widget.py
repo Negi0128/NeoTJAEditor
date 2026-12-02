@@ -2781,6 +2781,10 @@ class ChartPreviewWidget(QWidget):
             if key == Qt.Key_Space:
                 self.pause()    # 中断だけは残す(Enter は叩く手の近くで誤爆するので外した)
                 return
+            # z / c は打面(DFJK)ではないので、演奏中も再生速度を変える
+            # (利用者の指定 2026-12-02)。
+            if key in (Qt.Key_Z, Qt.Key_C) and key not in self._KEY_PADS:
+                self._step_speed(-1 if key == Qt.Key_Z else 1, toast=True)
             return
         # 再生/一時停止(f/j): 再生中なら一時停止、そうでなければ小節頭の少し前
         # からリード再生(リード中は開始位置より前の譜面/SEを隠す)。ドンの音。
@@ -2975,9 +2979,9 @@ class ChartPreviewWidget(QWidget):
     def step_speed_key(self, direction: int):
         """よそ(作譜ペイン)で押された z / c を、レーンで押したのと同じに扱う。
 
-        条件もレーンの keyPressEvent と同じ: 演奏モードのあいだは速度を
-        変えない(打面がすべてを持っていく)。いま何倍かはレーンに出す。"""
-        if self._play_state is not None or self._controls_locked:
+        z / c は打面(DFJK)ではないので、演奏モードでも変える
+        (利用者の指定 2026-12-02)。いま何倍かはレーンに出す。"""
+        if self._controls_locked:
             return
         self._step_speed(direction, toast=True)
 
