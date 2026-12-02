@@ -847,15 +847,19 @@ class MainWindow(QMainWindow):
         # 右が 1277 になり、再生画面が 99.8% の縮小表示に落ちていた。
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 0)
-        # どちらも畳ませない。0 幅まで畳むと取っ手が窓の端に貼り付いて、
-        # つかめず開けなくなる(利用者の報告 2026-10-17)。
-        splitter.setCollapsible(0, False)
-        splitter.setCollapsible(1, False)
+        # 左(TJA)は左端まで畳める(利用者の指定 2026-12-02)。以前は 0 幅で
+        # 取っ手が窓の端に貼り付いてつかめなかった(2026-10-17)ので、取っ手を
+        # 太め(6px)にして、畳んだあとも左端に細い取っ手が残るようにする。
+        # 右へ引けば開き直せる。右(再生画面)は畳ませない。
+        self.splitter = splitter
+        self._apply_splitter_rules()
+        splitter.splitterMoved.connect(self._on_splitter_moved)
         # 右下の設定欄(5 段。OFFSET と DEMOSTART が同じ段)の最小幅が
         # 1196 あるので、1400 幅の窓にも入るように左は 200 まで譲る。
         self.editor_container.setMinimumWidth(200)
         self.right_pane.setMinimumWidth(320)
         self.right_pane.resize_cb = self._fit_player_to_pane
+        self.right_pane.setFocusPolicy(Qt.ClickFocus)   # 畳んだときの焦点の逃がし先
         self.splitter = splitter   # 分割比の保存/復元に使う
         # 起動直後の画面(利用者の指定 2026-11-12)。何も開いていない間だけ
         # 分割画面の代わりに見せ、開いたら分割画面へ切り替える。メニューと
@@ -1114,6 +1118,23 @@ class MainWindow(QMainWindow):
         self._restore_from_player()
         self._show_start_screen()
         self._refresh_title()
+
+    def _apply_splitter_rules(self):
+        sp = self.splitter
+        sp.setHandleWidth(6)
+        sp.setCollapsible(0, True)
+        sp.setCollapsible(1, False)
+
+    def editor_collapsed(self):
+        """左の TJA を左端まで畳んでいるか。"""
+        sp = getattr(self, "splitter", None)
+        return sp is not None and sp.sizes()[0] == 0
+
+    def _on_splitter_moved(self, _pos=0, _index=0):
+        # 畳んだ TJA に入力の焦点が残ると、見えない所へ文字が入る。
+        # 右(再生画面側)へ移す。保存などの窓のショートカットはそのまま効く。
+        if self.editor_collapsed() and self.editor.hasFocus():
+            self.right_pane.setFocus(Qt.OtherFocusReason)
 
     def _fit_player_to_pane(self):
         """右ペインの幅と高さに合わせて再生画面の倍率を決める(原寸が上限)。
@@ -2593,6 +2614,9 @@ class MainWindow(QMainWindow):
             st = self.config_data.get("splitter_state_v15", "")
             if st and hasattr(self, "splitter"):
                 self.splitter.restoreState(QByteArray.fromBase64(st.encode("ascii")))
+                # restoreState は取っ手の太さ・畳めるかも書き戻すので、
+                # 古い保存(畳めなかった頃)から戻したときに合わせ直す。
+                self._apply_splitter_rules()
         except Exception:  # noqa: BLE001
             traceback.print_exc()
 
