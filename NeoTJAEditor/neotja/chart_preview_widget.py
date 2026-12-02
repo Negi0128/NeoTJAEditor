@@ -2288,10 +2288,12 @@ class ChartPreviewWidget(QWidget):
         except Exception:
             return None
 
-    #: 破裂音そのものの下げ幅。balloon.wav は振幅いっぱい(peak 1.00)まで
-    #: 入っているのに対し、打音は実測 peak 0.53 前後しかない。同じ音量設定で
-    #: 鳴らすと破裂音だけ倍近く大きく聞こえるので、打音の高さへ合わせる。
-    POP_BASE_GAIN = 0.55
+    #: 破裂音そのものの倍率。以前は 0.55 だったが、TNDE の Balloon.ogg から
+    #: 作った balloon.wav は実測 peak 1.00 / 頭100msの RMS 0.25 で、ドン
+    #: (peak 0.94 / RMS 0.41)より元から小さい。0.55 を掛けると RMS 0.14 で
+    #: ドンの約 1/3(-9dB)になり聞こえなかった(利用者の報告 2026-12-02)。
+    #: QSoundEffect は 1.0 を超えられないので 1.0(ドン比 -4dB、peak は同等)。
+    POP_BASE_GAIN = 1.0
 
     def set_pop_enabled(self, on: bool):
         """風船の音を鳴らすかどうか(打音の ON/OFF = F1 と連動)。
