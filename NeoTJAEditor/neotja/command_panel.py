@@ -169,16 +169,17 @@ class CommandPanel(QFrame):
         self.sp_bpm.setDecimals(3)
         self.sp_bpm.setRange(1.0, 9999.0)
         self.sp_bpm.setValue(120.0)
-        self.sp_bpm.setFixedWidth(158)
+        self.sp_bpm.setFixedWidth(174)
         # BPM の「!」は使い道が無いので出さない(利用者の指定 2026-10-31)。
         # 「追加」ボタンは戻す(利用者の報告 2026-11-13「BPM追加ボタンが右上の
         # パネルから消えちゃった」)。13.0.9 で欄をいじれば入る形にしたとき
         # ボタンごと外したが、それだと**いまと同じ BPM をもう一か所へ置く**
         # 手が無い。スクロールと同じく auto のままボタンも出す。
-        # 枠の中 216px に 158 + 4 + 52 でおさまる。
+        # 枠の中 216px を 174 + 4 + 38 で埋める。
         grid.addWidget(self._box("bpm", "BPM", [self.sp_bpm], "BPMCHANGE",
                                  lambda: self.sp_bpm.value(), auto=True,
-                                 mark=None, button=True),
+                                 mark=None, button=True,
+                                 btn_w=self.MEASURE_BTN_W),
                        0, 0)
 
         # --- 拍子記号 ---
@@ -211,12 +212,12 @@ class CommandPanel(QFrame):
         self.sp_hs.setRange(-100.0, 100.0)
         self.sp_hs.setSingleStep(0.05)
         self.sp_hs.setValue(1.0)
-        # 枠の中(216px)をちょうど埋める幅にする: 79 + 4 + 77 + 4 + 52。
+        # 枠の中(216px)をちょうど埋める幅にする: 86 + 4 + 84 + 4 + 38(「追加」は3つの枠で同じ幅)。
         # 「!」を外したあと 64/62/36 のままだったので、真ん中に 32px の
         # すき間が空いて「追加」だけ右へ浮いていた(利用者の報告
         # 2026-11-05「SCROLLパネル微妙にレイアウト崩れてる」)。
         # 枠の幅(BOX_W)を変えたら、ここも合わせて埋め直すこと。
-        self.sp_hs.setFixedWidth(79)
+        self.sp_hs.setFixedWidth(86)
         self.sp_hs.setToolTip("流れる速さの倍率(#SCROLL)。Enterでカーソル位置へ配置します\n"
                               "(そこに置いてあれば、その値を書き換えます)。")
         self.sp_hs_bpm = _ScrollSpinBox()
@@ -224,7 +225,7 @@ class CommandPanel(QFrame):
         self.sp_hs_bpm.setRange(0.0, 99999.0)
         self.sp_hs_bpm.setSingleStep(1.0)
         self.sp_hs_bpm.setValue(120.0)
-        self.sp_hs_bpm.setFixedWidth(77)
+        self.sp_hs_bpm.setFixedWidth(84)
         self.sp_hs_bpm.setToolTip(
             "見た目の速さを BPM で。いまの BPM × 倍率。\n"
             "Enterで倍率をカーソル位置へ配置します\n"
@@ -235,7 +236,8 @@ class CommandPanel(QFrame):
         self.sp_hs.valueChanged.connect(self._on_hs_value_changed)
         grid.addWidget(self._box("hs", "スクロール  倍率 / 見た目BPM",
                                  [self.sp_hs, self.sp_hs_bpm], "SCROLL",
-                                 self._scroll_value, mark=None),
+                                 self._scroll_value, mark=None,
+                                 btn_w=self.MEASURE_BTN_W),
                        0, 2)
         # 倍率 ⇔ 見た目BPM の連動。BPM の欄が動いたときも見た目を出し直す。
         self.sp_bpm.valueChanged.connect(self._sync_hs_bpm)
