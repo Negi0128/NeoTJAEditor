@@ -1228,6 +1228,15 @@ class ChartPreviewWidget(QWidget):
     BALLOON_ESCAPE_VY = 216.0        # 下へ(px/秒)
     BALLOON_ESCAPE_SHRINK = 0.55     # 飛び終わりの大きさ(倍)
 
+    def _auto_pop_at(self, end):
+        """再生モードで叩ききる風船が**割れる瞬間**(= 最後の1打)。
+
+        区間は「叩ききる時刻」まで切り詰めてあり、最後の1打は終点の1打ぶん
+        手前に入る(tja_analyzer.balloon_pop_time と同じ)。ここで割らないと
+        終点までの 1/秒速 のあいだ残り打数「0」が出たままになる
+        (利用者の指定 2026-12-02「残り打数(0)は表示せず割るモーションを」)。"""
+        return end - 1.0 / max(1.0, float(self._roll_hit_speed))
+
     def balloon_pop_elapsed(self, now: float, window: float):
         """直近に風船が割れてからの経過秒。window 秒より前なら None。
 
@@ -1256,6 +1265,8 @@ class ChartPreviewWidget(QWidget):
             j = bisect.bisect_right(starts, now) - 1
             while j >= 0:
                 end = spans[j][1]
+                if flags[j]:
+                    end = max(spans[j][0], self._auto_pop_at(end))
                 if end <= now:
                     if flags[j]:
                         el = now - end
@@ -1334,14 +1345,17 @@ class ChartPreviewWidget(QWidget):
         if self._play_state is not None:
             view = self._play_balloon_view(now)
             return None if view is None else view[0]
-        for spans, starts in zip((self._balloons, self._kusudamas),
-                                 self._span_starts[1:]):
+        for spans, starts, flags in zip(
+                (self._balloons, self._kusudamas), self._span_starts[1:],
+                (self._balloon_pops, self._kusudama_pops)):
             if not spans:
                 continue
             j = bisect.bisect_right(starts, now) - 1
             if j < 0:
                 continue
             b_start, b_end = spans[j][0], spans[j][1]
+            if flags[j]:
+                b_end = max(b_start, self._auto_pop_at(b_end))
             if not (b_start <= now < b_end + burst):
                 continue
             span = max(1e-6, b_end - b_start)
@@ -1373,6 +1387,9 @@ class ChartPreviewWidget(QWidget):
             b_start, b_end = spans[j][0], spans[j][1]
             if now < b_start:
                 continue
+            if flags[j]:
+                # 叩ききれる風船は最後の1打の瞬間に割る(残り0を出さない)。
+                b_end = max(b_start, self._auto_pop_at(b_end))
             if now < b_end:
                 span = max(1e-6, b_end - b_start)
                 prog = min(1.0, max(0.0, (now - b_start) / span))
@@ -1582,7 +1599,10 @@ class ChartPreviewWidget(QWidget):
         for spans in (self._balloons, self._kusudamas):
             for sp in spans:
                 if sp[0] <= t < sp[1]:
-                    return self._live_top_count(t), "balloon", 1.0
+                    c = self._live_top_count(t)
+                    if c is None:
+                        return None, None, 0.0   # 割れた(残り0は出さない)
+                    return c, "balloon", 1.0
         held = self._held_roll(t)
         if held is not None:
             count, alpha = held
@@ -4329,7 +4349,9 @@ class ChartPreviewWidget(QWidget):
                     # ので +1。無いと頭から 1/秒速 のあいだ、もう1打叩いて
                     # いるのに必要打数のまま減らなかった(2026-11-13)。
                     done = int((now - start) * self._roll_hit_speed + 1e-6) + 1
-                    return max(0, int(hits) - done)
+                    rest = int(hits) - done
+                    # 0 は出さない。その瞬間に割れる(balloon_sprite_state)。
+                    return rest if rest > 0 else None
         return None
 
     def _cumulative_hits(self, now):
@@ -4989,9 +5011,9 @@ class ChartPreviewWidget(QWidget):
                     # そちらの板で描いてもらう(balloon_sprite_state を見る)。
                     if self._hide_balloon_sprite:
                         continue
-                    span = max(1e-6, b_end - b_start)
-                    prog = min(1.0, max(0.0, (now - b_start) / span))
-                    f = 5 if now >= b_end else min(4, int(prog * 5))
+                    f = self.balloon_sprite_frame(now)
+                    if f is None:
+                        continue
                     self._draw_balloon_sprite(painter, judge_x, mid_y, f)
                 else:
                     self._draw_balloon_note(painter, bx, mid_y)

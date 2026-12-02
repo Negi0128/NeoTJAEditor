@@ -124,8 +124,56 @@ class ShortRollHitsTest(unittest.TestCase):
         start = float(view._balloons[0][0])
         self.assertEqual(view._live_top_count(start), 7)
         self.assertEqual(view._live_top_count(start + 1.5 / rs), 6)
-        # 最後の1打(割れる音)の時刻で 0。
-        self.assertEqual(view._live_top_count(start + 7 / rs), 0)
+        self.assertEqual(view._live_top_count(start + 6.5 / rs), 1)
+        # 最後の1打(割れる音)の時刻では 0 を出さず、割れる(2026-12-02)。
+        self.assertIsNone(view._live_top_count(start + 7 / rs))
+
+    def test_balloon_pops_at_last_hit_without_showing_zero(self):
+        from neotja.chart_preview_widget import ChartPreviewWidget as W
+        rs = 45
+        data = self._analyzer(rs).build_preview_timeline(chart('7008', 240))
+        view = self._balloon_view(data, rs)
+        view._balloon_pops = [True]
+        view._kusudama_pops = []
+        view._skin_balloon_seq = object()
+        view.BALLOON_BURST_SEC = W.BALLOON_BURST_SEC
+        for name in ('_auto_pop_at', 'balloon_sprite_state', 'balloon_sprite_frame',
+                     'balloon_pop_elapsed', 'live_tap_state', '_held_roll'):
+            setattr(view, name, getattr(W, name).__get__(view))
+        start, end = (float(v) for v in view._balloons[0][:2])
+        pop = start + 7 / rs                 # 最後の1打 = end - 1/秒速
+        self.assertAlmostEqual(pop, end - 1.0 / rs)
+        # 直前はまだ残り1でふくらんだまま
+        self.assertEqual(view.live_tap_state(pop - 0.5 / rs)[:2], (1, "balloon"))
+        self.assertLess(view.balloon_sprite_state(pop - 0.5 / rs)[0], 5)
+        # 割れた瞬間: 数字は出さず、破裂のコマ
+        for t in (pop + 1e-4, (pop + end) / 2):
+            self.assertEqual(view.live_tap_state(t)[:2], (None, None))
+            self.assertEqual(view.balloon_sprite_state(t)[0], 5)
+            self.assertEqual(view.balloon_sprite_frame(t), 5)
+        self.assertAlmostEqual(view.balloon_pop_elapsed(pop + 0.01, 1.0), 0.01)
+
+    def test_play_mode_balloon_hides_count_at_last_hit(self):
+        from neotja.chart_preview_widget import ChartPreviewWidget as W
+        rs = 45
+        data = self._analyzer(rs).build_preview_timeline(chart('7008', 240))
+        view = self._balloon_view(data, rs)
+        start = float(view._balloons[0][0])
+        sp = SimpleNamespace(need=7, hits=6, begun=True, pop_t=None,
+                             start=start, end=start + 1.0)
+        view._play_state = SimpleNamespace(span_at=lambda t: sp,
+                                           span_at_start=lambda s: sp)
+        view._skin_balloon_seq = object()
+        view.BALLOON_BURST_SEC = W.BALLOON_BURST_SEC
+        view.BALLOON_BURST_FRAME = W.BALLOON_BURST_FRAME
+        for name in ('live_tap_state', '_play_balloon_view', 'balloon_sprite_state',
+                     '_held_roll'):
+            setattr(view, name, getattr(W, name).__get__(view))
+        t = start + 0.1
+        self.assertEqual(view.live_tap_state(t)[:2], (1, "balloon"))
+        sp.hits, sp.pop_t = 7, t             # 最後の1打
+        self.assertEqual(view.live_tap_state(t)[:2], (None, None))
+        self.assertEqual(view.balloon_sprite_state(t)[0], W.BALLOON_BURST_FRAME)
 
 
 if __name__ == '__main__':
