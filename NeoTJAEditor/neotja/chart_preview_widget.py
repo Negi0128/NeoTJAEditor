@@ -1856,7 +1856,7 @@ class ChartPreviewWidget(QWidget):
             painter.setFont(self._font(size, True))
             sz = st.size()
             painter.drawStaticText(int(x0 - sz.width() / 2.0),
-                                   int(fy - sz.height() / 2.0), st)
+                                   int(self._se_text_top(fy, size)), st)
             return
         # 頭と尾はそれぞれ連打の頭・尾の音符に中心をそろえる(帯の丸と同じ)。
         head_l = x0 - head.width() / 2.0
@@ -1868,12 +1868,17 @@ class ChartPreviewWidget(QWidget):
         # 太さも高さも違う短い「ー」がぶら下がって見える。先頭の「ー」ぶんは
         # 描かず、代わりに引き伸ばした線をそこまで届かせる。
         # 「っ‼」の位置は変えない(‼ が連打の終わりの音符に来るのは本家と同じ)。
+        head_y = self._se_draw_y("れんだ", big, footer_h, se_y)
+        mid_y = self._se_draw_y(self.SE_ROLL_MID, False, footer_h, se_y,
+                                align_label="れんだ")
+        tail_y = self._se_draw_y(self.SE_ROLL_TAIL, False, footer_h, se_y,
+                                 align_label="れんだ")
         cut = self._roll_tail_dash(tail, mid)
         draw_l = tail_l + cut
         if draw_l < head_r:
             # 区間が短くて「ー」を挟む余地が無い。頭だけ出す(尾を重ねると
             # 字が潰れて読めなくなるため)。
-            painter.drawPixmap(QPointF(head_l, se_y), head)
+            painter.drawPixmap(QPointF(head_l, head_y), head)
             return
         # 「ー」は敷き詰めない。素材の「ー」は上下左右に縁取りが付いた独立した
         # 字なので、並べると縁どうしが当たって隙間のある点線に見えてしまう。
@@ -1882,11 +1887,11 @@ class ChartPreviewWidget(QWidget):
         # 上下の縁はそのままに、どれだけ長くても1本に繋がる。
         mid_col = QRectF(max(0.0, mid.width() / 2.0 - 1.0), 0,
                          min(2.0, float(mid.width())), mid.height())
-        painter.drawPixmap(QRectF(head_r, se_y, draw_l - head_r, mid.height()),
+        painter.drawPixmap(QRectF(head_r, mid_y, draw_l - head_r, mid.height()),
                            mid, mid_col)
-        painter.drawPixmap(QPointF(draw_l, se_y), tail,
+        painter.drawPixmap(QPointF(draw_l, tail_y), tail,
                            QRectF(cut, 0, tail.width() - cut, tail.height()))
-        painter.drawPixmap(QPointF(head_l, se_y), head)
+        painter.drawPixmap(QPointF(head_l, head_y), head)
 
     def _roll_tail_dash(self, tail, mid):
         """尾の素材「ーっ‼」のうち、先頭の「ー」が何px あるかを返す。
@@ -1929,6 +1934,17 @@ class ChartPreviewWidget(QWidget):
             cut = 0
         self._roll_tail_cut[key] = cut
         return cut
+
+    def _se_text_top(self, fy, size):
+        """素材が無いときの打音文字の上端 y。大小で字の大きさが違っても
+        ベースライン(字の下)がそろうように置く。基準は小さい字を帯の
+        上下中央に置いたときのベースライン。"""
+        fm_s = QFontMetricsF(self._font(self.SE_FONT_SIZE_SMALL, True))
+        top_s = fy - fm_s.height() / 2.0
+        if size == self.SE_FONT_SIZE_SMALL:
+            return top_s
+        fm = QFontMetricsF(self._font(size, True))
+        return top_s + fm_s.ascent() - fm.ascent()
 
     def _se_static_text(self, label: str, size: int) -> QStaticText:
         family = self.font().family()
@@ -3438,9 +3454,13 @@ class ChartPreviewWidget(QWidget):
     def _load_se_sprites(self):
         """skin/SENotes.png を1段ずつ切り出して返す(無ければ None)。
 
-        段の高さは一定だが字幅は段ごとに違うので、左右だけ実際の字の幅に
-        詰めて切る。こうすると音符の x に中心をそろえて置ける。縦は段の
-        高さのまま残すので、どの段も同じ大きさで並ぶ。"""
+        段の高さは一定だが字幅は段ごとに違うので、左右を実際の字の幅に
+        詰めて切る。こうすると音符の x に中心をそろえて置ける。
+
+        上下も字の所まで詰める。段の中の字の上端・下端は段ごとに違う
+        (ドン 4〜28 / カ 3〜27 / 連打 0〜27 …)ので、段のまま置くと字が
+        上下にばらつく。詰めた上下は _se_ink に、段の高さは _se_row_h に
+        控え、置くときに下端をそろえる(_se_draw_y)。"""
         path = os.path.join(str(settings_mod.skin_dir()), "SENotes.png")
         if not os.path.exists(path):
             return None
@@ -3459,15 +3479,23 @@ class ChartPreviewWidget(QWidget):
         alpha = arr[:, :, 3]
         rh = h // self.SE_SPRITE_ROWS
         out = []
+        ink = []
         base = QPixmap.fromImage(img)
         for r in range(self.SE_SPRITE_ROWS):
-            cols = alpha[r * rh:(r + 1) * rh].max(axis=0) > 16
-            xs = np.flatnonzero(cols)
+            mask = alpha[r * rh:(r + 1) * rh] > 16
+            xs = np.flatnonzero(mask.any(axis=0))
+            ys = np.flatnonzero(mask.any(axis=1))
             if xs.size == 0:
                 out.append(None)
+                ink.append((0, rh - 1))
                 continue
             x0, x1 = int(xs[0]), int(xs[-1])
-            out.append(base.copy(QRect(x0, r * rh, x1 - x0 + 1, rh)))
+            y0, y1 = int(ys[0]), int(ys[-1])
+            out.append(base.copy(QRect(x0, r * rh + y0,
+                                       x1 - x0 + 1, y1 - y0 + 1)))
+            ink.append((y0, y1))
+        self._se_ink = ink
+        self._se_row_h = rh
         return out
 
     # --- 判定円 (skin/Notes.png の左上1コマ目) -----------------------------
@@ -3786,15 +3814,17 @@ class ChartPreviewWidget(QWidget):
             spr = self._se_sprite_for(label, big)
             if spr is None:
                 return None
-            sh = footer_h * self.SE_SPRITE_SCALE
-            sw = spr.width() * (sh / spr.height())
+            # 倍率は段の高さで決める(字の高さで決めると字ごとに大きさが変わる)。
+            k = self._se_scale_k(footer_h)
+            sw = spr.width() * k
+            sh = spr.height() * k
             pm = spr.scaled(max(1, int(round(sw))), max(1, int(round(sh))),
                             Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
             self._se_scaled_cache[key] = pm
         return pm
 
-    def _se_sprite_for(self, label, big):
-        """ラベル(と大音符かどうか)から SENotes.png の1枚を選ぶ。"""
+    def _se_index(self, label, big):
+        """ラベル(と大音符かどうか)→ SENotes.png の段。無ければ None。"""
         if not self._skin_se:
             return None
         idx = None
@@ -3804,7 +3834,42 @@ class ChartPreviewWidget(QWidget):
             idx = self.SE_SPRITE_INDEX.get(label)
         if idx is None or idx >= len(self._skin_se):
             return None
-        return self._skin_se[idx]
+        return idx
+
+    def _se_sprite_for(self, label, big):
+        """ラベル(と大音符かどうか)から SENotes.png の1枚を選ぶ。"""
+        idx = self._se_index(label, big)
+        return None if idx is None else self._skin_se[idx]
+
+    #: 字の下端をそろえる線(段の上からの px。SENotes.png の段の座標)。
+    #: ドン・カッなど多くの字の下端(28)に合わせる。
+    SE_BASELINE_ROW_Y = 28
+    _se_ink = None
+    _se_row_h = 0
+
+    def _se_scale_k(self, footer_h):
+        """段1px あたりの画面 px。段の高さ×k = footer_h * SE_SPRITE_SCALE。"""
+        rh = self._se_row_h or 1
+        return footer_h * self.SE_SPRITE_SCALE / rh
+
+    def _se_draw_y(self, label, big, footer_h, se_y, align_label=None):
+        """打音スプライトを貼る y。どの字も下端が同じ線に乗るように置く。
+
+        se_y は段1つぶん(footer_h * SE_SPRITE_SCALE)の箱の上端。連打の
+        「ー」「ーっ‼」は自分の下端ではなく頭(連打)に合わせ、段の中の
+        元の位置関係のまま置く(align_label に頭のラベルを渡す)。"""
+        idx = self._se_index(label, big)
+        if idx is None or not self._se_ink:
+            return se_y
+        k = self._se_scale_k(footer_h)
+        top = self._se_ink[idx][0]
+        a_idx = idx
+        if align_label is not None:
+            a = self._se_index(align_label, big)
+            if a is not None:
+                a_idx = a
+        shift = self.SE_BASELINE_ROW_Y - self._se_ink[a_idx][1]
+        return se_y + (top + shift) * k
 
     def set_lane_geometry(self, lane_width, lane_height, judge_x,
                           top_margin=0, bottom_margin=0, se_height=None):
@@ -5097,14 +5162,16 @@ class ChartPreviewWidget(QWidget):
                     # 位置は小数のまま(サブピクセル)。整数へ丸めるとスクロール中に
                     # 文字がカクつき、元の見た目と変わってしまう。拡大縮小だけを
                     # 事前に済ませ、貼る位置の滑らかさは元のままにする。
-                    painter.drawPixmap(QPointF(x - spr.width() / 2.0, se_y), spr)
+                    painter.drawPixmap(
+                        QPointF(x - spr.width() / 2.0,
+                                self._se_draw_y(label, big, footer_h, se_y)), spr)
                     continue
                 size = self.SE_FONT_SIZE_BIG if big else self.SE_FONT_SIZE_SMALL
                 st = self._se_static_text(label, size)
                 painter.setFont(self._font(size, True))
                 sz = st.size()
                 painter.drawStaticText(int(x - sz.width() / 2.0),
-                                       int(fy - sz.height() / 2.0), st)
+                                       int(self._se_text_top(fy, size)), st)
             # 連打・風船・くす玉。音符と同じで、判定枠を通り過ぎたら消す。
             # 数が少ないので音符のような二分探索はせず素直に舐める。
             for t0, t1, label, big, bpm, scroll in self._span_se:
@@ -5128,14 +5195,16 @@ class ChartPreviewWidget(QWidget):
                     continue
                 spr = self._se_scaled(label, big, footer_h)
                 if spr is not None:
-                    painter.drawPixmap(QPointF(x0 - spr.width() / 2.0, se_y), spr)
+                    painter.drawPixmap(
+                        QPointF(x0 - spr.width() / 2.0,
+                                self._se_draw_y(label, big, footer_h, se_y)), spr)
                     continue
                 size = self.SE_FONT_SIZE_BIG if big else self.SE_FONT_SIZE_SMALL
                 st = self._se_static_text(label, size)
                 painter.setFont(self._font(size, True))
                 sz = st.size()
                 painter.drawStaticText(int(x0 - sz.width() / 2.0),
-                                       int(fy - sz.height() / 2.0), st)
+                                       int(self._se_text_top(fy, size)), st)
             painter.setClipRect(self.rect())
 
         # 判定枠の演出(ゴーゴーの炎・叩いた火花)の、**打音表記帯にかかるぶん**。
