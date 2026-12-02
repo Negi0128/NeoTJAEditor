@@ -172,13 +172,13 @@ class CommandPanel(QFrame):
 
         # --- 拍子記号 ---
         self.sp_num = _CommandSpinBox()
-        self.sp_num.setRange(1, 64)
+        self.sp_num.setRange(1, 99999)
         self.sp_num.setValue(4)
-        self.sp_num.setFixedWidth(48)
+        self.sp_num.setFixedWidth(68)
         self.sp_den = _CommandSpinBox()
-        self.sp_den.setRange(1, 64)
+        self.sp_den.setRange(1, 99999)
         self.sp_den.setValue(4)
-        self.sp_den.setFixedWidth(48)
+        self.sp_den.setFixedWidth(68)
         slash = QLabel("/")
         slash.setFixedWidth(8)
         slash.setAlignment(Qt.AlignCenter)
