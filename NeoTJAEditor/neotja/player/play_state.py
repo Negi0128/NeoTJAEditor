@@ -150,8 +150,43 @@ class PlayState:
         self.reset()
 
     # ------------------------------------------------------------------
+    def timing_summary(self):
+        """hit_offsets を ms でまとめる。叩いていなければ None。"""
+        offs = sorted(o * 1000.0 for o in getattr(self, "hit_offsets", []))
+        if not offs:
+            return None
+        n = len(offs)
+        return {"n": n, "mean": sum(offs) / n, "median": offs[n // 2],
+                "early": sum(1 for o in offs if o < 0),
+                "late": sum(1 for o in offs if o > 0)}
+
+    def dump_timing(self):
+        """計測結果を %LOCALAPPDATA%\\NeoTJAEditor\\judge_timing.log へ足す。"""
+        s = self.timing_summary()
+        if s is None:
+            return
+        try:
+            import datetime
+            from neotja import settings
+            path = settings.crash_log_path().parent / "judge_timing.log"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            offs = " ".join(f"{o * 1000:+.0f}" for o in self.hit_offsets)
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S} "
+                        f"打数 {s['n']}  平均 {s['mean']:+.1f}ms  "
+                        f"中央 {s['median']:+.1f}ms  早 {s['early']} / 遅 {s['late']}\n"
+                        f"  {offs}\n")
+        except OSError:
+            pass
+        self.hit_offsets = []
+
     def reset(self):
         """頭から叩き直す。"""
+        if getattr(self, "hit_offsets", None):
+            self.dump_timing()
+        #: 叩いた音符ごとの (押した時刻 − 音符の時刻) 秒。+ が遅れ。
+        #: 判定がずれて感じるという報告(2026-12-03)の計測用。
+        self.hit_offsets = []
         self._judge = [None] * self.note_count
         self._hit_at = [None] * self.note_count
         #: ここより前の音符は判定が済んでいる(不可の見送りを含む)。
@@ -255,6 +290,7 @@ class PlayState:
             return ("empty", None)
         dt = abs(now - self._times[i])
         c = self._chars[i]
+        self.hit_offsets.append(now - self._times[i])
 
         if dt <= self.GOOD_SEC:
             res, gain = JUDGE_GOOD, self._per_note

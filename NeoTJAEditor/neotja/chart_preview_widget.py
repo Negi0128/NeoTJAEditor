@@ -2906,6 +2906,9 @@ class ChartPreviewWidget(QWidget):
         画面の読み出し(コンボ・スコア・判定・太鼓の光)は、これが入って
         いるときだけそちらを見る。**入っていなければ今までどおり時刻から
         導く** ので、Editor の譜面プレビューと録画は何も変わらない。"""
+        old = self._play_state
+        if old is not None and old is not state and hasattr(old, "dump_timing"):
+            old.dump_timing()
         self._play_state = state
         self._pending_presses = []
         if self._chord_timer is not None:
