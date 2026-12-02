@@ -100,16 +100,17 @@ class CommandPanel(QFrame):
     #: 残りが少ないので、ほかのボタン(24px)より薄い**細長い**形にする
     #: (利用者の指定 2026-10-08)。枠(cmdBox)も付けない。
     UNDO_H = 16
-    WIDTH = 672
+    #: 3つの枠 + 間 6x2 + 左右の余白 6x2 + 6。枠を 214 -> 264 に広げたので
+    #: 672 -> 822(拍子記号に 99999 を矢印ごと出すため。利用者の指定 2026-12-02)。
+    WIDTH = 822
     #: 4 + 52 + 3 + 52 + 3 + 16 + 2。ます目を詰めたので外の大きさは据え置き。
     HEIGHT = 132
     #: 命令1つぶんの枠の大きさ。
-    BOX_W = 214
-    #: 拍子記号の欄と「追加」の幅。枠の中 200px に
-    #: 51 + 4 + 8 + 4 + 51 + 4(伸び) + 4 + 44 + 4 + 26 = 200 でおさまる。
-    #: 68 にしたら「！」が枠の外へはみ出した(利用者の報告 2026-12-02)。
-    MEASURE_SPIN_W = 51
-    MEASURE_BTN_W = 44
+    BOX_W = 264
+    #: 拍子記号の欄と「追加」の幅。72 で 99999 が矢印を残したまま全部見える。
+    #: 枠の中 250px に 72 + 4 + 8 + 4 + 72 + 4(伸び) + 4 + 52 + 4 + 26 = 250。
+    MEASURE_SPIN_W = 72
+    MEASURE_BTN_W = 52
     #: 58 -> 52。「戻す / 進む」の行を下に足したぶん、ます目の背を詰めた
     #: (利用者の指定 2026-10-08)。パネルの外の大きさは 672x132 のまま
     #: — ゲージの箱(y=141 から)に掛からない高さがここまでしかない。
@@ -163,13 +164,13 @@ class CommandPanel(QFrame):
         self.sp_bpm.setDecimals(3)
         self.sp_bpm.setRange(1.0, 9999.0)
         self.sp_bpm.setValue(120.0)
-        self.sp_bpm.setFixedWidth(108)
+        self.sp_bpm.setFixedWidth(158)
         # BPM の「!」は使い道が無いので出さない(利用者の指定 2026-10-31)。
         # 「追加」ボタンは戻す(利用者の報告 2026-11-13「BPM追加ボタンが右上の
         # パネルから消えちゃった」)。13.0.9 で欄をいじれば入る形にしたとき
         # ボタンごと外したが、それだと**いまと同じ BPM をもう一か所へ置く**
         # 手が無い。スクロールと同じく auto のままボタンも出す。
-        # 枠の中 198px に 108 + 4 + 52 でおさまる。
+        # 枠の中 248px に 158 + 4 + 52 でおさまる。
         grid.addWidget(self._box("bpm", "BPM", [self.sp_bpm], "BPMCHANGE",
                                  lambda: self.sp_bpm.value(), auto=True,
                                  mark=None, button=True),
@@ -204,12 +205,12 @@ class CommandPanel(QFrame):
         self.sp_hs.setRange(-100.0, 100.0)
         self.sp_hs.setSingleStep(0.05)
         self.sp_hs.setValue(1.0)
-        # 枠の中(198px)をちょうど埋める幅にする: 70 + 4 + 68 + 4 + 52。
+        # 枠の中(248px)をちょうど埋める幅にする: 95 + 4 + 93 + 4 + 52。
         # 「!」を外したあと 64/62/36 のままだったので、真ん中に 32px の
         # すき間が空いて「追加」だけ右へ浮いていた(利用者の報告
         # 2026-11-05「SCROLLパネル微妙にレイアウト崩れてる」)。
-        # 枠の幅(BOX_W=214)は動かせない — 3つ並べて 672 におさめる決まり。
-        self.sp_hs.setFixedWidth(70)
+        # 枠の幅(BOX_W)を変えたら、ここも合わせて埋め直すこと。
+        self.sp_hs.setFixedWidth(95)
         self.sp_hs.setToolTip("流れる速さの倍率(#SCROLL)。Enterでカーソル位置へ配置します\n"
                               "(そこに置いてあれば、その値を書き換えます)。")
         self.sp_hs_bpm = _ScrollSpinBox()
@@ -217,7 +218,7 @@ class CommandPanel(QFrame):
         self.sp_hs_bpm.setRange(0.0, 99999.0)
         self.sp_hs_bpm.setSingleStep(1.0)
         self.sp_hs_bpm.setValue(120.0)
-        self.sp_hs_bpm.setFixedWidth(68)
+        self.sp_hs_bpm.setFixedWidth(93)
         self.sp_hs_bpm.setToolTip(
             "見た目の速さを BPM で。いまの BPM × 倍率。\n"
             "Enterで倍率をカーソル位置へ配置します\n"

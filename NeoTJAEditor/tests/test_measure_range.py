@@ -27,6 +27,13 @@ class MeasureRangeTests(unittest.TestCase):
                                          (s, w.text()))
                 self.assertLess(panel.sp_num.geometry().right(),
                                 panel.sp_den.geometry().left())
+                if s == 1.0:
+                    # 99999 が矢印を残したまま全部見える
+                    for spin in (panel.sp_num, panel.sp_den):
+                        le = spin.lineEdit()
+                        self.assertGreaterEqual(
+                            le.width(),
+                            le.fontMetrics().horizontalAdvance("99999"))
         finally:
             panel.close()
 
