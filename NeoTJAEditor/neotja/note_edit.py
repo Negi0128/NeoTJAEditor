@@ -2766,6 +2766,10 @@ def op_meter_split(text, course_range, items):
     # **変わるときだけ書く。** 同じ長さが続くところに毎回 #MEASURE を
     # 並べると本文が読みにくい(利用者の例も、変わり目にだけ書いてある)。
     cur_mt = meters[m0]
+    if cuts[0] == 0:
+        # m0 の頭の #MEASURE は下で外すので、効いているのは1つ前の小節の拍子。
+        cur_mt = meters[m0 - 1] if m0 > 0 else _DEFAULT_METER
+    start_mt = cur_mt
     for i, b in enumerate(cuts):
         mt = _beats_to_meter(bounds[i + 1] - b)
         if mt is None:
@@ -2774,7 +2778,15 @@ def op_meter_split(text, course_range, items):
             adds.append((b, "line", "#MEASURE %d/%d" % mt))
             cur_mt = mt
     # 範囲が終わったら元の拍子へ戻す(利用者の指定)。
-    after = meters[m_last] if m_last < len(meters) else _DEFAULT_METER
+    # 戻す先は**次の小節**の拍子。次の小節の頭に元から #MEASURE があると
+    # (下で end_beat ちょうどの #MEASURE も外すので)、範囲の最後の小節の
+    # 拍子を書いてしまうと次の小節が別の長さになり、曲が伸びていた。
+    if m_last + 1 < len(meters):
+        after = meters[m_last + 1]
+    elif m_last < len(meters):
+        after = meters[m_last]
+    else:
+        after = _DEFAULT_METER
     if after != cur_mt:
         adds.append((end_beat, "line", "#MEASURE %d/%d" % after))
     # 範囲の中に元からあった #MEASURE は、新しいものと喧嘩するので外す。
@@ -2788,7 +2800,7 @@ def op_meter_split(text, course_range, items):
         head += "\n"
     # 細かさ(dens)は渡さない。1小節に音符1つなら "1," と短く書きたい
     # (利用者の例のとおり)。
-    new = head + _emit_measures(merged, total, meters[m0]) + text[body[1]:]
+    new = head + _emit_measures(merged, total, start_mt) + text[body[1]:]
     if new == text:
         return None
     return _result(text, new, reparse=True)

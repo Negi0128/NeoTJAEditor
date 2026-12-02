@@ -4,6 +4,8 @@ from fractions import Fraction
 
 from neotja import note_edit as edit
 
+NL = chr(10)
+
 
 def _assert_no_double_measure(tc, text):
     seen = False
@@ -47,6 +49,36 @@ class MeasureNoDuplicateTests(unittest.TestCase):
         r = edit.op_meter_split(t, _rng(t), items)
         self.assertIsNotNone(r)
         _assert_no_double_measure(self, r["text"])
+
+    def _total(self, t):
+        b = edit.course_body_span(t, _rng(t))
+        sp = edit.measure_spans(t, b)
+        return sum(edit._meter_beats(x)
+                   for x in edit._meters_by_measure(t, sp))
+
+    def test_op_meter_split_keeps_next_bar_measure(self):
+        # 次の小節の頭に元から #MEASURE 4/4。戻す拍子は次の小節のもの
+        # (3/4 を書くと最後の小節が 3/4 に割れて曲が伸びていた)。
+        t = ("COURSE:oni|#START|1111,|#MEASURE 3/4|101010,|"
+             "#MEASURE 4/4|1111,|#END|").replace("|", NL)
+        items = [{"kind": "note", "pos": (k, 48)} for k in (48, 64)]
+        r = edit.op_meter_split(t, _rng(t), items)
+        self.assertIsNotNone(r)
+        _assert_no_double_measure(self, r["text"])
+        self.assertEqual(self._total(r["text"]), self._total(t))
+        self.assertTrue(r["text"].endswith(
+            "#MEASURE 4/4|1111,|#END|".replace("|", NL)))
+
+    def test_op_meter_split_after_cut_bar(self):
+        # 前の小節が 1/4 の短い小節。余計な #MEASURE を書かず、長さも同じ。
+        t = ("COURSE:oni|#START|#MEASURE 1/4|1,|#MEASURE 3/4|"
+             "101010,|#MEASURE 4/4|1111,|#END|").replace("|", NL)
+        items = [{"kind": "note", "pos": (k, 48)} for k in (48, 64)]
+        r = edit.op_meter_split(t, _rng(t), items)
+        self.assertIsNotNone(r)
+        _assert_no_double_measure(self, r["text"])
+        self.assertEqual(self._total(r["text"]), self._total(t))
+        self.assertEqual(r["text"].count("#MEASURE 1/4"), 1)
 
 
 if __name__ == "__main__":
