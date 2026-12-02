@@ -371,6 +371,23 @@ class WaveformWidget(QWidget):
 
     FOLLOW_FRAC = 0.3  # 追従時、再生位置を窓の左から何割の位置に置くか
 
+    #: 追従窓の幅(秒)の下限。ホイールでここまで拡大できる。
+    FOLLOW_WINDOW_MIN = 0.1
+    #: 曲の長さが分からない(音声未読込)ときの追従窓の幅の上限(秒)。
+    FOLLOW_WINDOW_FALLBACK_MAX = 60.0
+
+    def follow_window_max(self):
+        """追従窓の幅の上限(秒)。読み込んだ音声の長さ。無ければ 60 秒。"""
+        d = float(self.duration or 0.0)
+        if d > 0:
+            return max(self.FOLLOW_WINDOW_MIN, d)
+        return self.FOLLOW_WINDOW_FALLBACK_MAX
+
+    def clamp_follow_window(self, seconds):
+        """追従窓の幅を FOLLOW_WINDOW_MIN〜follow_window_max() へ押し込む。"""
+        return max(self.FOLLOW_WINDOW_MIN,
+                   min(float(seconds), self.follow_window_max()))
+
     def set_follow_window(self, seconds):
         """作譜モードの波形を「固定幅の窓 + 再生位置追従」表示にする。
         seconds に正の値を渡すとその秒数ぶんだけを表示して再生位置に追従、
@@ -885,7 +902,8 @@ class WaveformWidget(QWidget):
         factor = 1.25 if d > 0 else 1 / 1.25
         if self._follow_window:
             # 追従モードでは窓幅そのものを増減(上スクロールで拡大表示=窓を狭く)。
-            self._follow_window = max(1.0, min(self._follow_window / factor, 60.0))
+            self._follow_window = self.clamp_follow_window(
+                self._follow_window / factor)
             self.set_position(self.position_sec)  # 追従位置を取り直して即反映
             self.update()
             self.followWindowChanged.emit(self._follow_window)

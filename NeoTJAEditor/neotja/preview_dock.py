@@ -3675,7 +3675,9 @@ class PreviewDock(QDockWidget):
         """音声波形モードの表示幅(秒)。設定に無ければ WAVEFORM_WINDOW_DEFAULT。
 
         壊れた値(0 や文字列)が入っていても起動できるように、ここで範囲へ
-        押し込む。上限・下限は wheelEvent と同じ 1〜60 秒。"""
+        押し込む。下限は波形の FOLLOW_WINDOW_MIN。上限は曲の長さで決まるが、
+        起動時は音声がまだ無いので、ここでは WAVEFORM_WINDOW_SANE_MAX で
+        壊れた値だけを弾く(保存した長い窓を 60 秒へ縮めない)。"""
         default = self.WAVEFORM_WINDOW_DEFAULT
         try:
             v = float(self.config_data.get("waveform_window", default))
@@ -3683,7 +3685,11 @@ class PreviewDock(QDockWidget):
             return default
         if v != v or v <= 0:          # NaN / 0 / 負
             return default
-        return max(1.0, min(v, 60.0))
+        return max(WaveformWidget.FOLLOW_WINDOW_MIN,
+                   min(v, self.WAVEFORM_WINDOW_SANE_MAX))
+
+    #: 保存された表示幅の上限(秒)。壊れた巨大値だけを弾くための値。
+    WAVEFORM_WINDOW_SANE_MAX = 3600.0
 
     def _on_waveform_window_changed(self, seconds: float):
         """表示幅が変わったので次回の既定にする。
@@ -3691,7 +3697,8 @@ class PreviewDock(QDockWidget):
         set_follow_window を呼び直しているのは、こちらが「既定値」も
         更新するため(reset_zoom の戻り先がここで決まる)。呼ばないと、
         戻す操作で前回の起動時の幅に戻ってしまう。"""
-        seconds = max(1.0, min(float(seconds), 60.0))
+        seconds = max(WaveformWidget.FOLLOW_WINDOW_MIN,
+                      min(float(seconds), self.WAVEFORM_WINDOW_SANE_MAX))
         self.game_waveform.set_follow_window(seconds)
         # 作譜ペインも同じ幅にそろえる(どちらで変えても次回の既定になる)。
         ce = getattr(self, "chart_edit", None)
