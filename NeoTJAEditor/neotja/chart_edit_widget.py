@@ -3475,7 +3475,11 @@ class ChartEditWaveform(WaveformWidget):
     def keyReleaseEvent(self, event):
         if (event.key() in (Qt.Key_Up, Qt.Key_Down)
                 and not event.isAutoRepeat()):
-            self._stop_grid_repeat()
+            # 離したのが今送っている向きのときだけ止める(↑ を押したまま ↓ を
+            # 押し、↑ を離しても ↓ はまだ押されている)。
+            d = 1 if event.key() == Qt.Key_Up else -1
+            if d == self._grid_repeat_dir:
+                self._stop_grid_repeat()
         if self._read_only:
             event.ignore()
             return

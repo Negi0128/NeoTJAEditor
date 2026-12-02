@@ -44,6 +44,21 @@ class GridKeyRepeatTests(unittest.TestCase):
         ce._stop_grid_repeat()
         self.assertFalse(ce._grid_repeat_timer.isActive())
 
+    def test_releasing_other_key_keeps_repeat(self):
+        # ↑ を押したまま ↓ を押し、↑ だけ離す。↓ の連続は止まらない。
+        from PySide6.QtCore import QEvent, Qt
+        from neotja.chart_edit_widget import ChartEditWaveform
+        ce = ChartEditWaveform(show_demo=False, show_stereo=False)
+        self.addCleanup(ce.deleteLater)
+        ce.show()
+        self._send(ce, QEvent.KeyPress, Qt.Key_Up)
+        self._send(ce, QEvent.KeyPress, Qt.Key_Down)
+        self._send(ce, QEvent.KeyRelease, Qt.Key_Up)
+        self.assertEqual(ce._grid_repeat_dir, -1)
+        self.assertTrue(ce._grid_repeat_timer.isActive())
+        self._send(ce, QEvent.KeyRelease, Qt.Key_Down)
+        self.assertFalse(ce._grid_repeat_timer.isActive())
+
 
 if __name__ == '__main__':
     unittest.main()
