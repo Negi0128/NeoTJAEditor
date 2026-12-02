@@ -1063,6 +1063,25 @@ class ChartPreviewWidget(QWidget):
         out = []
         t0 = now - window
         starts = self._span_starts[0]
+        st = self._play_state
+        if st is not None:
+            # 演奏モード(オート OFF): 等分した自動の打ではなく、**実際に
+            # 叩いた打**を連打区間の中だけ飛ばす。面はドン、縁はカ
+            # (大連打なら大ドン/大カ)。利用者の指定 2026-12-02。
+            for el, kind, _side in st.recent_presses(now, window):
+                t = now - el
+                k = bisect.bisect_right(starts, t) - 1
+                if k < 0 or k >= len(self._rolls):
+                    continue
+                span = self._rolls[k]
+                if not (span[0] <= t <= span[1]):
+                    continue
+                big = str(span[2]) == "6"
+                if kind == KIND_KA:
+                    out.append((el, "4" if big else "2"))
+                else:
+                    out.append((el, "3" if big else "1"))
+            return out
         # 区間は重ならないので、窓に掛かりうるのは今の1つと1つ前くらい。
         j = bisect.bisect_right(starts, now) - 1
         for k in (j, j - 1):
@@ -1398,6 +1417,20 @@ class ChartPreviewWidget(QWidget):
             if j < 0:
                 continue
             start, end = spans[j][0], spans[j][1]
+            st = self._play_state
+            if st is not None:
+                # 演奏モード(オート OFF): 叩いた記録で決める。叩き始めて
+                # いなければ何も出さず、叩ききっていなければ割れない。
+                sp = st.span_at_start(start)
+                if sp is None:
+                    continue
+                if sp.pop_t is not None:
+                    if sp.pop_t <= now < sp.pop_t + self.BALLOON_BROKE_SEC:
+                        return "broke"
+                    continue
+                if sp.begun and start <= now < sp.end:
+                    return "hitting"
+                continue
             if start <= now < end:
                 return "hitting"
             # 叩ききれなかった風船は割れない。割った顔も出さない。
