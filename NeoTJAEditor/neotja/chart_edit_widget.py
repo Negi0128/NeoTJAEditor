@@ -81,6 +81,18 @@ _PEEPO_LONG_KEYS = {Qt.Key_R: "5", Qt.Key_U: "5", Qt.Key_E: "7", Qt.Key_I: "7"}
 _BIG = {"1": "3", "2": "4", "5": "6", "7": "9"}
 
 
+def _use_ui_family(w):
+    """作譜モードの小窓・メニューの字を FOT-Seurat Pro にする(無ければ
+    Yu Gothic UI)。大きさは今のまま。"""
+    try:
+        from neotja.player.difficulty import ui_css_family
+        f = w.font()
+        f.setFamily(ui_css_family())
+        w.setFont(f)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 class _CommandInput(QFrame):
     """命令の値を入れる小さな入力欄。カーソルのすぐ上に出る。
 
@@ -104,6 +116,14 @@ class _CommandInput(QFrame):
             "QLabel#hint { color: #9aa0aa; }"
             "QLineEdit { background: #111318; color: #ffffff; border: 1px solid #555;"
             " padding: 2px 4px; }")
+        # 字は命令パネルと同じ FOT-Seurat Pro(無ければ Yu Gothic UI)。
+        # 窓として出るのでペインの字を継がない(利用者の指定 2026-12-02)。
+        try:
+            from neotja.player.difficulty import ui_css_family
+            self.setStyleSheet('QWidget { font-family: "%s"; } '
+                               % ui_css_family() + self.styleSheet())
+        except Exception:  # noqa: BLE001
+            pass
         lay = QHBoxLayout(self)
         lay.setContentsMargins(8, 5, 8, 5)
         lay.setSpacing(6)
@@ -2795,6 +2815,7 @@ class ChartEditWaveform(WaveformWidget):
     def _build_command_menu(self, at_x=None, at_y=None):
         """右クリックのメニュー(と、窓の「作譜」メニューの中身)。"""
         menu = QMenu(self)
+        _use_ui_family(menu)
         self.populate_command_menu(menu, at_x, at_y)
         return menu
 

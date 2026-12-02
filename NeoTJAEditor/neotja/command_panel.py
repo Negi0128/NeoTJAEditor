@@ -309,9 +309,10 @@ class CommandPanel(QFrame):
     def _style_for(self, s):
         def px(v):
             return max(1, int(round(v * s)))
-        qss = self._QSS
-        if s < 0.999:
-            qss += self._QSS_ARROW
+        # 矢印の幅は**原寸でも**決める。Windows 11 の既定の描き方は上下の
+        # 矢印を横に並べて幅を取り(実測 44px)、72px の拍子記号の欄では
+        # 99999 が「999」までしか見えなかった(利用者の報告 2026-12-02)。
+        qss = self._QSS + self._QSS_ARROW
         qss = qss % {"h": px(24), "sp": px(14), "bt": px(13),
                      "ar": px(16), "mk": px(20),
                      "uh": px(self.UNDO_H - 2), "ub": px(12)}
