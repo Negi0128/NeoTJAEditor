@@ -2875,7 +2875,13 @@ class PreviewDock(QDockWidget):
         return self._multi_notes if self._multi_notes is not None else self._editor_notes
 
     def _apply_hit_schedule(self, offset):
-        """打音の予定を入れ直す。鳴らす中身の選び方はここ1か所に集める。"""
+        """打音の予定を入れ直す。鳴らす中身の選び方はここ1か所に集める。
+
+        演奏の記録が入っている(F1 でオート OFF)あいだは空のまま。譜面が
+        届くたびに組み直すと、オート OFF なのに譜面の打音が鳴り出す。"""
+        if getattr(self.chart_preview, "_play_state", None) is not None:
+            self.hit_sounds.set_schedule([], offset)
+            return
         self.hit_sounds.set_schedule(self._hit_notes(), offset)
 
     def _sfx_effective(self):
