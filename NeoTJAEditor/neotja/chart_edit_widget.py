@@ -70,7 +70,6 @@ NOTE_INFO = {
 _PLAIN_KEYS = {
     Qt.Key_1: "1", Qt.Key_2: "2", Qt.Key_3: "3", Qt.Key_4: "4", Qt.Key_5: "5",
     Qt.Key_6: "6", Qt.Key_7: "7", Qt.Key_8: "8", Qt.Key_9: "9", Qt.Key_0: "0",
-    Qt.Key_T: "8",
 }
 
 # PeepoDrumKit と同じ並びのキー(chart_editor_settings.h の既定値)。
