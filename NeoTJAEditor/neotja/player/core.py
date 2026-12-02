@@ -831,7 +831,7 @@ def player_offset_ms(cfg):
 def input_lag_sec(cfg):
     """Player の「インプットラグ」(秒)。叩いた時刻からこれだけ引いて判定する。"""
     try:
-        return float(cfg.get("player_input_lag", -15) or 0) / 1000.0
+        return float(cfg.get("player_input_lag", 0) or 0) / 1000.0
     except (TypeError, ValueError):
         return 0.0
 
