@@ -100,17 +100,22 @@ class CommandPanel(QFrame):
     #: 残りが少ないので、ほかのボタン(24px)より薄い**細長い**形にする
     #: (利用者の指定 2026-10-08)。枠(cmdBox)も付けない。
     UNDO_H = 16
-    #: 3つの枠 + 間 6x2 + 左右の余白 6x2 + 6。枠を 214 -> 264 に広げたので
-    #: 672 -> 822(拍子記号に 99999 を矢印ごと出すため。利用者の指定 2026-12-02)。
-    WIDTH = 822
+    #: 3つの枠 + 間 6x2 + 左右の余白 6x2 + 6。822 まで広げたら左端が連打数の
+    #: 扇(game_screen の ROLL_FAN_*、5桁の数字ぶんまで)に掛かったので、
+    #: 掛からない所まで戻して 720(枠 230)。扇の右端 x=542 から 6px 空けて
+    #: 1280 - 10 - 720 = 550(利用者の指定 2026-12-02)。
+    WIDTH = 720
     #: 4 + 52 + 3 + 52 + 3 + 16 + 2。ます目を詰めたので外の大きさは据え置き。
     HEIGHT = 132
     #: 命令1つぶんの枠の大きさ。
-    BOX_W = 264
-    #: 拍子記号の欄と「追加」の幅。72 で 99999 が矢印を残したまま全部見える。
-    #: 枠の中 250px に 72 + 4 + 8 + 4 + 72 + 4(伸び) + 4 + 52 + 4 + 26 = 250。
-    MEASURE_SPIN_W = 72
-    MEASURE_BTN_W = 52
+    BOX_W = 230
+    #: 拍子記号の欄と「追加」の幅。
+    #: 枠の中 216px に 69 + 2 + 4 + 2 + 69 + 2(伸び) + 2 + 38 + 2 + 26 = 216
+    #: (この枠だけ並びの間を 2px に詰める)。
+    #: 扇に掛からない幅ではここまでで、矢印を残したまま見えるのは 4桁(9999)。
+    #: 5桁は打てるが、欄の中で横に送って見る(2026-12-02)。
+    MEASURE_SPIN_W = 69
+    MEASURE_BTN_W = 38
     #: 58 -> 52。「戻す / 進む」の行を下に足したぶん、ます目の背を詰めた
     #: (利用者の指定 2026-10-08)。パネルの外の大きさは 672x132 のまま
     #: — ゲージの箱(y=141 から)に掛からない高さがここまでしかない。
@@ -170,7 +175,7 @@ class CommandPanel(QFrame):
         # パネルから消えちゃった」)。13.0.9 で欄をいじれば入る形にしたとき
         # ボタンごと外したが、それだと**いまと同じ BPM をもう一か所へ置く**
         # 手が無い。スクロールと同じく auto のままボタンも出す。
-        # 枠の中 248px に 158 + 4 + 52 でおさまる。
+        # 枠の中 216px に 158 + 4 + 52 でおさまる。
         grid.addWidget(self._box("bpm", "BPM", [self.sp_bpm], "BPMCHANGE",
                                  lambda: self.sp_bpm.value(), auto=True,
                                  mark=None, button=True),
@@ -186,17 +191,18 @@ class CommandPanel(QFrame):
         self.sp_den.setValue(4)
         self.sp_den.setFixedWidth(self.MEASURE_SPIN_W)
         slash = QLabel("/")
-        slash.setFixedWidth(8)
+        slash.setFixedWidth(4)
         slash.setAlignment(Qt.AlignCenter)
         # 拍子の「!」は**選んだ音符ごとに小節線を付ける**
         # (利用者の指定 2026-10-31)。
-        grid.addWidget(self._box("measure", "拍子記号",
+        measure_box = self._box("measure", "拍子記号",
                                  [self.sp_num, slash, self.sp_den], "MEASURE",
                                  lambda: "%d/%d" % (self.sp_num.value(),
                                                     self.sp_den.value()),
                                  mark=self._meter_mark,
-                                 btn_w=self.MEASURE_BTN_W),
-                       0, 1)
+                                 btn_w=self.MEASURE_BTN_W)
+        measure_box.layout().itemAt(1).layout().setSpacing(2)
+        grid.addWidget(measure_box, 0, 1)
 
         # --- スクロール(HS): 倍率と「見た目BPM」。どちらを変えても連動する
         #     (利用者の指定 2026-10-08)。本文へ書くのは倍率のほう。
@@ -205,12 +211,12 @@ class CommandPanel(QFrame):
         self.sp_hs.setRange(-100.0, 100.0)
         self.sp_hs.setSingleStep(0.05)
         self.sp_hs.setValue(1.0)
-        # 枠の中(248px)をちょうど埋める幅にする: 95 + 4 + 93 + 4 + 52。
+        # 枠の中(216px)をちょうど埋める幅にする: 79 + 4 + 77 + 4 + 52。
         # 「!」を外したあと 64/62/36 のままだったので、真ん中に 32px の
         # すき間が空いて「追加」だけ右へ浮いていた(利用者の報告
         # 2026-11-05「SCROLLパネル微妙にレイアウト崩れてる」)。
         # 枠の幅(BOX_W)を変えたら、ここも合わせて埋め直すこと。
-        self.sp_hs.setFixedWidth(95)
+        self.sp_hs.setFixedWidth(79)
         self.sp_hs.setToolTip("流れる速さの倍率(#SCROLL)。Enterでカーソル位置へ配置します\n"
                               "(そこに置いてあれば、その値を書き換えます)。")
         self.sp_hs_bpm = _ScrollSpinBox()
@@ -218,7 +224,7 @@ class CommandPanel(QFrame):
         self.sp_hs_bpm.setRange(0.0, 99999.0)
         self.sp_hs_bpm.setSingleStep(1.0)
         self.sp_hs_bpm.setValue(120.0)
-        self.sp_hs_bpm.setFixedWidth(93)
+        self.sp_hs_bpm.setFixedWidth(77)
         self.sp_hs_bpm.setToolTip(
             "見た目の速さを BPM で。いまの BPM × 倍率。\n"
             "Enterで倍率をカーソル位置へ配置します\n"
