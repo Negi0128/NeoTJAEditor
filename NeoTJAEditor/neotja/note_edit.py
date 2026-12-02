@@ -2634,6 +2634,17 @@ def _emit_measures(elements, total_beats, meter, dens=()):
                 chars[slot] = payload
             else:
                 lines_at.setdefault(slot, []).append(payload)
+        # 同じ位置に #MEASURE が2つ以上並ばないようにする。効くのは1つだけ
+        # なので、残すのは効くほう: 途中で切った小節なら頭に足した長さの
+        # #MEASURE(先頭)、それ以外は最後の1つ。
+        cut = span != _meter_beats(cur)
+        for slot, ls in lines_at.items():
+            mi = [k for k, ln in enumerate(ls)
+                  if _command_name(ln) == "MEASURE"]
+            if len(mi) > 1:
+                keep = mi[0] if (cut and slot == 0) else mi[-1]
+                lines_at[slot] = [ln for k, ln in enumerate(ls)
+                                  if k == keep or k not in mi]
         if lines_at:
             pieces = []
             prev = 0
@@ -2856,11 +2867,11 @@ def op_measure(text, course_range, m, value, frac=0):
     meters = _meters_by_measure(text, spans)
     elements, total, dens = _elements_from(text, spans, m, meters)
     at = _meter_beats(meters[m]) * frac      # 変え始める拍(小節の頭から)
-    if at == 0:
-        # 小節の頭から変える。同じ所にあった古い #MEASURE は捨てる。
-        elements = [e for e in elements
-                    if not (e[0] == 0 and e[1] == "line"
-                            and _command_name(e[2]) == "MEASURE")]
+    # 変える位置にあった古い #MEASURE は捨てる(頭でも途中でも)。残すと
+    # 同じ位置に #MEASURE が2つ並ぶ。
+    elements = [e for e in elements
+                if not (e[0] == at and e[1] == "line"
+                        and _command_name(e[2]) == "MEASURE")]
     # 同じ位置にほかの命令があっても、拍子は**その先頭**に置く(小節の切れ目
     # を決める行なので、読んだときに分かりやすい)。
     _idx = next((k for k, e in enumerate(elements) if e[0] >= at), len(elements))
