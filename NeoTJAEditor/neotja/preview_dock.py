@@ -2975,6 +2975,9 @@ class PreviewDock(QDockWidget):
         # 編集ペインの set_position 側)。
         self.chart_edit.cursorMoved.connect(self._on_edit_cursor_moved)
         self.chart_edit.legendToggled.connect(self._on_legend_toggled)
+        self.chart_edit.show_chara = bool(
+            self.config_data.get("chart_edit_chara", True))
+        self.chart_edit.charaToggled.connect(self._on_chara_toggled)
         v.addWidget(self.chart_edit)
         self._pane_layouts[self.chart_edit] = v
         v.addStretch()
@@ -3049,6 +3052,24 @@ class PreviewDock(QDockWidget):
         self._checkpoint_lines = lines
         if self.checkpoint_lines_cb is not None:
             self.checkpoint_lines_cb(sorted(lines))
+
+    def _on_chara_toggled(self, on):
+        """作譜モードのどんちゃんを出し入れした。次に開いたときも同じ状態。"""
+        self.config_data["chart_edit_chara"] = bool(on)
+        self._apply_edit_chara()
+        if self.save_settings_cb is not None:
+            self.save_settings_cb()
+
+    def _apply_edit_chara(self):
+        """作譜モードのあいだだけ、compact の画面にもどんちゃんを描かせる。"""
+        ce = getattr(self, "chart_edit", None)
+        on = (self.MODE_EDIT is not None and ce is not None
+              and self.bottom_stack.currentIndex() == self.MODE_EDIT
+              and bool(self.config_data.get("chart_edit_chara", True)))
+        try:
+            self.game_screen.set_chara_in_compact(on)
+        except Exception:  # noqa: BLE001
+            pass
 
     def _on_legend_toggled(self, on):
         """H キーで凡例を出し入れした。次に開いたときも同じ状態にする。"""
@@ -4169,6 +4190,7 @@ class PreviewDock(QDockWidget):
         # それなら魂ゲージや魂の飛翔・スコア加算まで落として軽量と同じレーンに
         # 揃えたほうが、モードを行き来しても見え方が変わらず、そのぶん軽い。
         self.game_screen.set_lite(idx != self.MODE_TITLE)
+        self._apply_edit_chara()
         # 火花(大きい放射)は通常再生と作譜のとき。ほかのモードは判定円の金色
         # だけにする(利用者の指定 2026-09-26。作譜は 2026-11-14「作譜モードの
         # 時も判定の火花欲しい」で足した)。

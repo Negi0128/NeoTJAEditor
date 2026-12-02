@@ -232,6 +232,10 @@ class ChartEditWaveform(WaveformWidget):
     # 凡例の表示を「ユーザーが」切り替えたときだけ飛ぶ。設定へ覚えさせるため。
     # set_legend_visible() では出さない(起動時の復元で保存を呼び返さないよう)。
     legendToggled = Signal(bool)
+    #: 右クリックの「どんちゃんを表示」を切り替えた(利用者の指定 2026-12-02)。
+    charaToggled = Signal(bool)
+    #: いまどんちゃんを出しているか。窓(preview_dock)が設定から入れる。
+    show_chara = True
     # 選んだものが変わった(命令パネルを「追加/変更」へ切り替えるため)。
     selectionChanged = Signal()
 
@@ -2816,6 +2820,11 @@ class ChartEditWaveform(WaveformWidget):
         menu.addSeparator()
         # 波形の縦の倍率(見るためのものなので、譜面は1文字も変わらない)。
         self._wave_gain_menu(menu)
+        chara = menu.addAction("どんちゃんを表示")
+        chara.setData("show_chara")
+        chara.setCheckable(True)
+        chara.setChecked(bool(self.show_chara))
+        chara.triggered.connect(self._toggle_chara)
         menu.addSeparator()
         # エディタのツールバーにある道具。範囲(または選んだ音符)があれば
         # そこ、無ければカーソルの小節に効く(利用者の指定 2026-10-01)。
@@ -3010,6 +3019,10 @@ class ChartEditWaveform(WaveformWidget):
             act.setChecked(abs(g - self._wave_gain) < 1e-9)
             act.triggered.connect(lambda _c=False, v=g: self.set_wave_gain(v))
         return sub
+
+    def _toggle_chara(self, on):
+        self.show_chara = bool(on)
+        self.charaToggled.emit(self.show_chara)
 
     def _exec_menu(self, menu, global_pos):
         """メニューを出す(テストではここを差し替えて、出したメニューを調べる)。"""

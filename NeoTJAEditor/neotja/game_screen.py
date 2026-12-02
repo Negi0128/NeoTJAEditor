@@ -2111,7 +2111,9 @@ class _GameScreenBase:
         「良」や飛んでいく音符と同じく、レーンの兄弟の板に描いて手前に出す。
         ふだん/ゴーゴーの絵はレーンに重ならないので、これまでどおり親が描く。"""
         anim = self._chara
-        if anim is None or self._compact or self._lite or not anim.sprites.available():
+        if anim is None or not anim.sprites.available():
+            return
+        if (self._compact or self._lite) and not self._chara_compact:
             return
         state = anim.state()
         if state not in chara_mod.TIME_BASED_STATES:
@@ -3483,6 +3485,16 @@ class _GameScreenBase:
     def is_compact(self) -> bool:
         return self._compact
 
+    #: compact / 軽量でもどんちゃんを描くか(作譜モードの表示切替)。
+    _chara_compact = False
+
+    def set_chara_in_compact(self, on: bool):
+        on = bool(on)
+        if on == self._chara_compact:
+            return
+        self._chara_compact = on
+        self.update()
+
     def set_lite(self, lite: bool):
         """軽量モードの入り切り。
 
@@ -4367,6 +4379,10 @@ class _GameScreenBase:
             # 踊り子はクリア背景より**手前**。流れる背景に乗らず、その場で
             # 踊る(実機のキャプチャでもそう見える)。
             self._draw_dancers(p, now, ratio)
+            self._draw_chara(p, now)
+        elif self._chara_compact:
+            # 作譜モードでも、演奏モードと同じ位置・大きさでどんちゃんだけ
+            # 出す(利用者の指定 2026-12-02)。背景や踊り子は出さない。
             self._draw_chara(p, now)
         # ゴーゴー突入の火花は画面の下端から。踊り子より手前、左パネルより奥。
         # 軽量(音声波形・情報も同じ)では出さない。下の背景も踊り子も描いて
