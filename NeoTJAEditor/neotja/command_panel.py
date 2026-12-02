@@ -105,6 +105,11 @@ class CommandPanel(QFrame):
     HEIGHT = 132
     #: 命令1つぶんの枠の大きさ。
     BOX_W = 214
+    #: 拍子記号の欄と「追加」の幅。枠の中 200px に
+    #: 51 + 4 + 8 + 4 + 51 + 4(伸び) + 4 + 44 + 4 + 26 = 200 でおさまる。
+    #: 68 にしたら「！」が枠の外へはみ出した(利用者の報告 2026-12-02)。
+    MEASURE_SPIN_W = 51
+    MEASURE_BTN_W = 44
     #: 58 -> 52。「戻す / 進む」の行を下に足したぶん、ます目の背を詰めた
     #: (利用者の指定 2026-10-08)。パネルの外の大きさは 672x132 のまま
     #: — ゲージの箱(y=141 から)に掛からない高さがここまでしかない。
@@ -174,11 +179,11 @@ class CommandPanel(QFrame):
         self.sp_num = _CommandSpinBox()
         self.sp_num.setRange(1, 99999)
         self.sp_num.setValue(4)
-        self.sp_num.setFixedWidth(68)
+        self.sp_num.setFixedWidth(self.MEASURE_SPIN_W)
         self.sp_den = _CommandSpinBox()
         self.sp_den.setRange(1, 99999)
         self.sp_den.setValue(4)
-        self.sp_den.setFixedWidth(68)
+        self.sp_den.setFixedWidth(self.MEASURE_SPIN_W)
         slash = QLabel("/")
         slash.setFixedWidth(8)
         slash.setAlignment(Qt.AlignCenter)
@@ -188,7 +193,8 @@ class CommandPanel(QFrame):
                                  [self.sp_num, slash, self.sp_den], "MEASURE",
                                  lambda: "%d/%d" % (self.sp_num.value(),
                                                     self.sp_den.value()),
-                                 mark=self._meter_mark),
+                                 mark=self._meter_mark,
+                                 btn_w=self.MEASURE_BTN_W),
                        0, 1)
 
         # --- スクロール(HS): 倍率と「見た目BPM」。どちらを変えても連動する
