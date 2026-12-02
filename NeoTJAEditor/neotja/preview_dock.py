@@ -1,3 +1,4 @@
+import logging
 import math
 import os
 import re
@@ -90,6 +91,8 @@ _DARK = theme.THEMES["dark"]
 from neotja.chart_edit_widget import ChartEditWaveform
 from neotja.waveform_data import bar_grid_clicks
 from neotja.waveform_widget import WaveformWidget
+
+_log = logging.getLogger(__name__)
 
 
 # ゲーム画面の上に浮かせるボタン(モード切替/コース/録画)の寸法。
@@ -3069,7 +3072,8 @@ class PreviewDock(QDockWidget):
         try:
             self.game_screen.set_chara_in_compact(on)
         except Exception:  # noqa: BLE001
-            pass
+            _log.warning("作譜モードのどんちゃんを切り替えられなかった",
+                         exc_info=True)
 
     def _on_legend_toggled(self, on):
         """H キーで凡例を出し入れした。次に開いたときも同じ状態にする。"""
@@ -4348,7 +4352,7 @@ class PreviewDock(QDockWidget):
             else:
                 self._apply_hit_schedule(self._grid_offset())
         except Exception:  # noqa: BLE001
-            pass
+            _log.warning("打音の予定を組み直せなかった", exc_info=True)
 
     def refresh_from_content(self, content: str, current_file, metronome_clicks=None, preview_data=None, course_stats=None):
         # 同時再生は「ほかの難易度の譜面」も要るので、元のテキストを控える。

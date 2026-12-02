@@ -12,6 +12,7 @@
 """
 
 import bisect
+import logging
 import math
 import os
 import time
@@ -80,6 +81,8 @@ _PEEPO_NOTE_KEYS = {Qt.Key_F: "1", Qt.Key_J: "1", Qt.Key_D: "2", Qt.Key_K: "2"}
 _PEEPO_LONG_KEYS = {Qt.Key_R: "5", Qt.Key_U: "5", Qt.Key_E: "7", Qt.Key_I: "7"}
 _BIG = {"1": "3", "2": "4", "5": "6", "7": "9"}
 
+_log = logging.getLogger(__name__)
+
 
 def _use_ui_family(w):
     """作譜モードの小窓・メニューの字を FOT-Seurat Pro にする(無ければ
@@ -90,7 +93,7 @@ def _use_ui_family(w):
         f.setFamily(ui_css_family())
         w.setFont(f)
     except Exception:  # noqa: BLE001
-        pass
+        _log.warning("UI の字を変えられなかった", exc_info=True)
 
 
 class _CommandInput(QFrame):
