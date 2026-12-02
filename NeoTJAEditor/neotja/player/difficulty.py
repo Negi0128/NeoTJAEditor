@@ -786,12 +786,14 @@ class SettingsPanel(QFrame):
     #: 音量が変わった (設定キー, 0.0〜1.0)。保存と反映は PlayerHost。
     volume_changed = Signal(str, float)
     art_requested = Signal()
+    #: 判定の自動調整(短い譜面を叩いてインプットラグを決める)。
+    calibrate_requested = Signal()
 
     #: 数の設定 (キー, 名前, 下限, 上限, 既定, 単位)。連打秒速は Editor の
     #: 「連打秒速」(roll_speed)と同じ値を共有する。次に譜面を読むときに効く。
     NUMBERS = (("roll_speed", "連打秒速", 1, 100, 45, "打/s"),
                # 自分で叩くときの入力の遅れ(叩いた時刻からこれだけ引いて判定)。
-               ("player_input_lag", "インプットラグフレーム", -200, 200, -15, "ms"),
+               ("player_input_lag", "InputLagFrame", -200, 200, -15, "ms"),
                # 音に対する譜面の時刻のずれ(＋で音符が遅く来る)。オートにも効く。
                ("player_global_offset", "全体OFFSET", -200, 200, 0, "ms"))
 
@@ -861,6 +863,10 @@ class SettingsPanel(QFrame):
             self.labels.append(lbl)
             self.steppers[key] = st
             self._number_defaults[key] = default
+        self.btn_calib = SettingsAction("判定を自動調整")
+        self.btn_calib.clicked.connect(self.calibrate_requested)
+        self.grid.addWidget(self.btn_calib, row + len(self.NUMBERS), 0, 1, 2)
+        row += 1
         # 音量(全体・曲・効果音)。Editor と同じ設定キー。
         from neotja.player.volume import VOLUME_KEYS, VolumeSlider
         self.volume_sliders = {}
@@ -881,7 +887,8 @@ class SettingsPanel(QFrame):
     def rows(self):
         """↑↓ で移る順(上から)。"""
         return (list(self.switches.values()) + [self.btn_art]
-                + list(self.steppers.values()) + list(self.volume_sliders.values()))
+                + list(self.steppers.values()) + [self.btn_calib]
+                + list(self.volume_sliders.values()))
 
     def focus_first(self):
         self.rows()[0].setFocus(Qt.TabFocusReason)
@@ -901,7 +908,7 @@ class SettingsPanel(QFrame):
                 if obj.isChecked() != on:
                     obj.click()
                 return True
-            if obj is self.btn_art and k in (Qt.Key_Return, Qt.Key_Enter):
+            if obj in (self.btn_art, self.btn_calib) and k in (Qt.Key_Return, Qt.Key_Enter):
                 obj.click()
                 return True
         return super().eventFilter(obj, ev)
@@ -936,9 +943,10 @@ class SettingsPanel(QFrame):
             lbl.setFont(thin_font(20 * s, QFont.DemiBold))
         self.btn_close.scale = s
         self.btn_close.setFixedSize(int(48 * s + 2 * GLOW * s), int(48 * s + 2 * GLOW * s))
-        self.btn_art.scale = s
-        self.btn_art.setFixedHeight(int(60 * s))
-        self.btn_art.update()
+        for b in (self.btn_art, self.btn_calib):
+            b.scale = s
+            b.setFixedHeight(int(60 * s))
+            b.update()
         for sw in (list(self.switches.values()) + list(self.steppers.values())
                    + list(self.volume_sliders.values())):
             sw.scale = s
@@ -959,16 +967,18 @@ class SettingsPanel(QFrame):
         g = int(GLOW * self.scale)
         rows = [lbl for lbl in self.labels if lbl.objectName() == "setLabel"]
         rows.insert(len(self.ROWS), self.btn_art)
+        rows.insert(len(self.ROWS) + 1 + len(self.NUMBERS), self.btn_calib)
+        btns = (self.btn_art, self.btn_calib)
         gaps = set(self._gap_rows)
         for a, b in zip(rows, rows[1:]):
             ra = self.grid.getItemPosition(self.grid.indexOf(a))[0]
             rb = self.grid.getItemPosition(self.grid.indexOf(b))[0]
-            ga = a.geometry().adjusted(0, g, 0, -g) if a is self.btn_art else a.geometry()
-            gb = b.geometry().adjusted(0, g, 0, -g) if b is self.btn_art else b.geometry()
+            ga = a.geometry().adjusted(0, g, 0, -g) if a in btns else a.geometry()
+            gb = b.geometry().adjusted(0, g, 0, -g) if b in btns else b.geometry()
             y = (ga.bottom() + gb.top()) // 2
             if any(ra < x < rb for x in gaps):
                 p.setPen(strong)
-            elif a is self.btn_art or b is self.btn_art:
+            elif a in btns or b in btns:
                 continue
             else:
                 p.setPen(thin)

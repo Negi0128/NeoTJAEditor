@@ -72,7 +72,7 @@ class VolumeSlider(QWidget):
 
     def sizeHint(self):
         g = GLOW * self.scale
-        return QSize(int(236 * self.scale + 2 * g), int(36 * self.scale + 2 * g))
+        return QSize(int(190 * self.scale + 2 * g), int(36 * self.scale + 2 * g))
 
     def inner(self):
         g = GLOW * self.scale
