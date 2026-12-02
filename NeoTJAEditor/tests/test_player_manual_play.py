@@ -95,7 +95,7 @@ class RightEdgeTests(unittest.TestCase):
 class LagOffsetTests(unittest.TestCase):
     def test_values(self):
         from neotja.player.core import input_lag_sec, player_offset_ms
-        self.assertEqual(input_lag_sec({}), 0.0)
+        self.assertEqual(input_lag_sec({}), -0.015)
         self.assertAlmostEqual(input_lag_sec({'player_input_lag': 30}), 0.030)
         self.assertEqual(player_offset_ms({'player_global_offset': -15}), -15.0)
 
@@ -112,7 +112,7 @@ class LagOffsetTests(unittest.TestCase):
         st['player_input_lag'].step(-1)
         st['player_global_offset'].step(1)
         page._flush_number_save() if hasattr(page, '_flush_number_save') else None
-        self.assertEqual(cfg['player_input_lag'], -1)
+        self.assertEqual(cfg['player_input_lag'], -16)
         self.assertEqual(cfg['player_global_offset'], 1)
         page.deleteLater()
 

@@ -5311,6 +5311,9 @@ class PreviewDock(QDockWidget):
             roll = float((self.config_data or {}).get("roll_speed", 45))
         except Exception:  # noqa: BLE001
             roll = 45.0
+        # インプットラグは Player を一度開くまで入らなかったので、ここでも読む。
+        from neotja.player.core import input_lag_sec
+        self.chart_preview.input_lag_sec = input_lag_sec(self.config_data or {})
         self.set_play_state(PlayState(data, roll) if data else None)
         self._sync_editor_pads()
 
