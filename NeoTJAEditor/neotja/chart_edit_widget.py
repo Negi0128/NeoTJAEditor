@@ -399,6 +399,13 @@ class ChartEditWaveform(WaveformWidget):
         self._redraw_timer = QTimer(self)
         self._redraw_timer.setSingleShot(True)
         self._redraw_timer.timeout.connect(self.update)
+        # ↑↓ を押しっぱなしにしたときの分割の送り。OS の自動連射は窓や
+        # フォーカスの事情で届かないことがあるので、自分で刻む
+        # (利用者の報告 2026-12-02「押しっぱなしで変わらない」)。
+        self._grid_repeat_dir = 0
+        self._grid_repeat_timer = QTimer(self)
+        self._grid_repeat_timer.setSingleShot(True)
+        self._grid_repeat_timer.timeout.connect(self._grid_repeat_tick)
         # 左の行名の列は動かないので、1枚に焼いて使い回す。
         self._labels_pm = None
         self._labels_key = None
@@ -3349,7 +3356,32 @@ class ChartEditWaveform(WaveformWidget):
         self.scroll_view_free(step)
         event.accept()
 
+    #: ↑↓ 押しっぱなしの送り。最初の待ちと、その後の間隔(ミリ秒)。
+    GRID_REPEAT_DELAY_MS = 300
+    GRID_REPEAT_INTERVAL_MS = 60
+
+    def _grid_repeat_tick(self):
+        if not self._grid_repeat_dir:
+            return
+        self.change_grid(self._grid_repeat_dir)
+        self._grid_repeat_timer.start(self.GRID_REPEAT_INTERVAL_MS)
+
+    def _stop_grid_repeat(self):
+        self._grid_repeat_dir = 0
+        self._grid_repeat_timer.stop()
+
+    def focusOutEvent(self, event):
+        self._stop_grid_repeat()
+        super().focusOutEvent(event)
+
+    def hideEvent(self, event):
+        self._stop_grid_repeat()
+        super().hideEvent(event)
+
     def keyReleaseEvent(self, event):
+        if (event.key() in (Qt.Key_Up, Qt.Key_Down)
+                and not event.isAutoRepeat()):
+            self._stop_grid_repeat()
         if self._read_only:
             event.ignore()
             return
@@ -3458,11 +3490,13 @@ class ChartEditWaveform(WaveformWidget):
             else:
                 self.move_cursor(step)
             return
-        if key == Qt.Key_Up:
-            self.change_grid(1)
-            return
-        if key == Qt.Key_Down:
-            self.change_grid(-1)
+        if key in (Qt.Key_Up, Qt.Key_Down):
+            # 自動連射のぶんは捨て、押しっぱなしは自前のタイマーで送る。
+            if not event.isAutoRepeat():
+                d = 1 if key == Qt.Key_Up else -1
+                self.change_grid(d)
+                self._grid_repeat_dir = d
+                self._grid_repeat_timer.start(self.GRID_REPEAT_DELAY_MS)
             return
         if key == Qt.Key_H and not (mods & (Qt.ControlModifier | Qt.AltModifier
                                             | Qt.MetaModifier)):
