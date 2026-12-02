@@ -23,11 +23,15 @@ class SeSpriteBaselineTests(unittest.TestCase):
                 y = cp._se_draw_y(label, big, footer_h, se_y)
                 k = cp._se_scale_k(footer_h)
                 idx = cp._se_index(label, big)
-                top, bot = cp._se_ink[idx]
+                top, bot, base = cp._se_ink[idx]
                 # 切り出した絵は字の所まで詰めてある
                 self.assertAlmostEqual(spr.height(), (bot - top + 1) * k, delta=1)
-                bottoms.add(round(y + (bot - top) * k, 3))
+                bottoms.add(round(y + (base - top) * k, 3))
             self.assertEqual(len(bottoms), 1, bottoms)
+            # ドン(大)は括弧が下へはみ出すので、線は段の下端より上にある
+            # (以前は括弧の下端で合わせて「ドン」が上へずれていた)。
+            top, bot, base = cp._se_ink[cp._se_index("ドン", True)]
+            self.assertLess(base, bot)
 
 
 if __name__ == "__main__":

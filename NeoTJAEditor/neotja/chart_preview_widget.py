@@ -3460,7 +3460,7 @@ class ChartPreviewWidget(QWidget):
         上下も字の所まで詰める。段の中の字の上端・下端は段ごとに違う
         (ドン 4〜28 / カ 3〜27 / 連打 0〜27 …)ので、段のまま置くと字が
         上下にばらつく。詰めた上下は _se_ink に、段の高さは _se_row_h に
-        控え、置くときに下端をそろえる(_se_draw_y)。"""
+        控え、置くときに下の線をそろえる(_se_draw_y)。"""
         path = os.path.join(str(settings_mod.skin_dir()), "SENotes.png")
         if not os.path.exists(path):
             return None
@@ -3487,13 +3487,20 @@ class ChartPreviewWidget(QWidget):
             ys = np.flatnonzero(mask.any(axis=1))
             if xs.size == 0:
                 out.append(None)
-                ink.append((0, rh - 1))
+                ink.append((0, rh - 1, rh - 1))
                 continue
             x0, x1 = int(xs[0]), int(xs[-1])
             y0, y1 = int(ys[0]), int(ys[-1])
             out.append(base.copy(QRect(x0, r * rh + y0,
                                        x1 - x0 + 1, y1 - y0 + 1)))
-            ink.append((y0, y1))
+            # 字の並びの「下の線」。段全体の下端だと、ドン(大)の「(大)」の
+            # 括弧のように下へはみ出す字に引っ張られ、本体の「ドン」が上へ
+            # ずれる。左から 4 割(最初の字)の下端を線とする。
+            n_head = max(1, int(round((x1 - x0 + 1) * 0.4)))
+            head = mask[:, x0:x0 + n_head]
+            hy = np.flatnonzero(head.any(axis=1))
+            base_y = int(hy[-1]) if hy.size else y1
+            ink.append((y0, y1, base_y))
         self._se_ink = ink
         self._se_row_h = rh
         return out
@@ -3868,7 +3875,7 @@ class ChartPreviewWidget(QWidget):
             a = self._se_index(align_label, big)
             if a is not None:
                 a_idx = a
-        shift = self.SE_BASELINE_ROW_Y - self._se_ink[a_idx][1]
+        shift = self.SE_BASELINE_ROW_Y - self._se_ink[a_idx][2]
         return se_y + (top + shift) * k
 
     def set_lane_geometry(self, lane_width, lane_height, judge_x,
