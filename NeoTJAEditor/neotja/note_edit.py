@@ -926,6 +926,41 @@ def _update_balloons(text, course_range, removed_ords, insert=None):
     return set_balloon_values(text, course_range, vals)
 
 
+def balloon_count_at(text, course_range, m, slot, grid):
+    """(小節, スロット) から始まる風船・くす玉の (何番目, いまの打数)。
+
+    何番目かは chart_items の ord と同じ数え方(解析側と同じく、選んでいる
+    系統の小節だけを数える)。風船が無ければ None。打数が書いていなければ 0。"""
+    body = course_body_span(text, course_range)
+    if body is None:
+        return None
+    k = _key(m, slot, grid)
+    for it in chart_items(text, body):
+        if it["ord"] is not None and it["k0"] == k:
+            vals = balloon_values(text, course_range)
+            o = it["ord"]
+            try:
+                cur = int(vals[o]) if o < len(vals) else 0
+            except ValueError:
+                cur = 0
+            return o, cur
+    return None
+
+
+def op_balloon_count(text, course_range, m, slot, grid, count):
+    """風船・くす玉の打数を BALLOON: の該当の値へ書く(利用者の指定 2026-12-02)。"""
+    got = balloon_count_at(text, course_range, m, slot, grid)
+    if got is None:
+        return None
+    o = got[0]
+    vals = balloon_values(text, course_range)
+    while len(vals) <= o:
+        vals.append("0")          # 足りないぶんは 0 打(解析側と同じ扱い)
+    vals[o] = str(int(count))
+    return _result(text, set_balloon_values(text, course_range, vals),
+                   reparse=True)
+
+
 # --- 操作 ---------------------------------------------------------------------
 
 def _result(old, new, sound=None, visual=None, reparse=False):
@@ -2125,6 +2160,9 @@ def run_op(text, course_range, op):
     ga = g.at(a[0])
     if kind == "key":
         return op_key(text, course_range, a[0], a[1], ga, op["char"])
+    if kind == "balloon_count":
+        return op_balloon_count(text, course_range, a[0], a[1], ga,
+                                int(op["count"]))
     if kind == "place":
         return op_place(text, course_range, a[0], a[1], ga, op["char"])
     if kind == "long" and b is not None:

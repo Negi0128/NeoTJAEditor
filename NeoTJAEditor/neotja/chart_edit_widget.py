@@ -849,6 +849,57 @@ class ChartEditWaveform(WaveformWidget):
             popup.adjustSize()
         return popup
 
+    #: 風船の頭を押したとみなす、帯の両端からのはみ出し(px)。
+    BALLOON_PICK_PX = 12
+
+    def balloon_at(self, x, y=None):
+        """押した所の風船・くす玉。(頭の音源時刻, いまの打数) か None。"""
+        if y is not None and self._row_at(y) != "note":
+            return None
+        r = self.BALLOON_PICK_PX
+        for st, e, kind in (self._span_audio or []):
+            if kind not in ("balloon", "kusudama"):
+                continue
+            x0, x1 = sorted((self._sec_to_x(st), self._sec_to_x(e)))
+            if x0 - r <= x <= x1 + r:
+                hits = 0
+                for t, h in getattr(self, "_balloon_hits", ()):
+                    if abs(t - (st + self.offset)) < 1e-4:
+                        hits = h
+                        break
+                return st, hits
+        return None
+
+    def open_balloon_popup(self, balloon):
+        """風船・くす玉の打数を入れる欄(右クリックの「打数…」)。"""
+        if self._read_only or balloon is None:
+            return None
+        st, hits = balloon
+        pos = self._pos_of_time(st)
+        if pos is None:
+            return None
+        m = int(pos)
+        frac = pos - m
+
+        def accept(txt):
+            try:
+                n = int(txt.strip())
+            except ValueError:
+                return False
+            if n < 0:
+                return False
+            self._run_op({"kind": "balloon_count", "a": (m, frac.numerator),
+                          "grid": frac.denominator, "count": n})
+            return True
+
+        popup = self._show_command_popup("打数", str(hits), accept)
+        if popup is not None:
+            hint = popup.findChild(QLabel, "hint")
+            if hint is not None:
+                hint.hide()         # 「空欄で削除」は打数には当たらない
+            popup.adjustSize()
+        return popup
+
     def open_lyric_fix_popup(self):
         """カーソルが乗っている帯の歌詞を直す欄(帯の**頭の #LYRIC** を直す)。
 
@@ -1304,6 +1355,9 @@ class ChartEditWaveform(WaveformWidget):
         # 親の _spans_raw は下で畳み直す(_collapse_open_spans)ので、親の
         # 「同じなら省く」は使えない。
         self._forget_input("spans")
+        # 風船・くす玉の打数(右クリックの「打数…」の初期値)。譜面時刻で持つ。
+        self._balloon_hits = [(float(b[0]), int(b[-1] or 0))
+                              for b in list(balloons or []) + list(kusudamas or [])]
         super().set_spans(rolls, balloons, kusudamas)
         self._spans_full = list(self._spans_raw or [])
         self._collapse_open_spans()
@@ -2797,6 +2851,12 @@ class ChartEditWaveform(WaveformWidget):
             fix = menu.addAction("歌詞を直す…")
             fix.setData("lyric_fix")
             fix.triggered.connect(self.open_lyric_fix_popup)
+        bal = self.balloon_at(at_x, at_y) if at_x is not None else None
+        if bal is not None:
+            act = menu.addAction("打数…")
+            act.setData("balloon_count")
+            act.triggered.connect(
+                lambda _c=False, b=bal: self.open_balloon_popup(b))
         stop = menu.addAction("歌詞をここで消す")
         stop.setData("lyric_stop")
         stop.setToolTip("文字の無い #LYRIC を置きます。ここで歌詞が消えます。")
