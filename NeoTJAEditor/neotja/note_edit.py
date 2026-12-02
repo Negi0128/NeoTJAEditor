@@ -935,16 +935,26 @@ def balloon_count_at(text, course_range, m, slot, grid):
     if body is None:
         return None
     k = _key(m, slot, grid)
-    for it in chart_items(text, body):
-        if it["ord"] is not None and it["k0"] == k:
-            vals = balloon_values(text, course_range)
-            o = it["ord"]
-            try:
-                cur = int(vals[o]) if o < len(vals) else 0
-            except ValueError:
-                cur = 0
-            return o, cur
-    return None
+    balloons = [it for it in chart_items(text, body) if it["ord"] is not None]
+    hit = next((it for it in balloons if it["k0"] == k), None)
+    if hit is None:
+        # 画面側の位置は丸めてある(1/192 や 1/1920)。7連符の頭などは丸めた
+        # 位置とぴったり合わず、黙って何もしなかった。同じ小節のいちばん
+        # 近い頭を拾う(丸めの幅 1/192 の2倍まで)。
+        near = [(abs(it["k0"][1] - k[1]), it) for it in balloons
+                if it["k0"][0] == k[0]
+                and abs(it["k0"][1] - k[1]) <= Fraction(1, 96)]
+        if near:
+            hit = min(near, key=lambda d: d[0])[1]
+    if hit is None:
+        return None
+    vals = balloon_values(text, course_range)
+    o = hit["ord"]
+    try:
+        cur = int(vals[o]) if o < len(vals) else 0
+    except ValueError:
+        cur = 0
+    return o, cur
 
 
 def op_balloon_count(text, course_range, m, slot, grid, count):

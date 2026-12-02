@@ -57,6 +57,16 @@ class BalloonCountOpTests(unittest.TestCase):
         self.assertIsNone(note_edit.run_op(BRANCH_TJA, rng, {
             "kind": "balloon_count", "a": (0, 1), "grid": 4, "count": 3}))
 
+    def test_rounded_position_still_finds_septuplet_balloon(self):
+        # 7連符の頭(1/7)を画面側で 1/192 に丸めた位置(27/192)から呼んでも
+        # 黙って何もしない、にならない。
+        t = "COURSE:oni\nBALLOON:5\n#START\n0700008,\n#END\n"
+        rng = _course_range(t)
+        r = note_edit.run_op(t, rng, {"kind": "balloon_count", "a": (0, 27),
+                                      "grid": 192, "count": 10})
+        self.assertIsNotNone(r)
+        self.assertIn("BALLOON:10", r["text"])
+
 
 class BalloonPopupTests(unittest.TestCase):
     def test_right_click_balloon_sets_count_as_one_undo(self):
