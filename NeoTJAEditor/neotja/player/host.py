@@ -1106,8 +1106,13 @@ class PlayerHost(QWidget):
         # start_intro の中で前の再生を片付ける(_end_play が _calib を消す)ので後で入れる。
         self._calib = back
 
+    def _ask_calibration(self, current, value, mean, n, sd):
+        """結果の窓を出す。「反映」なら True。試験はここを差し替える。"""
+        from neotja.player.calibration_dialog import CalibrationResultDialog
+        dlg = CalibrationResultDialog(current, value, mean, n, sd, self)
+        return dlg.exec() == CalibrationResultDialog.Accepted
+
     def _finish_calibration(self):
-        from PySide6.QtWidgets import QMessageBox
         from neotja.player import calibration
         back = self._calib
         offs = []
@@ -1123,21 +1128,14 @@ class PlayerHost(QWidget):
         if core is not None:
             core.stop_audio()
         value, mean, n, sd = calibration.suggest(offs)
-        if value is None:
-            QMessageBox.information(self, "判定調整",
-                                    "打数 %d / ばらつき %.0fms\nもう一度お試しください" % (n, sd))
-        else:
-            cur = int(self.cfg.get("player_input_lag", 0) or 0)
-            r = QMessageBox.question(self, "判定調整",
-                                     "平均 %+.1fms (%d打)\nInputLagFrame %d → %d"
-                                     % (mean, n, cur, value))
-            if r == QMessageBox.Yes:
-                self.cfg["player_input_lag"] = value
-                self.difficulty.settings.set_values(self.cfg)
-                try:
-                    self._save_cb()
-                except Exception:  # noqa: BLE001
-                    pass
+        cur = int(self.cfg.get("player_input_lag", 0) or 0)
+        if self._ask_calibration(cur, value, mean, n, sd) and value is not None:
+            self.cfg["player_input_lag"] = value
+            self.difficulty.settings.set_values(self.cfg)
+            try:
+                self._save_cb()
+            except Exception:  # noqa: BLE001
+                pass
         if back and back[0]:
             self.show_difficulty(back[0], back[1], fade="black")
         else:

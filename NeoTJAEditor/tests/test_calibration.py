@@ -23,5 +23,51 @@ class CalibrationTests(unittest.TestCase):
         self.assertIsNone(c.suggest([-0.1, 0.1] * 20)[0])       # ばらつきすぎ
 
 
+class ResultDialogTests(unittest.TestCase):
+    """結果は Player の見た目の窓で出す(QMessageBox ではない。2026-12-03)。"""
+
+    def setUp(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        self.app = QApplication.instance() or QApplication([])
+
+    def test_value_shown_with_apply(self):
+        from PySide6.QtWidgets import QLabel
+        from neotja.player.calibration_dialog import CalibrationResultDialog
+        d = CalibrationResultDialog(0, -12, -11.6, 42, 18.3)
+        texts = [w.text() for w in d.findChildren(QLabel)]
+        self.assertIn("0  →  -12", texts)
+        self.assertEqual(d.btn_ok.text(), "反映")
+        d.btn_ok.click()
+        self.assertEqual(d.result(), CalibrationResultDialog.Accepted)
+
+    def test_no_value_only_close(self):
+        from neotja.player.calibration_dialog import CalibrationResultDialog
+        d = CalibrationResultDialog(0, None, -30.2, 9, 61.0)
+        self.assertIsNone(d.btn_cancel)
+        d.btn_ok.click()
+        self.assertEqual(d.result(), CalibrationResultDialog.Rejected)
+
+    def test_finish_saves_only_when_applied(self):
+        from types import SimpleNamespace
+        from neotja.player.host import PlayerHost
+        for applied, want in ((True, -12), (False, 3)):
+            saved = []
+            st = SimpleNamespace(hit_offsets=[-0.012] * 30)
+            h = SimpleNamespace(
+                _calib=("song.tja", "Oni"), cfg={"player_input_lag": 3},
+                _core=SimpleNamespace(
+                    dock=SimpleNamespace(chart_preview=SimpleNamespace(play_state=lambda: st)),
+                    stop_audio=lambda: None),
+                _end_play=lambda: None,
+                _ask_calibration=lambda *a, ok=applied: ok,
+                difficulty=SimpleNamespace(settings=SimpleNamespace(set_values=lambda cfg: None)),
+                _save_cb=lambda: saved.append(1),
+                show_difficulty=lambda *a, **k: None, show_library=lambda: None)
+            PlayerHost._finish_calibration(h)
+            self.assertEqual(h.cfg["player_input_lag"], want)
+            self.assertEqual(bool(saved), applied)
+
+
 if __name__ == "__main__":
     unittest.main()
