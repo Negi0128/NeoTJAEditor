@@ -162,21 +162,13 @@ class DawPage(QWidget):
                            self._on_move_mode, enabled=False)
         self.btn_move.setCheckable(True)
         bar.addSpacing(10)
-        self.btn_cut = tb("カット", "選んだ範囲を削って後ろを詰める",
+        self.btn_cut = tb("削除", "選んだ範囲を消して、後ろを詰めてつなぐ (Delete)",
                           self._on_cut, enabled=False)
-        self.btn_keep = tb("切り出し", "選んだ範囲だけを残す",
-                           lambda: self._on_range_tool("keep"), enabled=False)
-        self.btn_silence = tb("無音", "選んだ範囲を音の無い状態にする",
-                              lambda: self._on_range_tool("silence"), enabled=False)
-        self.btn_gain = tb("音量…", "選んだ範囲の音量を上げ下げする",
-                           lambda: self._on_range_tool("gain"), enabled=False)
-        self.btn_norm = tb("ノーマライズ",
-                           "いちばん大きい音を -1 dB にそろえる(選んでいなければ曲全体)",
-                           self._on_normalize, enabled=False)
-        self.btn_fade_in = tb("フェードイン", "選んだ範囲で音を 0 から上げる",
-                              lambda: self._on_range_tool("fade_in"), enabled=False)
-        self.btn_fade_out = tb("フェードアウト", "選んだ範囲で音を 0 まで下げる",
-                               lambda: self._on_range_tool("fade_out"), enabled=False)
+        self.btn_copy = tb("コピー", "選んだ範囲を控える (Ctrl+C)",
+                           lambda: self._run_key("copy"), enabled=False)
+        self.btn_paste = tb("貼り付け",
+                            "控えた音を挟む。範囲を選んでいれば置き換え、無ければカーソルの位置 (Ctrl+V)",
+                            lambda: self._run_key("paste"), enabled=False)
         bar.addSpacing(10)
         self.btn_undo = tb("元に戻す", "元に戻す",
                            lambda: self._edit("undo"), enabled=False)
@@ -293,11 +285,6 @@ class DawPage(QWidget):
         f.setBold(True)
         self.lab_name.setFont(f)
         v.addWidget(self.lab_name)
-        self.btn_mute = QPushButton("ミュート")
-        self.btn_mute.setCheckable(True)
-        self.btn_mute.toggled.connect(self._on_track)
-        self.btn_mute.setFocusPolicy(Qt.NoFocus)
-        v.addWidget(self.btn_mute)
         self.sld_gain = QSlider(Qt.Horizontal)
         self.sld_gain.setStyleSheet(
             "QSlider { background: transparent; }"
@@ -306,9 +293,10 @@ class DawPage(QWidget):
             "QSlider::sub-page:horizontal { background: #4a6fb0; border-radius: 2px; }"
             "QSlider::handle:horizontal { width: 10px; margin: -5px 0;"
             " background: #e8ecf4; border-radius: 5px; }")
-        self.sld_gain.setRange(-240, 120)        # 0.1 dB 刻み(-24 〜 +12 dB)
+        # 0.1 dB 刻み。全体の音量を下げるだけ(-40 〜 0 dB)。
+        self.sld_gain.setRange(-400, 0)
         self.sld_gain.setValue(0)
-        self.sld_gain.setToolTip("トラックの音量。保存するとき音に焼く(ダブルクリックで 0 dB)")
+        self.sld_gain.setToolTip("全体の音量を下げる。保存するとき音に書き込む(ダブルクリックで 0 dB)")
         self.sld_gain.valueChanged.connect(self._on_track)
         self.sld_gain.installEventFilter(self)
         self.sld_gain.setFocusPolicy(Qt.NoFocus)
@@ -337,6 +325,10 @@ class DawPage(QWidget):
         if mods == Qt.NoModifier:
             if key == Qt.Key_Space:
                 return "play"
+            if key == Qt.Key_Left and not self.wave.offset_mode:
+                return "prev"
+            if key == Qt.Key_Right and not self.wave.offset_mode:
+                return "next"
             if key in (Qt.Key_Delete, Qt.Key_Backspace):
                 return "cut"
             if key == Qt.Key_Escape and self.wave.selection_range() is not None:
@@ -366,6 +358,8 @@ class DawPage(QWidget):
     def _run_key(self, act):
         if act == "play":
             self._on_play()
+        elif act in ("prev", "next"):
+            self.step_cursor(1 if act == "next" else -1)
         elif act == "clear":
             self.wave.set_selection_range(None)
         elif act == "all":
@@ -394,6 +388,56 @@ class DawPage(QWidget):
             if btn.isEnabled():
                 self._edit(act)
 
+    #: 貼り付けられる音を控えているか(ドックが教える)。
+    _can_paste = False
+
+    def set_can_paste(self, on):
+        self._can_paste = bool(on)
+        self._sync_tools()
+
+    def grid_step_target(self, t, direction):
+        """t から direction(+1 / -1)へ1つ先のグリッドの時刻。
+
+        グリッドは 1/4 拍ごと。1/4 で割り切れない小節(7/8 など)は、余りの
+        ぶん次の小節線に止まる(波形のグリッドが小節の頭から数え直すので、
+        そのままそうなる)。最初の小節線より前・最後の小節線より後は、その
+        場所の BPM の 1/4 で端の線から数えて続ける。"""
+        import math
+        times = list(self.wave._click_time_list or [])
+        eps = 1e-6
+        if not times:
+            times = [0.0]
+        first, last = times[0], times[-1]
+        bpm, _m = self._bpm_meter_at(t)
+        step = 60.0 / bpm if bpm and bpm > 0 else 0.5
+        if direction > 0:
+            if t + eps < first:
+                # 譜面より前: 最初の線から 1/4 ずつ手前に並ぶ点のうち、t の次。
+                k = math.floor((first - (t + eps)) / step)
+                return first - k * step
+            i = bisect.bisect_right(times, t + eps)
+            if i < len(times):
+                return times[i]
+            k = math.floor((t + eps - last) / step) + 1
+            return last + k * step
+        if t - eps > last:
+            # 最後の線より後: 最後の線から 1/4 ずつ並ぶ点のうち、t の前。
+            k = math.ceil((t - eps - last) / step) - 1
+            return last + max(0, k) * step
+        i = bisect.bisect_left(times, t - eps)
+        if i > 0:
+            return times[i - 1]
+        k = math.floor((first - (t - eps)) / step) + 1
+        return first - k * step
+
+    def step_cursor(self, direction):
+        """カーソル(赤い線)をグリッド1つぶん送る。"""
+        w = self.wave
+        dest = self.grid_step_target(w.position_sec, direction)
+        lo, hi = w._wave_lead, w._wave_lead + (w.mips.duration if w.mips else 0.0)
+        dest = max(lo, min(dest, hi))
+        self._seek_sec(max(0.0, dest - w._wave_lead))
+
     def _on_range_tool(self, name):
         """選んだ範囲に道具を使う(範囲は助走を引いた音源の秒で渡す)。"""
         rng = self.wave.selection_range()
@@ -416,38 +460,26 @@ class DawPage(QWidget):
         self.wave.set_shift_mode(on)
         self._sync_tools()
 
-    def _on_normalize(self):
-        rng = self.wave.selection_range()
-        if rng is None:
-            self._edit("normalize", None, None)
-        else:
-            self._on_range_tool("normalize")
-
     def _sync_tools(self):
         self.btn_move.setEnabled(self._editable)
-        self.btn_norm.setEnabled(self._editable)
+        self.btn_paste.setEnabled(self._editable and self._can_paste)
         if not self._editable and self.btn_move.isChecked():
             self.btn_move.setChecked(False)
             self._on_move_mode(False)
         on = self._editable and self.wave.selection_range() is not None
-        for b in (self.btn_cut, self.btn_keep, self.btn_silence, self.btn_gain,
-                  self.btn_fade_in, self.btn_fade_out):
+        for b in (self.btn_cut, self.btn_copy):
             b.setEnabled(on)
 
     def _on_track(self, *_a):
         db = self.sld_gain.value() / 10.0
         self.lab_gain.setText("%+.1f dB" % db if db else "0.0 dB")
-        self._edit("track", db, self.btn_mute.isChecked())
+        self._edit("track", db, False)
 
     def reset_track(self, keep_mute=False):
         """新しい音源を読んだ・保存で音量を焼いたとき、見出しを 0 dB へ。"""
-        for w in (self.sld_gain, self.btn_mute):
-            w.blockSignals(True)
+        self.sld_gain.blockSignals(True)
         self.sld_gain.setValue(0)
-        if not keep_mute:
-            self.btn_mute.setChecked(False)
-        for w in (self.sld_gain, self.btn_mute):
-            w.blockSignals(False)
+        self.sld_gain.blockSignals(False)
         self.lab_gain.setText("0.0 dB")
 
     def set_track_name(self, name):

@@ -2674,12 +2674,6 @@ class PreviewDock(QDockWidget):
         """DAW の道具から呼ばれる。name は "cut" / "undo" / "redo"。"""
         if name == "cut":
             self.daw_cut(*args)
-        elif name == "keep":
-            self.daw_keep(*args)
-        elif name == "silence":
-            self.daw_silence(*args)
-        elif name == "gain":
-            self.daw_gain(*args)
         elif name == "shift":
             self.daw_shift(*args)
         elif name == "copy":
@@ -2689,12 +2683,7 @@ class PreviewDock(QDockWidget):
                 self.daw_cut(*args)
         elif name == "paste":
             self.daw_paste(*args)
-        elif name == "normalize":
-            self.daw_normalize(*args)
-        elif name == "fade_in":
-            self.daw_fade(*args, fade_in=True)
-        elif name == "fade_out":
-            self.daw_fade(*args, fade_in=False)
+
         elif name == "undo":
             self._daw_step(self._daw_undo, self._daw_redo)
         elif name == "redo":
@@ -2859,34 +2848,6 @@ class PreviewDock(QDockWidget):
         self._daw_apply(new)
         return True
 
-    #: ノーマライズの行き先(いちばん大きい音の高さ, dB)。
-    DAW_NORMALIZE_DB = -1.0
-
-    def daw_normalize(self, a=None, b=None):
-        """a〜b 秒(None なら曲全体)の、いちばん大きい音を -1 dB にそろえる。
-        無音しか無ければ何もしない。"""
-        pcm = self._daw_pcm
-        if pcm is None:
-            return False
-        if a is None or b is None:
-            i0, i1 = 0, pcm.shape[0]
-        else:
-            span = self._daw_span(a, b)
-            if span is None:
-                return False
-            i0, i1 = span
-        peak = float(abs(pcm[i0:i1]).max()) if i1 > i0 else 0.0
-        if peak <= 1e-6:
-            return False
-        g = (10.0 ** (self.DAW_NORMALIZE_DB / 20.0)) / peak
-        if abs(g - 1.0) < 1e-4:
-            return False
-        self._daw_push_undo()
-        new = pcm.copy()
-        new[i0:i1] *= g
-        self._daw_apply(new)
-        return True
-
     #: DAW のコピーした音(PCM)。曲を読み替えても残す(同じ曲へ戻したとき用)。
     _daw_clip = None
     _daw_clip_sr = None
@@ -2898,6 +2859,8 @@ class PreviewDock(QDockWidget):
             return False
         self._daw_clip = self._daw_pcm[span[0]:span[1]].copy()
         self._daw_clip_sr = self._daw_sr
+        if self.daw_page is not None:
+            self.daw_page.set_can_paste(True)
         return True
 
     def daw_paste(self, a=None, b=None):
@@ -2941,82 +2904,6 @@ class PreviewDock(QDockWidget):
         i0 = max(0, min(n, int(round(min(a, b) * sr))))
         i1 = max(0, min(n, int(round(max(a, b) * sr))))
         return (i0, i1) if i1 > i0 else None
-
-    def daw_keep(self, a, b):
-        """切り出し: a〜b 秒だけを残し、前後を捨てる。前を捨てたぶんは
-        カットと同じく、譜面の前に掛かった長さだけ OFFSET を直す。"""
-        span = self._daw_span(a, b)
-        if span is None:
-            return False
-        i0, i1 = span
-        sr = self._daw_sr
-        off = float(self.spin_offset.value())
-        overlap = max(0.0, min(i0 / sr, max(0.0, -off)))
-        self._daw_push_undo()
-        self._daw_apply(self._daw_pcm[i0:i1].copy())
-        if overlap > 0:
-            self.spin_offset.setValue(round(off + overlap, 3))
-        if self.daw_page is not None:
-            self.daw_page.wave.set_selection_range(None)
-        self._seek_padded(self._pcm_lead_sec)
-        return True
-
-    def daw_silence(self, a, b):
-        """無音: a〜b 秒を音の無い状態にする(長さは変えない)。"""
-        span = self._daw_span(a, b)
-        if span is None:
-            return False
-        i0, i1 = span
-        self._daw_push_undo()
-        new = self._daw_pcm.copy()
-        new[i0:i1] = 0.0
-        self._daw_apply(new)
-        return True
-
-    #: 音量の dB を聞く(既定は窓で聞く。試験では差し替える)。() → float か None。
-    daw_gain_ask_cb = None
-
-    def daw_gain(self, a, b, db=None):
-        """音量: a〜b 秒を db デシベル上げ下げする(db が無ければ窓で聞く)。
-        1.0 を超えたぶんはそのまま(書き出しのときに割れるので、上げすぎに注意)。"""
-        span = self._daw_span(a, b)
-        if span is None:
-            return False
-        if db is None:
-            ask = self.daw_gain_ask_cb
-            if ask is None:
-                from PySide6.QtWidgets import QInputDialog
-                def ask():
-                    v, ok = QInputDialog.getDouble(
-                        self.game_preview_window, "音量",
-                        "選んだ範囲の音量（dB）", 0.0, -60.0, 24.0, 1)
-                    return v if ok else None
-            db = ask()
-            if db is None:
-                return False
-        i0, i1 = span
-        self._daw_push_undo()
-        new = self._daw_pcm.copy()
-        new[i0:i1] *= float(10.0 ** (float(db) / 20.0))
-        self._daw_apply(new)
-        return True
-
-    def daw_fade(self, a, b, fade_in=True):
-        """フェードイン/アウト: a〜b 秒で 0→1(イン)か 1→0(アウト)へ直線で。"""
-        import numpy as np
-        span = self._daw_span(a, b)
-        if span is None:
-            return False
-        i0, i1 = span
-        ramp = np.linspace(0.0, 1.0, i1 - i0, dtype=np.float32)
-        if not fade_in:
-            ramp = ramp[::-1]
-        self._daw_push_undo()
-        new = self._daw_pcm.copy()
-        seg = new[i0:i1]
-        seg *= ramp.reshape(-1, 1) if seg.ndim == 2 else ramp
-        self._daw_apply(new)
-        return True
 
     def _daw_push_undo(self):
         self._daw_undo.append((self._daw_pcm, float(self.spin_offset.value())))

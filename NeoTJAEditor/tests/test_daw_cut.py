@@ -38,45 +38,18 @@ class DawCutTest(unittest.TestCase):
             self.assertEqual(d._daw_pcm.shape[0], n0)
             d._daw_edit("redo")
             self.assertEqual(d._daw_pcm.shape[0], n0 - sr)
-            # 切り出し: 1〜3 秒だけ残す。譜面は 1 秒目からなので OFFSET が 0 へ。
-            d._daw_edit("undo")
-            d.spin_offset.setValue(-1.0)
-            self.assertTrue(d.daw_keep(1.0, 3.0))
-            self.assertEqual(d._daw_pcm.shape[0], 2 * sr)
-            self.assertAlmostEqual(d.spin_offset.value(), 0.0)
-            d._daw_edit("undo")
-            self.assertAlmostEqual(d.spin_offset.value(), -1.0)
-            # 無音: 長さはそのまま、範囲だけ 0。
-            self.assertTrue(d.daw_silence(0.5, 1.5))
-            self.assertEqual(d._daw_pcm.shape[0], n0)
-            self.assertEqual(float(abs(d._daw_pcm[int(0.5 * sr):int(1.5 * sr)]).max()), 0.0)
-            # 音量: -6 dB で半分ほど。窓は出さずに値を渡す。
-            import numpy as np
-            # 試験の音源は無音なので、ここから先は山のある音で確かめる。
-            loud = np.random.default_rng(1).uniform(-0.3, 0.3, d._daw_pcm.shape)
-            loud[int(7.0 * sr)] = 0.5
-            d._daw_apply(loud.astype(np.float32))
-            ref = d._daw_pcm.copy()
-            d.daw_gain_ask_cb = lambda: -6.0206
-            d._daw_edit("gain", 2.0, 3.0)
-            seg = slice(int(2.0 * sr), int(3.0 * sr))
-            self.assertTrue(np.allclose(d._daw_pcm[seg], ref[seg] * 0.5, atol=1e-5))
-            # フェードイン: 頭が 0、終わりが元の大きさ。
-            d._daw_edit("fade_in", 3.0, 4.0)
-            i0, i1 = int(3.0 * sr), int(4.0 * sr)
-            self.assertEqual(float(abs(d._daw_pcm[i0]).max()), 0.0)
-            self.assertTrue(np.allclose(d._daw_pcm[i1 - 1], ref[i1 - 1], atol=1e-4))
-            d._daw_edit("fade_out", 3.0, 4.0)
-            self.assertEqual(float(abs(d._daw_pcm[i1 - 1]).max()), 0.0)
-            # ノーマライズ: 範囲なら範囲だけ、無ければ全体の山が -1 dB。
-            top = 10 ** (-1 / 20)
-            outside = d._daw_pcm[:int(5.0 * sr)].copy()
-            d._daw_edit("normalize", 6.0, 8.0)
-            seg = d._daw_pcm[int(6.0 * sr):int(8.0 * sr)]
-            self.assertAlmostEqual(float(abs(seg).max()), top, places=4)
-            self.assertTrue(np.array_equal(d._daw_pcm[:int(5.0 * sr)], outside))
-            d.daw_page._on_normalize()
-            self.assertAlmostEqual(float(abs(d._daw_pcm).max()), top, places=4)
+            # ボタンは 削除・コピー・貼り付け だけ(利用者の指定 2026-12-04)。
+            page = d.daw_page
+            for gone in ("btn_keep", "btn_silence", "btn_gain", "btn_norm",
+                         "btn_fade_in", "btn_fade_out", "btn_mute"):
+                self.assertFalse(hasattr(page, gone), gone)
+            self.assertEqual([page.btn_cut.text(), page.btn_copy.text(),
+                              page.btn_paste.text()], ["削除", "コピー", "貼り付け"])
+            self.assertFalse(page.btn_paste.isEnabled())       # まだ何も控えていない
+            page.wave.set_selection_range((page.wave._wave_lead + 1.0,
+                                           page.wave._wave_lead + 2.0))
+            page.btn_copy.click()
+            self.assertTrue(page.btn_paste.isEnabled())
 
 
     @real_qt_test
@@ -210,6 +183,49 @@ class DawCutTest(unittest.TestCase):
             self.assertAlmostEqual(wave.position_sec, lead + 2.5, delta=0.15)
 
     @real_qt_test
+    def test_arrow_keys_step_by_quarter(self):
+        """← / → でカーソルが 1/4 ずつ動く。1/4 で割り切れない小節(7/8)は、
+        余りのぶん次の小節線に止まる。"""
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        with editor_session() as (win, root):
+            win.config_data["master_volume"] = 0.0
+            win.config_data["daw_unlocked"] = True
+            win.show()
+            # BPM120: 1/4 = 0.5 秒。2小節目が 7/8(1.75 秒)。
+            open_test_chart(win, root, body="1111,\n#MEASURE 7/8\n1111111,\n#MEASURE 4/4\n1111,\n")
+            d = win.preview_dock
+            d.set_bottom_mode(d.MODE_WAVE)
+            for _ in range(100):
+                if d._daw_pcm is not None:
+                    break
+                QTest.qWait(30)
+            page = d.daw_page
+            wave = page.wave
+            lead = wave._wave_lead
+            pos = lambda: wave.position_sec - lead
+            def press(key):
+                QTest.keyClick(wave, key)
+                for _ in range(30):
+                    QTest.qWait(20)
+                    if abs(wave.position_sec - want - lead) < 0.02:
+                        break
+            wave.setFocus()
+            d._seek_padded(lead + 0.0)
+            QTest.qWait(100)
+            got = []
+            for want in (0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 3.75, 4.25):
+                press(Qt.Key_Right)
+                got.append(round(pos(), 2))
+            self.assertEqual(got, [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 3.75, 4.25])
+            want = 3.75
+            press(Qt.Key_Left)
+            self.assertAlmostEqual(pos(), 3.75, delta=0.02)
+            want = 3.5
+            press(Qt.Key_Left)
+            self.assertAlmostEqual(pos(), 3.5, delta=0.02)
+
+    @real_qt_test
     def test_keys(self):
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
@@ -322,7 +338,7 @@ class DawCutTest(unittest.TestCase):
             self.assertEqual(len(asked), 3)
 
     @real_qt_test
-    def test_track_gain_and_mute(self):
+    def test_track_gain(self):
         import tempfile
         from unittest import mock
         import numpy as np
@@ -351,11 +367,8 @@ class DawCutTest(unittest.TestCase):
             self.assertAlmostEqual(vols[-1], base * 10 ** (-6 / 20), places=5)
             self.assertEqual(page.lab_gain.text(), "-6.0 dB")
             self.assertTrue(page.btn_save.isEnabled())
-            # ミュート: 0。外すと戻る。
-            page.btn_mute.setChecked(True)
-            self.assertEqual(vols[-1], 0.0)
-            page.btn_mute.setChecked(False)
-            self.assertAlmostEqual(vols[-1], base * 10 ** (-6 / 20), places=5)
+            # 上げることはできない(下げるだけ)。
+            self.assertEqual(page.sld_gain.maximum(), 0)
             # 曲の音量つまみを動かしても掛かったまま。
             d.volume_slider.setValue(50)
             self.assertAlmostEqual(vols[-1], 0.5 * 10 ** (-6 / 20), places=5)
