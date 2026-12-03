@@ -3628,6 +3628,11 @@ class MainWindow(QMainWindow):
             return True
         if t in _ALT_EVENT_TYPES and event.key() == Qt.Key_Alt:
             return True
+        if (t == QEvent.KeyPress and event.key() == Qt.Key_Space
+                and self._space_plays(obj, event)):
+            self.preview_dock._toggle_play_pause()
+            event.accept()
+            return True
         if t == QEvent.ShortcutOverride:
             return False            # Alt 以外のショートカット確認は素通し
         # マウスのサイドボタンで作譜の分割を変える(利用者の希望
@@ -3652,6 +3657,44 @@ class MainWindow(QMainWindow):
                 and self._grid_side_target() is not None):
             return True
         return super().eventFilter(obj, event)
+
+    def _space_plays(self, obj, event):
+        """Space を再生/一時停止に回すか(利用者の指定 2026-12-04)。
+
+        窓の中で、左の TJA 欄以外にフォーカスがあるときに再生する。ボタンに
+        フォーカスがあると、今までは Space がそのボタンを押していた。
+        回さないのは —
+          ・TJA 欄・文字や数を入れる欄(空白を打つ/値を変えるため)
+          ・レーン・波形・作譜ペイン(自分で Space を扱っている。作譜ペインは
+            WaveformWidget の子クラス)
+          ・Player を出しているとき・モーダルな窓が開いているとき
+        """
+        if event.modifiers() != Qt.NoModifier or event.isAutoRepeat():
+            return False
+        fw = QApplication.focusWidget()
+        if fw is None or obj is not fw or fw.window() is not self:
+            return False
+        if QApplication.activeModalWidget() is not None or self.is_player_visible():
+            return False
+        dock = getattr(self, "preview_dock", None)
+        if dock is None or not hasattr(dock, "_toggle_play_pause"):
+            return False
+        from PySide6.QtWidgets import QAbstractSpinBox, QPlainTextEdit, QTextEdit
+        if isinstance(fw, (QLineEdit, QAbstractSpinBox, QTextEdit, QPlainTextEdit)):
+            return False
+        if isinstance(fw, QComboBox) and fw.isEditable():
+            return False
+        editor = getattr(self, "editor", None)
+        if editor is not None and (fw is editor or editor.isAncestorOf(fw)):
+            return False
+        from neotja.chart_preview_widget import ChartPreviewWidget
+        from neotja.waveform_widget import WaveformWidget
+        w = fw
+        while w is not None:
+            if isinstance(w, (ChartPreviewWidget, WaveformWidget)):
+                return False
+            w = w.parentWidget()
+        return True
 
     def _grid_side_target(self):
         """サイドボタンで分割を変えられる作譜ペイン。無い/使えないなら None。"""
