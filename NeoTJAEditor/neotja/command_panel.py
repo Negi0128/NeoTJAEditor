@@ -16,7 +16,7 @@ LANE_Y=196、枠はその 56px 上から)。窓は広げない・レーンには
 数字が飛ぶのを防ぐため。
 """
 
-from neotja.measure_value import MEASURE_PATTERN, fmt_meter, parse_meter
+from neotja.measure_value import fmt_meter, fmt_part, parse_meter
 from PySide6.QtCore import Qt, QTimer, Signal, QEvent
 from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QPushButton, QSpinBox,
@@ -66,6 +66,32 @@ class _ScrollSpinBox(_CommandDoubleSpinBox):
 
 class _CommandSpinBox(_SelectAllOnClick, QSpinBox):
     pass
+
+
+class _MeterSpinBox(_CommandDoubleSpinBox):
+    """拍子記号の分子・分母。小数も入る(`0.25/16`。利用者の指定 2026-12-03)。
+
+    整数は「4」のまま出す(「4.000000」にしない)。矢印は 1 ずつ。1 より
+    下へは矢印では行かない(0.25 などは打って入れる)。"""
+
+    DECIMALS = 6
+
+    def __init__(self):
+        super().__init__()
+        self.setDecimals(self.DECIMALS)
+        self.setRange(10 ** -self.DECIMALS, 99999)
+        self.setSingleStep(1.0)
+
+    def textFromValue(self, value):
+        return fmt_part(round(float(value), self.DECIMALS))
+
+    def stepBy(self, steps):
+        if self.value() + steps < 1:
+            if self.value() <= 1:
+                return
+            self.setValue(1)
+            return
+        super().stepBy(steps)
 
 
 class CommandPanel(QFrame):
@@ -184,12 +210,10 @@ class CommandPanel(QFrame):
                        0, 0)
 
         # --- 拍子記号 ---
-        self.sp_num = _CommandSpinBox()
-        self.sp_num.setRange(1, 99999)
+        self.sp_num = _MeterSpinBox()
         self.sp_num.setValue(4)
         self.sp_num.setFixedWidth(self.MEASURE_SPIN_W)
-        self.sp_den = _CommandSpinBox()
-        self.sp_den.setRange(1, 99999)
+        self.sp_den = _MeterSpinBox()
         self.sp_den.setValue(4)
         self.sp_den.setFixedWidth(self.MEASURE_SPIN_W)
         slash = QLabel("/")
@@ -199,8 +223,8 @@ class CommandPanel(QFrame):
         # (利用者の指定 2026-10-31)。
         measure_box = self._box("measure", "拍子記号",
                                  [self.sp_num, slash, self.sp_den], "MEASURE",
-                                 lambda: "%d/%d" % (self.sp_num.value(),
-                                                    self.sp_den.value()),
+                                 lambda: fmt_meter(self.sp_num.value(),
+                                                   self.sp_den.value()),
                                  mark=self._meter_mark,
                                  btn_w=self.MEASURE_BTN_W)
         measure_box.layout().itemAt(1).layout().setSpacing(2)
@@ -756,10 +780,9 @@ class CommandPanel(QFrame):
                 self._sync_hs_bpm()
             if measure:
                 mt = parse_meter(measure)
-                # 欄は整数だけ。小数の拍子(0.25/16 など)は欄を書き換えない。
-                if mt is None or any(x.denominator != 1 for x in mt):
+                if mt is None:
                     return
-                n, d = (int(x) for x in mt)
+                n, d = (float(x) for x in mt)
                 if not self.sp_num.hasFocus():
                     self._put(self.sp_num, n)
                 if not self.sp_den.hasFocus():

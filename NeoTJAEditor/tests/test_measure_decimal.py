@@ -62,5 +62,32 @@ class EditTests(unittest.TestCase):
         self.assertEqual(_measure("4/4"), ("4", "4"))
 
 
+class PanelTests(unittest.TestCase):
+    def test_panel_fields_take_decimals(self):
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from neotja.command_panel import CommandPanel
+        app = QApplication.instance() or QApplication([])
+        panel = CommandPanel()
+        try:
+            panel.set_values(measure="0.25/16")
+            self.assertEqual(panel.sp_num.text(), "0.25")
+            self.assertEqual(panel.sp_den.text(), "16")
+            panel.set_values(measure="4/4")
+            self.assertEqual(panel.sp_num.text(), "4")
+            # 打った小数がそのまま本文の値になる
+            le = panel.sp_num.lineEdit()
+            le.selectAll(); le.insert("0.5"); panel.sp_num.interpretText()
+            self.assertEqual(fmt_meter(panel.sp_num.value(), panel.sp_den.value()), "0.5/4")
+            # 矢印は 1 ずつ。1 より下へは矢印で行かない
+            panel.sp_num.setValue(2); panel.sp_num.stepBy(-1); panel.sp_num.stepBy(-1)
+            self.assertEqual(panel.sp_num.value(), 1)
+            panel.sp_num.setValue(0.25); panel.sp_num.stepBy(1)
+            self.assertEqual(panel.sp_num.value(), 1.25)
+        finally:
+            panel.close()
+
+
 if __name__ == "__main__":
     unittest.main()
