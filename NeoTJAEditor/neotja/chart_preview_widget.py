@@ -4193,6 +4193,26 @@ class ChartPreviewWidget(QWidget):
         off = self._offset
         return tnde_ms_floor(t - off) + off
 
+    def _draw_t(self, t: float) -> float:
+        """レーンに描くときの音符・小節線の時刻。TNDE(TJAPlayer3 系)は
+        音符や小節線の時刻も曲の時刻の整数ミリ秒で持っているので、今の時刻
+        (_view_time)と同じく切り捨てる。今の時刻だけ切り捨てると、1小節が
+        1ms 前後のストロボ(幸福な死を: 1.2821ms)で線がコマごとに飛び、
+        TNDE では止まって見える線が10本ほど散って見えていた(2026-12-03)。
+        判定・打音・作譜ペインは本当の時刻のまま。"""
+        if not self._tnde_ms:
+            return t
+        off = self._offset
+        return tnde_ms_floor(t - off) + off
+
+    def _bar_draw_times(self):
+        """_bar_times を _draw_t で丸めたもの。OFFSET が変わるまで使い回す。"""
+        key = (id(self._bar_times), len(self._bar_times), self._offset, self._tnde_ms)
+        if getattr(self, "_bar_draw_key", None) != key:
+            self._bar_draw_list = [self._draw_t(t) for t in self._bar_times]
+            self._bar_draw_key = key
+        return self._bar_draw_list
+
     def _speed(self, bpm: float, scroll: float = 1.0) -> float:
         b = bpm if bpm and bpm > 0 else DEFAULT_BPM
         # 等速モードでは HS(scroll)を 1.0 固定にする(表示だけ)。
@@ -4762,7 +4782,7 @@ class ChartPreviewWidget(QWidget):
         #   余白 8px は線の太さ(最大3)とアンチエイリアスのぶん。クリップ矩形は
         #   x=0..lane_w なので、そこに1画素でも掛かりうる範囲は必ず内側に入る。
         # 属性引きもループの外へ出す(1300回 x 3回引いていた)。
-        bar_times = self._bar_times
+        bar_times = self._bar_draw_times()
         bar_speeds = self._bar_speeds
         bar_visible = self._bar_visible
         x_lo, x_hi = -8.0, lane_w + 8.0
@@ -4937,7 +4957,7 @@ class ChartPreviewWidget(QWidget):
         for i in range(lo, hi):
             t = self._note_times[i]
             if t > now:
-                x = judge_x + (t - now) * self._note_speeds[i]
+                x = judge_x + (self._draw_t(t) - now) * self._note_speeds[i]
                 if x < -rb or x > lane_w + rb:
                     continue
                 draw_items.append((t, "note", (i, x)))
@@ -4946,7 +4966,7 @@ class ChartPreviewWidget(QWidget):
                 # 過ぎて左へ流れ去る(本家と同じ)。不可の窓を出たあとも消さ
                 # ない — 消すと「間に合わなかった」のか「叩けた」のかが
                 # 画面から分からなくなる。
-                x = judge_x + (t - now) * self._note_speeds[i]
+                x = judge_x + (self._draw_t(t) - now) * self._note_speeds[i]
                 if x < -rb:
                     continue
                 draw_items.append((t, "note", (i, x)))
@@ -5220,7 +5240,7 @@ class ChartPreviewWidget(QWidget):
                     continue
                 c = self._note_chars[i]
                 big = c in NOTE_BIG
-                x = judge_x + (t - now) * self._note_speeds[i]
+                x = judge_x + (self._draw_t(t) - now) * self._note_speeds[i]
                 # 音符と同じ理由でレーンの外は描かない(上の draw_items の説明)。
                 # 文字は音符より小さいので、音符の半径ぶん見ておけば足りる。
                 if x < -rb or x > lane_w + rb:

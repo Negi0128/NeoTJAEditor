@@ -81,5 +81,40 @@ class ViewTimeTests(unittest.TestCase):
                                math.floor(1.23456 * 120) / 120)
 
 
+class DrawTimeTests(unittest.TestCase):
+    """小節線・音符の時刻も曲の時刻の整数ミリ秒で描く(2026-12-03)。
+    今の時刻だけ切り捨てると、幸福な死を(1小節 1.2821ms)で線がコマごとに
+    飛んで10本ほど散る。TNDE と同じく両方切り捨てれば、判定枠の線が止まる。"""
+
+    def fake(self, off, tnde=True):
+        f = SimpleNamespace(_tnde_ms=tnde, _offset=off, _bar_times=[])
+        f._draw_t = lambda t: ChartPreviewWidget._draw_t(f, t)
+        return f
+
+    def test_off_keeps_real_time(self):
+        self.assertEqual(ChartPreviewWidget._draw_t(self.fake(0.1, False), 1.23456), 1.23456)
+
+    def test_bar_at_judge_stays_still(self):
+        off = -10.440
+        f = self.fake(off)
+        m = 0.0012821                      # 1.2821ms
+        bars = [15.0 + i * m for i in range(400)]
+        for k in range(24):
+            now = view_time(15.1 + k / 120.0, off)
+            d = [round((f._draw_t(b) - now) * 1000, 6) for b in bars]
+            # 描く距離はいつも整数ミリ秒 → 判定枠(0ms)に線が1本居続ける
+            self.assertTrue(all(abs(x - round(x)) < 1e-6 for x in d))
+            self.assertIn(0.0, [abs(x) for x in d])
+
+    def test_bar_list_is_cached_until_offset_changes(self):
+        f = self.fake(0.0)
+        f._bar_times = [0.0012345, 0.0024690]
+        a = ChartPreviewWidget._bar_draw_times(f)
+        self.assertEqual([round(x, 6) for x in a], [0.001, 0.002])
+        self.assertIs(ChartPreviewWidget._bar_draw_times(f), a)
+        f._offset = 0.0005
+        self.assertIsNot(ChartPreviewWidget._bar_draw_times(f), a)
+
+
 if __name__ == "__main__":
     unittest.main()
