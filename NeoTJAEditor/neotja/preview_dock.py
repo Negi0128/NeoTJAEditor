@@ -4513,7 +4513,9 @@ class PreviewDock(QDockWidget):
         self.set_bottom_mode(self.MODE_EDIT)
         return True
 
-    # ---- DAW の鍵(実験的機能。環境設定「DAW」で開ける) ----
+    # ---- DAW の鍵 ----
+    # いまは隠してある: 環境設定に欄は無く、既定はオフ。settings.json の
+    # daw_unlocked を手で true にしたときだけ並ぶ(開発用)。
     def daw_unlocked(self):
         return bool(self.config_data.get("daw_unlocked", False))
 

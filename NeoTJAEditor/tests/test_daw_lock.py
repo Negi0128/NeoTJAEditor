@@ -1,4 +1,5 @@
-"""DAW は Player と同じく実験的機能。環境設定で有効にしたときだけ出る(2026-12-04)。"""
+"""DAW は隠してある。既定はオフで、settings.json の daw_unlocked を手で
+true にしたときだけモードに並ぶ(2026-12-04)。"""
 import unittest
 
 from gui_support import editor_session, open_test_chart, real_qt_test
@@ -34,19 +35,20 @@ class DawLockTest(unittest.TestCase):
             self.assertEqual(d.bottom_stack.currentIndex(), d.MODE_EDIT)
 
     @real_qt_test
-    def test_settings_checkbox(self):
+    def test_hidden_from_settings_and_help(self):
+        """いまは隠してある: 環境設定にも、ヘルプの目次にも出さない。"""
+        from neotja.dialogs import help_window
         from neotja.dialogs.settings_dialog import SettingsDialog
-        from neotja import settings
-        self.assertIn("daw_unlocked", settings._SETTINGS_KEYS)
+        self.assertFalse(any("DAW" in k or "DAW" in v
+                             for k, v in help_window.CHAPTERS.items()))
         with editor_session() as (win, _root):
-            win.config_data["daw_unlocked"] = False
+            win.config_data["daw_unlocked"] = True       # 手で入れた人のぶん
             dlg = SettingsDialog(win)
             try:
-                self.assertFalse(dlg.daw_unlock_check.isChecked())
-                dlg.daw_unlock_check.setChecked(True)
+                self.assertFalse(hasattr(dlg, "daw_unlock_check"))
                 dlg._save()
+                # 保存しても消さない(欄が無いので触らない)。
                 self.assertTrue(win.config_data["daw_unlocked"])
-                self.assertTrue(win.preview_dock.daw_unlocked())
             finally:
                 dlg.close()
                 dlg.deleteLater()
