@@ -1712,6 +1712,9 @@ class _GameScreenBase:
         self._gauge = None
         self._gauge_pulse = None
         self._clear_time = None
+        # 演奏モード(オート OFF)で、叩いた結果のゲージがクリアに届いた時刻。
+        # (どの PlayState で採ったか, 時刻)。届いていなければ時刻は None。
+        self._play_clear = (None, None)
         # 4体目の踊り子が出る時刻(魂ゲージが DANCER_JOIN_RATIO に届く音符の
         # 時刻)と、時刻→累計拍の対応表。どちらも set_chart が作る。
         self._dancer_join_time = None
@@ -2641,7 +2644,7 @@ class _GameScreenBase:
             elif slot == DANCER_SLOT_AT_CLEAR:
                 if ratio < GAUGE_CLEAR_RATIO:
                     continue
-                t0 = self._clear_time
+                t0 = self._clear_t0(now)
             elif slot not in DANCER_SLOTS_INITIAL:
                 continue
             else:
@@ -2691,7 +2694,7 @@ class _GameScreenBase:
         クリアの時刻が採れなかった(note_time() が範囲外で None)ときは
         0 を返して脈打ちを出さない。now をそのまま位相に使うと、クリア到達
         とまるで関係ない曲頭基準の位相で光ってしまう。"""
-        t0 = self._clear_time
+        t0 = self._clear_t0(now)
         if t0 is None:
             return 0.0
         ph = now - t0
@@ -4193,11 +4196,34 @@ class _GameScreenBase:
         (新しい演出も軽量には出さない、という決め事)。"""
         if not SHOW_BACKGROUND_CLEAR or self._lite:
             return None
-        t0 = self._clear_time
+        t0 = self._clear_t0(now)
         if t0 is None:
             return None
         el = now - t0
         return el if el >= 0.0 else None
+
+    def _clear_t0(self, now):
+        """クリアに届いた時刻。背景・ゲージの脈打ち・5体目の踊り子が使う。
+
+        オートでは譜面から求めた時刻(_clear_time)。演奏モード(オート OFF)
+        では、叩いた結果のゲージが実際にクリアに届いた瞬間を覚えて返す。
+        ゲージがクリアより下へ落ちたら None(通常の背景へ戻す)。"""
+        try:
+            play = self.chart_preview.play_state()
+        except Exception:  # noqa: BLE001
+            play = None
+        if play is None:
+            self._play_clear = (None, None)
+            return self._clear_time
+        gauge = self._gauge
+        if gauge is None or not gauge.cleared(play.gauge_hits()):
+            self._play_clear = (play, None)
+            return None
+        owner, t0 = self._play_clear
+        if owner is not play or t0 is None or now < t0:
+            t0 = float(now)
+            self._play_clear = (play, t0)
+        return t0
 
     @staticmethod
     def _clear_fade(el, sec):
