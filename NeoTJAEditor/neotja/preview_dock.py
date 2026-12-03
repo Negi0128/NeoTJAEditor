@@ -3,6 +3,7 @@ import math
 import os
 import re
 import time as _time
+from neotja.measure_value import fmt_meter
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import (QKeySequence, QMouseEvent, QPainter,
@@ -3554,7 +3555,7 @@ class PreviewDock(QDockWidget):
             mc, mt = self._measure_times_of()
             if mc:
                 j = max(0, _bisect.bisect_right(mt, t) - 1)
-                measure = "%d/%d" % (int(mc[j][1]), int(mc[j][2]))
+                measure = fmt_meter(mc[j][1], mc[j][2])
         except Exception:  # noqa: BLE001
             pass
         return bpm, scroll, measure
@@ -3935,7 +3936,7 @@ class PreviewDock(QDockWidget):
             mc, mt = self._measure_times_of()
             if mc:
                 j = max(0, _bisect.bisect_right(mt, t) - 1)
-                measure = "%d/%d" % (int(mc[j][1]), int(mc[j][2]))
+                measure = fmt_meter(mc[j][1], mc[j][2])
         except Exception:  # noqa: BLE001
             pass
         # その位置に置いてある命令は、効いている値ではなく**その行の値**を出す
@@ -3975,7 +3976,7 @@ class PreviewDock(QDockWidget):
     _PANEL_VALUE_SRC = {
         "bpm": (0, lambda e: float(e[1])),
         "hs": (1, lambda e: float(e[1])),
-        "measure": (2, lambda e: "%d/%d" % (int(e[1]), int(e[2]))),
+        "measure": (2, lambda e: fmt_meter(e[1], e[2])),
     }
 
     def _command_value_at(self, kind, chart_t):

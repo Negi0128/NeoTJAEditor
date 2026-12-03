@@ -56,6 +56,13 @@ class EditTests(unittest.TestCase):
         # 0.25/16 の小節は 4/4 の 1/64。1文字は 64分ぶん → よい。
         self.assertTrue(highlighter._measure_count_ok(1, Fraction(1, 4), Fraction(16)))
 
+    def test_panel_value_from_preview(self):
+        # 作譜モードの命令パネル・詳細画面の数値へ渡す拍子の字も小数のまま
+        from neotja.preview_dock import PreviewDock
+        make = PreviewDock._PANEL_VALUE_SRC["measure"][1]
+        self.assertEqual(make((1.0, 0.25, 16)), "0.25/16")
+        self.assertEqual(make((1.0, 4, 4)), "4/4")
+
     def test_readout(self):
         from neotja.value_readout import _measure
         self.assertEqual(_measure("0.25/16"), ("0.25", "16"))

@@ -2905,13 +2905,13 @@ def op_measure(text, course_range, m, value, frac=0):
         # 譜面の末尾より先。足りない小節を作って置くだけでよい(後ろに
         # 組み直すものが無い)。
         return op_command(text, course_range, m, 0, 16, "MEASURE",
-                          "%d/%d" % meter)
+                          fmt_meter(*meter))
     if _has_branch(text, spans, m):
         # 分岐のある譜面は、同じ時間に複数の小節が並ぶ(#N/#E/#M)。ここの
         # 組み直しは小節が1本に並んでいる前提なので、触るとぐちゃぐちゃに
         # なる。置くだけにして、中身はそのままにしておく。
         new = set_command(text, course_range, m, 0, 16, "MEASURE",
-                          "%d/%d" % meter)
+                          fmt_meter(*meter))
         return _result(text, new, reparse=True) if new is not None else None
     meters = _meters_by_measure(text, spans)
     elements, total, dens = _elements_from(text, spans, m, meters)
