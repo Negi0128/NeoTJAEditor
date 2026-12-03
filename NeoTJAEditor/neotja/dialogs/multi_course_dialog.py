@@ -29,6 +29,8 @@ class MultiCourseDialog(QDialog):
             text = c.get("label") or c.get("key")
             if lv not in (None, ""):
                 text = "%s　★%s" % (text, lv)
+            # 分岐のあるコースは「（通常）」「（固定: 達人）」などを後ろに付ける。
+            text += c.get("suffix") or ""
             box = QCheckBox(text)
             box.setChecked(c["key"] in pre)
             box.toggled.connect(self._refresh)

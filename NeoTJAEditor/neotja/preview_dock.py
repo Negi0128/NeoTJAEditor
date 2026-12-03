@@ -2741,15 +2741,19 @@ class PreviewDock(QDockWidget):
         コースは 普通/玄人/達人 を1本ずつ(利用者の要望 2026-12-04)。"""
         branched = self._branched_courses() if self._tja_content else set()
         out = []
+        # 分岐のあるコースは、命令どおりに分岐する「通常」と、最初から1つの
+        # 系統に決めた「固定」を1行ずつ並べる(利用者の指定 2026-12-04)。
         for c in self.available_courses():
-            out.append(dict(c))
             k = c.get("key")
+            e = dict(c)
+            if k in branched:
+                e["suffix"] = "（通常）"
+            out.append(e)
             if k in branched:
                 for lv in ("N", "E", "M"):
                     e = dict(c)
                     e["key"] = k + self.MULTI_BRANCH_SEP + lv
-                    e["label"] = "%s %s" % (c.get("label") or k,
-                                            ChartInfoBar.BRANCH_LABELS[lv])
+                    e["suffix"] = "（固定: %s）" % ChartInfoBar.BRANCH_LABELS[lv]
                     e["branch"] = lv
                     out.append(e)
         return out
