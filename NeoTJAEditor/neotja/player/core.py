@@ -102,6 +102,9 @@ class PlayerCore:
     再生ウィンドウ(game_preview_window)だけ。
     """
 
+    #: 詳細画面の作譜ペインの塗り直し(回/秒)。ChartEditWaveform.set_auto_redraw_cap。
+    DETAIL_EDIT_REDRAW_FPS = 30
+
     _chart_started = False
     _held = None
     _segment_live = None
@@ -680,6 +683,10 @@ class PlayerCore:
             d._restoring_mode = prev
         try:
             d.chart_edit.set_position(self.chart_position())
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            d.chart_edit.set_auto_redraw_cap(self.DETAIL_EDIT_REDRAW_FPS)
         except Exception:  # noqa: BLE001
             pass
         return True

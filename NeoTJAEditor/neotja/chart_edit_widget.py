@@ -332,10 +332,28 @@ class ChartEditWaveform(WaveformWidget):
         self._screen_uncoupled = bool(uncoupled)
         self._apply_redraw_cap()
 
+    #: おまかせ(-1)のときに使う上限を上から決める(None なら自動)。
+    #: Player の詳細画面が 30 を入れる(下の set_auto_redraw_cap)。
+    _auto_cap = None
+
+    def set_auto_redraw_cap(self, fps):
+        """おまかせのときの塗り直しの上限を決める。None で自動に戻す。
+
+        Player の詳細画面は 30。レーン(GPU)と同じ窓にあるこのペインは、
+        塗り直すたびに Qt が窓全体を合成し直し、1回 約11ms かかる(描く
+        範囲を細くしても、ペインを別のネイティブ窓にしても変わらない)。
+        続いていくのね・1920x1040 でレーンが 60 回なら約150fps、30 回なら
+        約290fps(利用者の承認 2026-12-03)。設定に数を書いていればそちらが勝つ。"""
+        self._auto_cap = fps
+        self._apply_redraw_cap()
+
     def _apply_redraw_cap(self):
         v = self._redraw_setting
         if v < 0:
-            v = 0 if self._screen_uncoupled else self.REDRAW_FPS_COUPLED
+            if self._auto_cap is not None:
+                v = self._auto_cap
+            else:
+                v = 0 if self._screen_uncoupled else self.REDRAW_FPS_COUPLED
         self._redraw_fps = v
 
     def __init__(self, parent=None, toggle_play_cb=None, show_demo=True,
