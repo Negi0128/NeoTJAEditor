@@ -1899,6 +1899,8 @@ class PreviewDock(QDockWidget):
             # DAW では波形そのものを見て切り貼りするので、作譜ペインと
             # 同じ高さまで伸ばす(音声波形のときの 170 では波形が細すぎる)。
             self.game_waveform.setFixedHeight(self.PANE_BASE_H)
+            # ドラッグで範囲を選ぶ(端は小節・拍の線へ吸い付く)。
+            self.game_waveform.set_range_select(True)
         self.MODE_EDIT = _mode_idx("作譜")
         self.MODE_INFO = _mode_idx("情報")
 

@@ -38,6 +38,8 @@ class WaveformWidget(QWidget):
     # 追従モードの表示幅(秒)が Alt/Ctrl+ホイールで変わった。
     # 受け側(preview_dock)が設定へ覚える。
     followWindowChanged = Signal(float)
+    #: DAW の範囲選択が変わった。(始まり, 終わり) の音声時刻、消えたら None。
+    rangeChanged = Signal(object)
 
     MIN_ZOOM = 1.0
     MAX_ZOOM = 1000.0
@@ -106,6 +108,11 @@ class WaveformWidget(QWidget):
         self._view_t0 = 0.0
         self._dragging = False
         self._last_repaint = 0.0
+        # DAW の範囲選択(set_range_select)。押した所からドラッグした所まで、
+        # 両端をグリッドの線へ吸い付ける。
+        self._range_select = False
+        self._sel_range = None
+        self._range_drag = None
         # 作譜モードの波形用: 固定幅の窓を再生位置に追従スクロールさせる。
         # None なら従来の「曲全体をズーム」表示。float(秒)なら常にその秒数ぶん
         # だけを表示し、再生位置が窓内の FOLLOW_FRAC の位置に来るよう view_start
@@ -922,12 +929,68 @@ class WaveformWidget(QWidget):
         self.update()
         event.accept()
 
+    # ---- DAW の範囲選択 ------------------------------------------------
+    #: これより動かなければ「押しただけ」(その位置へ送る)。
+    RANGE_DRAG_MIN_PX = 4
+
+    def set_range_select(self, on: bool):
+        """ドラッグで範囲を選べるようにする(DAW モード)。"""
+        self._range_select = bool(on)
+        if not on:
+            self.set_selection_range(None)
+
+    def selection_range(self):
+        return self._sel_range
+
+    def set_selection_range(self, rng):
+        rng = None if rng is None else (min(rng), max(rng))
+        if rng is not None and rng[1] - rng[0] <= 1e-9:
+            rng = None
+        if rng == self._sel_range:
+            return
+        self._sel_range = rng
+        self.rangeChanged.emit(rng)
+        self.update()
+
+    def snap_time(self, t: float) -> float:
+        """音声時刻 t をいちばん近いグリッドの線(拍・小節線)へ寄せる。
+        線が無ければそのまま。"""
+        times = self._click_time_list
+        if not times:
+            return t
+        i = bisect.bisect_left(times, t)
+        best = None
+        for j in (i - 1, i):
+            if 0 <= j < len(times) and (best is None
+                                        or abs(times[j] - t) < abs(best - t)):
+                best = times[j]
+        return best
+
+    def _draw_selection(self, painter, y0, h, t0, t1):
+        rng = self._sel_range
+        if rng is None or rng[1] < t0 or rng[0] > t1:
+            return
+        x0 = self._sec_to_x(rng[0])
+        x1 = self._sec_to_x(rng[1])
+        col = QColor(self._pal["accent"])
+        col.setAlphaF(0.22)
+        painter.fillRect(x0, y0, max(1, x1 - x0), h, col)
+        col.setAlphaF(0.9)
+        painter.setPen(QPen(col, 1))
+        painter.drawLine(x0, y0, x0, y0 + h)
+        painter.drawLine(x1, y0, x1, y0 + h)
+
     def mousePressEvent(self, event):
         self.setFocus(Qt.MouseFocusReason)
         if event.button() != Qt.LeftButton:
             return
         if self.offset_mode:
             self.begin_offset_drag(event.position().x())
+            return
+        if self._range_select:
+            x = event.position().x()
+            self._range_drag = {"x": x, "t": self.snap_time(self._x_to_sec(x)),
+                                "moved": False}
             return
         self._dragging = True
         self.seekRequested.emit(max(0.0, self._x_to_sec(event.position().x())))
@@ -938,12 +1001,26 @@ class WaveformWidget(QWidget):
         if self._offset_drag is not None:
             self.update_offset_drag(event.position().x())
             return
+        dr = self._range_drag
+        if dr is not None:
+            x = event.position().x()
+            if not dr["moved"] and abs(x - dr["x"]) < self.RANGE_DRAG_MIN_PX:
+                return
+            dr["moved"] = True
+            self.set_selection_range(
+                (dr["t"], self.snap_time(self._x_to_sec(x))))
+            return
         if self._dragging:
             self.seekRequested.emit(max(0.0, self._x_to_sec(event.position().x())))
 
     def mouseReleaseEvent(self, event):
         if self._offset_drag is not None:
             self.end_offset_drag()
+        dr, self._range_drag = self._range_drag, None
+        if dr is not None and not dr["moved"]:
+            # 押しただけ: 選択を消して、その位置へ送る(今までの波形と同じ)。
+            self.set_selection_range(None)
+            self.seekRequested.emit(max(0.0, self._x_to_sec(event.position().x())))
         self._dragging = False
 
     def keyPressEvent(self, event):
@@ -1156,6 +1233,7 @@ class WaveformWidget(QWidget):
         # GOGO は波形域の上に薄く重ねる(音符帯側にも下で別途重ねる)。
         self._fill_gogo(painter, 0, wh, t0, t1)
         self._draw_grid(painter, w, wh, t0, t1)
+        self._draw_selection(painter, 0, wh + note_strip, t0, t1)
 
         if note_strip:
             # 譜面帯: 背景 → GOGO帯 → 白い小節線 → 音符/スパン。
