@@ -4725,6 +4725,11 @@ class PreviewDock(QDockWidget):
 
     def _use_predecoded(self):
         pre, self._pre = self._pre, None
+        # decoded は run() の中から出るので、ここに来た時点ではまだスレッドが
+        # 走っていることがある。参照を落とすだけだと「QThread: Destroyed while
+        # thread is still running」でプロセスごと落ちる(Player の曲名表示から
+        # 演奏へ移るとき。2026-12-03 に再現)。走り終わるまで預ける。
+        detach_worker(self._pre_worker)
         self._pre_worker = None
         if pre is None or pre[1] is None:
             return
