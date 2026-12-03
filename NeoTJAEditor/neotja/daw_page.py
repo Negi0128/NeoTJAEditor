@@ -4,7 +4,7 @@
   上   … 再生の操作・編集の道具・元に戻す・拡大縮小・保存
   定規 … 小節の番号と拍の目盛り(TJA の拍子と BPM に合わせる)
   中   … 左にトラックの見出し、振幅の目盛り、波形(L/R)
-  下   … BPM・拍子・スナップ・いまの位置・選択範囲
+  下   … BPM・拍子・スナップ(位置と選択範囲の欄は要らない。利用者の指定)
 
 波形は音声波形モードと同じ WaveformWidget(preview_dock.game_waveform)を
 そのまま入れる。再生位置・グリッド・OFFSET の配線を二重に持たないため。
@@ -34,12 +34,6 @@ QComboBox { color: #e8ecf4; background: #232838; border: 1px solid #343b4f;
     border-radius: 4px; padding: 1px 6px; }
 QCheckBox { color: #8d96aa; }
 """
-
-
-def _fmt_time(sec):
-    sec = max(0.0, float(sec))
-    m = int(sec // 60)
-    return "%d:%06.3f" % (m, sec - m * 60)
 
 
 class _Ruler(QWidget):
@@ -232,32 +226,14 @@ class DawPage(QWidget):
         sh.addWidget(self.chk_snap)
         sh.addWidget(self.cmb_snap)
         stack("スナップ", snap)
-        foot.addSpacing(8)
-        self.lab_pos = QLabel("001 小節  01 拍")
-        self.lab_pos.setProperty("field", True)
-        self.lab_pos.setAlignment(Qt.AlignCenter)
-        self.lab_pos.setMinimumWidth(230)
-        self.lab_pos.setStyleSheet("color: #9fd0ff; font-size: 17pt; font-weight: bold;")
-        foot.addWidget(self.lab_pos)
-        foot.addSpacing(8)
-        sel = QVBoxLayout()
-        sel.setSpacing(2)
-        sel.addWidget(cap("選択範囲"))
-        self.lab_sel_a = field("", 230)
-        self.lab_sel_b = field("", 230)
-        sel.addWidget(self.lab_sel_a)
-        sel.addWidget(self.lab_sel_b)
-        foot.addLayout(sel)
         foot.addStretch(1)
         v.addLayout(foot)
 
         wave.set_chart_strips(False)
         wave.set_stereo_view(True)
         wave.set_range_select(True)
-        wave.rangeChanged.connect(self._on_range)
         self._apply_snap()
-        self._on_range(None)
-        # 定規・目盛り・位置の字は波形の動きに付いていく(見えている間だけ)。
+        # 定規・目盛り・BPM と拍子は波形の動きに付いていく(見えている間だけ)。
         self._tick = QTimer(self)
         self._tick.setInterval(33)
         self._tick.timeout.connect(self._refresh)
@@ -317,41 +293,6 @@ class DawPage(QWidget):
         self.cmb_snap.setEnabled(self.chk_snap.isChecked())
         self.wave.set_snap_mode(mode)
 
-    # ---- 位置の字 ----------------------------------------------------
-    def bar_beat_at(self, t):
-        """音声時刻 t が何小節目の何拍目か(1始まり)。グリッドが無ければ None。"""
-        clicks = getattr(self.wave, "_click_audio_times", None) or []
-        times = getattr(self.wave, "_click_time_list", None) or []
-        if not clicks:
-            return None
-        i = bisect.bisect_right(times, t + 1e-6) - 1
-        if i < 0:
-            return (1, 1)
-        bar = 0
-        beat = 0
-        for _t, is_bar in clicks[:i + 1]:
-            if is_bar:
-                bar += 1
-                beat = 1
-            else:
-                beat += 1
-        return (max(1, bar), max(1, beat))
-
-    def _fmt_pos(self, t):
-        bb = self.bar_beat_at(t)
-        if bb is None:
-            return "--"
-        return "%03d 小節  %02d 拍" % bb
-
-    def _on_range(self, rng):
-        if rng is None:
-            self.lab_sel_a.setText("")
-            self.lab_sel_b.setText("")
-            return
-        lead = self.wave._wave_lead
-        for lab, t in ((self.lab_sel_a, rng[0]), (self.lab_sel_b, rng[1])):
-            lab.setText("%s   %s" % (self._fmt_pos(t), _fmt_time(t - lead)))
-
     def _bpm_meter_at(self, t):
         """音声時刻 t での BPM と拍子(譜面の命令から)。"""
         chart_t = t + self.wave.offset
@@ -369,7 +310,6 @@ class DawPage(QWidget):
         if not self.isVisible():
             return
         t = self.wave.position_sec
-        self.lab_pos.setText(self._fmt_pos(t))
         bpm, meter = self._bpm_meter_at(t)
         self.lab_bpm.setText("--" if bpm is None else "%g" % bpm)
         if meter is None:
