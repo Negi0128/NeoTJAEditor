@@ -2700,14 +2700,72 @@ class PreviewDock(QDockWidget):
         """この譜面にあるコース [{"key","label",...}]。"""
         return list(self._multi_courses or [])
 
+    #: 同時再生の key で、コースと譜面分岐の系統を分ける字("Oni|M")。
+    #: 系統の付かない key はふつうの(条件で分岐する)譜面。
+    MULTI_BRANCH_SEP = "|"
+    #: どの本文で、どのコースに分岐があるかを調べたか(本文, {key})。
+    _multi_branch_cache = None
+
+    @classmethod
+    def split_multi_key(cls, key):
+        """同時再生の key を (コース, 系統) に分ける。系統が無ければ BRANCH_AUTO。"""
+        from neotja.tja_analyzer import BRANCH_AUTO
+        course, sep, level = str(key).partition(cls.MULTI_BRANCH_SEP)
+        return course, (level if sep and level in ("N", "E", "M") else BRANCH_AUTO)
+
+    def _branched_courses(self):
+        """譜面分岐のあるコースの key の集まり(本文ごとに1回だけ調べる)。"""
+        content = self._tja_content
+        cache = self._multi_branch_cache
+        if cache is not None and cache[0] == content:
+            return cache[1]
+        from neotja.tja_analyzer import TJACourseAnalyzer
+        if self._multi_analyzer is None:
+            self._multi_analyzer = TJACourseAnalyzer(self.config_data)
+        found = set()
+        for c in self.available_courses():
+            k = c.get("key")
+            if not k:
+                continue
+            try:
+                d = self._multi_analyzer.build_preview_timeline(content, None, k)
+            except Exception:  # noqa: BLE001
+                continue
+            if d.get("has_branches"):
+                found.add(k)
+        self._multi_branch_cache = (content, found)
+        return found
+
+    def multi_entries(self):
+        """同時再生で並べられるもの。コースそれぞれに加えて、譜面分岐のある
+        コースは 普通/玄人/達人 を1本ずつ(利用者の要望 2026-12-04)。"""
+        branched = self._branched_courses() if self._tja_content else set()
+        out = []
+        for c in self.available_courses():
+            out.append(dict(c))
+            k = c.get("key")
+            if k in branched:
+                for lv in ("N", "E", "M"):
+                    e = dict(c)
+                    e["key"] = k + self.MULTI_BRANCH_SEP + lv
+                    e["label"] = "%s %s" % (c.get("label") or k,
+                                            ChartInfoBar.BRANCH_LABELS[lv])
+                    e["branch"] = lv
+                    out.append(e)
+        return out
+
     def can_multi(self):
         """同時再生へ入れるか。
 
-        譜面がまだ届いていない(開いた直後)・コースが1つしかない譜面では
-        帯を並べられない。"""
+        譜面がまだ届いていない(開いた直後)・並べられるものが1つしかない
+        譜面では帯を並べられない。コースが1つでも、譜面分岐があれば
+        普通/玄人/達人 の3本を並べられる。"""
         from neotja.multi_screen import MIN_BANDS
-        return (bool(self._tja_content)
-                and len(self.available_courses()) >= MIN_BANDS)
+        if not self._tja_content:
+            return False
+        if len(self.available_courses()) >= MIN_BANDS:
+            return True
+        return len(self.multi_entries()) >= MIN_BANDS
 
     def multi_keys(self):
         return list(self._multi_keys or [])
@@ -2719,9 +2777,15 @@ class PreviewDock(QDockWidget):
         """既定は譜面にあるコース全部(上限 MAX_BANDS = 5 まで)。
         5コースある譜面なら5本、3コースなら3本で開く(利用者の指定 2026-11-14)。"""
         from neotja.multi_screen import MAX_BANDS
+        from neotja.multi_screen import MIN_BANDS
         keys = [c.get("key") for c in self.available_courses() if c.get("key")]
         rank = {k: i for i, k in enumerate(self._MULTI_ORDER)}
         keys.sort(key=lambda k: rank.get(k, len(rank)))
+        if len(keys) < MIN_BANDS:
+            # コースが1つだけ: 分岐があれば 達人/玄人/普通 を並べる。
+            br = [e["key"] for e in self.multi_entries() if e.get("branch")]
+            if len(br) >= MIN_BANDS:
+                return list(reversed(br))[:MAX_BANDS]
         return keys[:MAX_BANDS]
 
     def set_multi_keys(self, keys):
@@ -2738,8 +2802,9 @@ class PreviewDock(QDockWidget):
         out = []
         for key in (self._multi_keys or []):
             try:
+                course, level = self.split_multi_key(key)
                 out.append(self._multi_analyzer.build_preview_timeline(
-                    self._tja_content, None, key))
+                    self._tja_content, None, course, level))
             except Exception:  # noqa: BLE001
                 pass
         return out
@@ -2875,7 +2940,7 @@ class PreviewDock(QDockWidget):
     def open_multi_picker(self):
         """同時再生で並べる難易度を選び直す。"""
         from neotja.dialogs.multi_course_dialog import MultiCourseDialog
-        courses = self.available_courses()
+        courses = self.multi_entries()
         if not courses:
             return
         keys = MultiCourseDialog.ask(
@@ -4380,7 +4445,8 @@ class PreviewDock(QDockWidget):
             # 選んでいた難易度が無い譜面(別の曲を開いた)なら選び直す。前の曲の
             # 難易度のまま組むと、無いコースのぶんが空の帯になる。
             have = {c.get("key") for c in self._multi_courses}
-            if self._multi_keys and not have.issuperset(self._multi_keys):
+            if self._multi_keys and not have.issuperset(
+                    self.split_multi_key(k)[0] for k in self._multi_keys):
                 self._multi_keys = self._default_multi_keys()
         in_multi = (self.MODE_MULTI is not None
                     and self.bottom_stack.currentIndex() == self.MODE_MULTI)
