@@ -2648,7 +2648,8 @@ class PreviewDock(QDockWidget):
         wf.setMaximumHeight(16777215)
         self.daw_page = DawPage(
             wf, self._toggle_play_pause, self._on_stop,
-            lambda sec: self._on_seek_requested(sec + wf._wave_lead))
+            lambda sec: self._on_seek_requested(sec + wf._wave_lead),
+            edit_cb=self._daw_edit)
         self.daw_page.setFixedHeight(self.PANE_BASE_H)
         # 画面の中へ入れても(_update_pane_host)、中身は自分で塗る。
         page = QWidget()
@@ -2658,6 +2659,96 @@ class PreviewDock(QDockWidget):
         v.addStretch()
         self._pane_layouts[self.daw_page] = v
         return page
+
+    # ---- DAW の編集(メモリの中だけ。保存は別) -----------------------
+    _daw_pcm = None
+    _daw_sr = 0
+    _daw_undo = []
+    _daw_redo = []
+    #: 元に戻せる回数の上限(1回ぶん曲まるごとの PCM を持つので多くしない)。
+    DAW_UNDO_MAX = 20
+
+    def _daw_edit(self, name, *args):
+        """DAW の道具から呼ばれる。name は "cut" / "undo" / "redo"。"""
+        if name == "cut":
+            self.daw_cut(*args)
+        elif name == "undo":
+            self._daw_step(self._daw_undo, self._daw_redo)
+        elif name == "redo":
+            self._daw_step(self._daw_redo, self._daw_undo)
+
+    def daw_cut(self, a, b):
+        """曲の a〜b 秒(助走を含まない音源の時刻)を削って後ろを詰める。
+
+        削った所が1小節目より前(音源の頭〜譜面の始まり)にかかっていたら、
+        そのぶん OFFSET を直して譜面を音に合わせ直す(利用者の指定 2026-12-04)。"""
+        import numpy as np
+        pcm, sr = self._daw_pcm, self._daw_sr
+        if pcm is None or not sr:
+            return False
+        n = pcm.shape[0]
+        i0 = max(0, min(n, int(round(min(a, b) * sr))))
+        i1 = max(0, min(n, int(round(max(a, b) * sr))))
+        if i1 <= i0:
+            return False
+        off = float(self.spin_offset.value())
+        # 譜面は音源の -OFFSET 秒から始まる。その前に掛かった長さだけ詰める。
+        head = max(0.0, -off)
+        cut_a, cut_b = i0 / sr, i1 / sr
+        overlap = max(0.0, min(cut_b, head) - max(cut_a, 0.0))
+        self._daw_push_undo()
+        new = np.concatenate([pcm[:i0], pcm[i1:]], axis=0)
+        self._daw_apply(new)
+        if overlap > 0:
+            self.spin_offset.setValue(round(off + overlap, 3))
+        if self.daw_page is not None:
+            self.daw_page.wave.set_selection_range(None)
+        self._seek_padded(cut_a + self._pcm_lead_sec)
+        return True
+
+    def _daw_push_undo(self):
+        self._daw_undo.append((self._daw_pcm, float(self.spin_offset.value())))
+        del self._daw_undo[:-self.DAW_UNDO_MAX]
+        self._daw_redo = []
+
+    def _daw_step(self, src, dst):
+        if not src:
+            return
+        dst.append((self._daw_pcm, float(self.spin_offset.value())))
+        pcm, off = src.pop()
+        self._daw_apply(pcm)
+        if abs(off - float(self.spin_offset.value())) > 1e-9:
+            self.spin_offset.setValue(off)
+
+    def _daw_apply(self, pcm):
+        """切り貼りした PCM を波形とミキサーへ入れ直す(位置はそのまま)。"""
+        from neotja.waveform_data import WaveformMips
+        self._daw_pcm = pcm
+        sr = self._daw_sr
+        mips = WaveformMips.build(pcm, sr)
+        self._waveform_mips = mips
+        tail = self._post_roll_for(pcm.shape[0] / float(sr))
+        self._pcm_tail_sec = tail
+        self._tail_sec = tail
+        for wf in self._waveforms():
+            if wf is None:
+                continue
+            keep = (wf.view_start, wf.zoom)
+            wf.set_wave_tail(tail)
+            wf.set_mips(mips)
+            wf.view_start, wf.zoom = keep
+            wf.update()
+        if self._mixer_active:
+            self.audio.set_song_pcm(
+                self._with_lead(pcm, sr, self._current_wave_path), sr,
+                keep_position=True)
+        self._daw_sync_buttons()
+
+    def _daw_sync_buttons(self):
+        if self.daw_page is not None:
+            self.daw_page.set_edit_state(
+                editable=self._daw_pcm is not None and self._mixer_active,
+                can_undo=bool(self._daw_undo), can_redo=bool(self._daw_redo))
 
     def _build_wave_page(self) -> QWidget:
         """音声波形モードのページ: 波形表示(ドック側 self.waveform と同じ配線の
@@ -4956,8 +5047,15 @@ class PreviewDock(QDockWidget):
             tail = self._post_roll_for(song)
             self._pcm_tail_sec = tail
             self._tail_sec = tail
-        if chart and self.daw_page is not None:
-            self.daw_page.set_track_name(os.path.basename(path))
+        if chart:
+            # DAW が切り貼りする元(読み込んだときの PCM。助走は付いていない)。
+            self._daw_pcm = pcm
+            self._daw_sr = int(sr or 0)
+            self._daw_undo = []
+            self._daw_redo = []
+            if self.daw_page is not None:
+                self.daw_page.set_track_name(os.path.basename(path))
+                self._daw_sync_buttons()
         for wf in self._waveforms():
             if wf is None:
                 continue

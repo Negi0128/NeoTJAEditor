@@ -117,13 +117,15 @@ class _AmpScale(QWidget):
 class DawPage(QWidget):
     """DAW モードのページ一式。"""
 
-    def __init__(self, wave, toggle_play, stop, seek_sec, parent=None):
+    def __init__(self, wave, toggle_play, stop, seek_sec, edit_cb=None, parent=None):
         super().__init__(parent)
         self.setObjectName("dawPage")
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setStyleSheet(_CSS)
         self.wave = wave
         self._seek_sec = seek_sec
+        self._edit_cb = edit_cb
+        self._editable = False
         v = QVBoxLayout(self)
         v.setContentsMargins(10, 6, 10, 6)
         v.setSpacing(4)
@@ -149,13 +151,17 @@ class DawPage(QWidget):
         self.btn_home = tb("|◀", "曲の頭へ", lambda: self._seek_sec(0.0))
         self.btn_end = tb("▶|", "曲の終わりへ", self._seek_end)
         bar.addSpacing(10)
-        # 編集の道具はこれから作る(いまは押せない)。
+        self.btn_cut = tb("カット", "選んだ範囲を削って後ろを詰める",
+                          self._on_cut, enabled=False)
+        # ほかの道具はこれから作る(いまは押せない)。
         self.tool_buttons = [tb(t, t, enabled=False) for t in
-                             ("カット", "切り出し", "無音", "音量…",
+                             ("切り出し", "無音", "音量…",
                               "フェードイン", "フェードアウト")]
         bar.addSpacing(10)
-        self.btn_undo = tb("元に戻す", "元に戻す", enabled=False)
-        self.btn_redo = tb("やり直す", "やり直す", enabled=False)
+        self.btn_undo = tb("元に戻す", "元に戻す",
+                           lambda: self._edit("undo"), enabled=False)
+        self.btn_redo = tb("やり直す", "やり直す",
+                           lambda: self._edit("redo"), enabled=False)
         bar.addSpacing(10)
         tb("＋", "拡大", lambda: self._zoom(0.5))
         tb("－", "縮小", lambda: self._zoom(2.0))
@@ -240,6 +246,7 @@ class DawPage(QWidget):
         # 波形は1本(L/R を混ぜたもの)だけ。利用者の指定。
         wave.set_stereo_view(False)
         wave.set_range_select(True)
+        wave.rangeChanged.connect(lambda _r: self._sync_tools())
         self._apply_snap()
         # 定規・目盛り・BPM と拍子は波形の動きに付いていく(見えている間だけ)。
         self._tick = QTimer(self)
@@ -276,6 +283,28 @@ class DawPage(QWidget):
         v.addWidget(self.lab_gain)
         v.addStretch(1)
         return w
+
+    # ---- 編集 ------------------------------------------------------------
+    def _edit(self, name, *args):
+        if self._edit_cb is not None:
+            self._edit_cb(name, *args)
+
+    def _on_cut(self):
+        rng = self.wave.selection_range()
+        if rng is None:
+            return
+        lead = self.wave._wave_lead
+        self._edit("cut", max(0.0, rng[0] - lead), max(0.0, rng[1] - lead))
+
+    def set_edit_state(self, editable, can_undo, can_redo):
+        self._editable = bool(editable)
+        self.btn_undo.setEnabled(bool(editable and can_undo))
+        self.btn_redo.setEnabled(bool(editable and can_redo))
+        self._sync_tools()
+
+    def _sync_tools(self):
+        self.btn_cut.setEnabled(self._editable
+                                and self.wave.selection_range() is not None)
 
     def set_track_name(self, name):
         self.lab_name.setText(name or "")
