@@ -153,10 +153,13 @@ class DawPage(QWidget):
         bar.addSpacing(10)
         self.btn_cut = tb("カット", "選んだ範囲を削って後ろを詰める",
                           self._on_cut, enabled=False)
+        self.btn_keep = tb("切り出し", "選んだ範囲だけを残す",
+                           lambda: self._on_range_tool("keep"), enabled=False)
+        self.btn_silence = tb("無音", "選んだ範囲を音の無い状態にする",
+                              lambda: self._on_range_tool("silence"), enabled=False)
         # ほかの道具はこれから作る(いまは押せない)。
         self.tool_buttons = [tb(t, t, enabled=False) for t in
-                             ("切り出し", "無音", "音量…",
-                              "フェードイン", "フェードアウト")]
+                             ("音量…", "フェードイン", "フェードアウト")]
         bar.addSpacing(10)
         self.btn_undo = tb("元に戻す", "元に戻す",
                            lambda: self._edit("undo"), enabled=False)
@@ -291,11 +294,15 @@ class DawPage(QWidget):
             self._edit_cb(name, *args)
 
     def _on_cut(self):
+        self._on_range_tool("cut")
+
+    def _on_range_tool(self, name):
+        """選んだ範囲に道具を使う(範囲は助走を引いた音源の秒で渡す)。"""
         rng = self.wave.selection_range()
         if rng is None:
             return
         lead = self.wave._wave_lead
-        self._edit("cut", max(0.0, rng[0] - lead), max(0.0, rng[1] - lead))
+        self._edit(name, max(0.0, rng[0] - lead), max(0.0, rng[1] - lead))
 
     def set_edit_state(self, editable, can_undo, can_redo, dirty=False):
         self._editable = bool(editable)
@@ -305,8 +312,9 @@ class DawPage(QWidget):
         self._sync_tools()
 
     def _sync_tools(self):
-        self.btn_cut.setEnabled(self._editable
-                                and self.wave.selection_range() is not None)
+        on = self._editable and self.wave.selection_range() is not None
+        for b in (self.btn_cut, self.btn_keep, self.btn_silence):
+            b.setEnabled(on)
 
     def set_track_name(self, name):
         self.lab_name.setText(name or "")

@@ -37,6 +37,18 @@ class DawCutTest(unittest.TestCase):
             self.assertEqual(d._daw_pcm.shape[0], n0)
             d._daw_edit("redo")
             self.assertEqual(d._daw_pcm.shape[0], n0 - sr)
+            # 切り出し: 1〜3 秒だけ残す。譜面は 1 秒目からなので OFFSET が 0 へ。
+            d._daw_edit("undo")
+            d.spin_offset.setValue(-1.0)
+            self.assertTrue(d.daw_keep(1.0, 3.0))
+            self.assertEqual(d._daw_pcm.shape[0], 2 * sr)
+            self.assertAlmostEqual(d.spin_offset.value(), 0.0)
+            d._daw_edit("undo")
+            self.assertAlmostEqual(d.spin_offset.value(), -1.0)
+            # 無音: 長さはそのまま、範囲だけ 0。
+            self.assertTrue(d.daw_silence(0.5, 1.5))
+            self.assertEqual(d._daw_pcm.shape[0], n0)
+            self.assertEqual(float(abs(d._daw_pcm[int(0.5 * sr):int(1.5 * sr)]).max()), 0.0)
 
 
     @real_qt_test

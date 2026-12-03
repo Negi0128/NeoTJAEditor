@@ -2674,6 +2674,10 @@ class PreviewDock(QDockWidget):
         """DAW の道具から呼ばれる。name は "cut" / "undo" / "redo"。"""
         if name == "cut":
             self.daw_cut(*args)
+        elif name == "keep":
+            self.daw_keep(*args)
+        elif name == "silence":
+            self.daw_silence(*args)
         elif name == "undo":
             self._daw_step(self._daw_undo, self._daw_redo)
         elif name == "redo":
@@ -2747,6 +2751,47 @@ class PreviewDock(QDockWidget):
         if self.daw_page is not None:
             self.daw_page.wave.set_selection_range(None)
         self._seek_padded(cut_a + self._pcm_lead_sec)
+        return True
+
+    def _daw_span(self, a, b):
+        """秒の範囲を PCM のフレーム番号へ。空なら None。"""
+        pcm, sr = self._daw_pcm, self._daw_sr
+        if pcm is None or not sr:
+            return None
+        n = pcm.shape[0]
+        i0 = max(0, min(n, int(round(min(a, b) * sr))))
+        i1 = max(0, min(n, int(round(max(a, b) * sr))))
+        return (i0, i1) if i1 > i0 else None
+
+    def daw_keep(self, a, b):
+        """切り出し: a〜b 秒だけを残し、前後を捨てる。前を捨てたぶんは
+        カットと同じく、譜面の前に掛かった長さだけ OFFSET を直す。"""
+        span = self._daw_span(a, b)
+        if span is None:
+            return False
+        i0, i1 = span
+        sr = self._daw_sr
+        off = float(self.spin_offset.value())
+        overlap = max(0.0, min(i0 / sr, max(0.0, -off)))
+        self._daw_push_undo()
+        self._daw_apply(self._daw_pcm[i0:i1].copy())
+        if overlap > 0:
+            self.spin_offset.setValue(round(off + overlap, 3))
+        if self.daw_page is not None:
+            self.daw_page.wave.set_selection_range(None)
+        self._seek_padded(self._pcm_lead_sec)
+        return True
+
+    def daw_silence(self, a, b):
+        """無音: a〜b 秒を音の無い状態にする(長さは変えない)。"""
+        span = self._daw_span(a, b)
+        if span is None:
+            return False
+        i0, i1 = span
+        self._daw_push_undo()
+        new = self._daw_pcm.copy()
+        new[i0:i1] = 0.0
+        self._daw_apply(new)
         return True
 
     def _daw_push_undo(self):
