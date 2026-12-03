@@ -1236,6 +1236,9 @@ class MainWindow(QMainWindow):
         # 音源を読み直したいとき(合作で後から降ってきた / 音声を再接続)に、
         # 譜面の中身から全部を組み直してもらう道。
         self.preview_dock.reload_all_cb = self._force_update
+        # DAW で ogg 以外の音源を保存したら、WAVE: を新しい .ogg へ替える。
+        self.preview_dock.daw_set_wave_cb = (
+            lambda name: (self.set_header_line("WAVE", name), self._force_update()))
         # 再生を始める直前に、待たせてある編集をレーンへ反映してもらう道。
         self.preview_dock.before_play_cb = self.flush_pending_preview
         # 合作の操作(画面の上の帯)は置かない(利用者の指定 2026-11-12

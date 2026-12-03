@@ -2665,6 +2665,8 @@ class PreviewDock(QDockWidget):
     _daw_sr = 0
     _daw_undo = []
     _daw_redo = []
+    #: 最後に保存した(または読み込んだ)ときの PCM。これと違えば未保存。
+    _daw_saved_pcm = None
     #: 元に戻せる回数の上限(1回ぶん曲まるごとの PCM を持つので多くしない)。
     DAW_UNDO_MAX = 20
 
@@ -2676,6 +2678,47 @@ class PreviewDock(QDockWidget):
             self._daw_step(self._daw_undo, self._daw_redo)
         elif name == "redo":
             self._daw_step(self._daw_redo, self._daw_undo)
+        elif name == "save":
+            self.daw_save()
+
+    #: 保存の前に聞く(既定は窓で聞く。試験では差し替える)。(題, 本文) → bool。
+    daw_confirm_cb = None
+    #: WAVE: を書き換える(ogg 以外を保存して名前が変わったとき)。名前 → None。
+    daw_set_wave_cb = None
+
+    def daw_save(self):
+        """切り貼りした音を ogg で元の音源へ上書きする。上書きの前に元を
+        控えへ写す。ogg 以外の音源は同じ名前の .ogg を作り、WAVE: を替える。"""
+        from neotja import daw_io
+        path = self._current_wave_path
+        if self._daw_pcm is None or not path or not os.path.exists(path):
+            return False
+        target = daw_io.ogg_target(path)
+        msg = ("音源を上書きします。\n%s\n\n元の音源はユーザーデータの「音源の控え」へ"
+               "写してから書き込みます。" % target.name)
+        if target.name != os.path.basename(path):
+            msg += ("\n\n元が ogg ではないので、新しく %s を作り、TJA の WAVE: を"
+                    "そちらへ替えます。" % target.name)
+        ask = self.daw_confirm_cb
+        if ask is None:
+            from PySide6.QtWidgets import QMessageBox
+            ask = lambda t, m: QMessageBox.question(
+                self.game_preview_window, t, m) == QMessageBox.Yes
+        if not ask("音源を保存", msg):
+            return False
+        try:
+            backup = daw_io.backup_original(path)
+            daw_io.encode_ogg(self._daw_pcm, self._daw_sr, target)
+        except Exception as exc:  # noqa: BLE001
+            self.status_label.setText("音源を保存できませんでした: %s" % exc)
+            return False
+        self._daw_saved_pcm = self._daw_pcm
+        self._daw_sync_buttons()
+        if target.name != os.path.basename(path) and self.daw_set_wave_cb is not None:
+            self.daw_set_wave_cb(target.name)
+        self.status_label.setText("音源を保存しました: %s(控え: %s)"
+                                  % (target.name, backup.name))
+        return True
 
     def daw_cut(self, a, b):
         """曲の a〜b 秒(助走を含まない音源の時刻)を削って後ろを詰める。
@@ -2748,7 +2791,8 @@ class PreviewDock(QDockWidget):
         if self.daw_page is not None:
             self.daw_page.set_edit_state(
                 editable=self._daw_pcm is not None and self._mixer_active,
-                can_undo=bool(self._daw_undo), can_redo=bool(self._daw_redo))
+                can_undo=bool(self._daw_undo), can_redo=bool(self._daw_redo),
+                dirty=self._daw_pcm is not self._daw_saved_pcm)
 
     def _build_wave_page(self) -> QWidget:
         """音声波形モードのページ: 波形表示(ドック側 self.waveform と同じ配線の
@@ -5053,6 +5097,7 @@ class PreviewDock(QDockWidget):
             self._daw_sr = int(sr or 0)
             self._daw_undo = []
             self._daw_redo = []
+            self._daw_saved_pcm = pcm
             if self.daw_page is not None:
                 self.daw_page.set_track_name(os.path.basename(path))
                 self._daw_sync_buttons()

@@ -32,6 +32,8 @@ SUBDIRS = {
     "youtube": "YouTube",
     "playlists": "プレイリスト",
     "jackets": "ジャケット",
+    # DAW で音源を上書きする前の控え(利用者の指定 2026-12-04)。
+    "audio_backups": "音源の控え",
 }
 #: 置き場所を差し替える環境変数。
 ENV_VAR = "NEOTJA_USER_DIR"

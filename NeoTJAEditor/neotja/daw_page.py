@@ -167,7 +167,8 @@ class DawPage(QWidget):
         tb("－", "縮小", lambda: self._zoom(2.0))
         tb("全体", "曲全体を見る", self._zoom_all)
         bar.addStretch(1)
-        self.btn_save = tb("保存", "元の音源へ上書き(ogg)", enabled=False)
+        self.btn_save = tb("保存", "元の音源へ上書き(ogg)",
+                           lambda: self._edit("save"), enabled=False)
         v.addLayout(bar)
 
         # ---- 定規 + トラック ----
@@ -296,8 +297,9 @@ class DawPage(QWidget):
         lead = self.wave._wave_lead
         self._edit("cut", max(0.0, rng[0] - lead), max(0.0, rng[1] - lead))
 
-    def set_edit_state(self, editable, can_undo, can_redo):
+    def set_edit_state(self, editable, can_undo, can_redo, dirty=False):
         self._editable = bool(editable)
+        self.btn_save.setEnabled(bool(editable and dirty))
         self.btn_undo.setEnabled(bool(editable and can_undo))
         self.btn_redo.setEnabled(bool(editable and can_redo))
         self._sync_tools()
