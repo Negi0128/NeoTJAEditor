@@ -240,6 +240,33 @@ class DawCutTest(unittest.TestCase):
             QTest.keyClick(wave, Qt.Key_Z, Qt.ControlModifier | Qt.ShiftModifier)
             # 譜面のテキストは Ctrl+Z で戻っていない(DAW が受けた)。
             self.assertIn("1111,", win.editor.toPlainText())
+            # Ctrl+C → 再生位置なしで範囲を選んで Ctrl+V(置き換え)。
+            import numpy as np
+            mark = np.random.default_rng(2).uniform(-0.3, 0.3, d._daw_pcm.shape)
+            d._daw_apply(mark.astype(np.float32))
+            n1 = d._daw_pcm.shape[0]
+            wave.set_selection_range((lead + 1.0, lead + 1.5))
+            QTest.keyClick(wave, Qt.Key_C, Qt.ControlModifier)
+            clip = d._daw_pcm[int(1.0 * sr):int(1.5 * sr)].copy()
+            wave.set_selection_range((lead + 4.0, lead + 5.0))
+            QTest.keyClick(wave, Qt.Key_V, Qt.ControlModifier)
+            self.assertEqual(d._daw_pcm.shape[0], n1 - sr + clip.shape[0])
+            i = int(4.0 * sr)
+            self.assertTrue(np.array_equal(d._daw_pcm[i:i + clip.shape[0]], clip))
+            self.assertAlmostEqual(wave.selection_range()[0], lead + 4.0, places=3)
+            # Ctrl+X: 控えて削る。譜面より前で貼ると OFFSET が伸びたぶん減る。
+            d._daw_edit("undo")
+            wave.set_selection_range((lead + 2.0, lead + 2.5))
+            QTest.keyClick(wave, Qt.Key_X, Qt.ControlModifier)
+            self.assertEqual(d._daw_pcm.shape[0], n1 - clip.shape[0])
+            d.spin_offset.setValue(-1.0)
+            d.daw_paste(0.5, 0.5)
+            self.assertAlmostEqual(d.spin_offset.value(), -1.5, places=3)
+            # 音量つまみはダブルクリックで 0 dB。
+            page = d.daw_page
+            page.sld_gain.setValue(-50)
+            QTest.mouseDClick(page.sld_gain, Qt.LeftButton)
+            self.assertEqual(page.sld_gain.value(), 0)
             # Ctrl+S: 確かめる窓(差し替え)が1回出る。
             asked = []
             d.daw_confirm_cb = lambda t, m: asked.append(m) or False

@@ -2682,6 +2682,13 @@ class PreviewDock(QDockWidget):
             self.daw_gain(*args)
         elif name == "shift":
             self.daw_shift(*args)
+        elif name == "copy":
+            self.daw_copy(*args)
+        elif name == "cutcopy":
+            if self.daw_copy(*args):
+                self.daw_cut(*args)
+        elif name == "paste":
+            self.daw_paste(*args)
         elif name == "normalize":
             self.daw_normalize(*args)
         elif name == "fade_in":
@@ -2839,6 +2846,51 @@ class PreviewDock(QDockWidget):
         new = pcm.copy()
         new[i0:i1] *= g
         self._daw_apply(new)
+        return True
+
+    #: DAW のコピーした音(PCM)。曲を読み替えても残す(同じ曲へ戻したとき用)。
+    _daw_clip = None
+    _daw_clip_sr = None
+
+    def daw_copy(self, a, b):
+        """a〜b 秒の音を控えておく(Ctrl+C)。"""
+        span = self._daw_span(a, b)
+        if span is None:
+            return False
+        self._daw_clip = self._daw_pcm[span[0]:span[1]].copy()
+        self._daw_clip_sr = self._daw_sr
+        return True
+
+    def daw_paste(self, a=None, b=None):
+        """控えた音を挟む(Ctrl+V)。範囲を選んでいれば置き換え、無ければ
+        再生位置へ。譜面の始まりより前で長さが変わったぶんは、カットと
+        同じく OFFSET を直して譜面を音に合わせたままにする。"""
+        import numpy as np
+        pcm, sr, clip = self._daw_pcm, self._daw_sr, self._daw_clip
+        if pcm is None or not sr or clip is None or clip.shape[0] == 0:
+            return False
+        if self._daw_clip_sr != sr or clip.shape[1:] != pcm.shape[1:]:
+            return False
+        n = pcm.shape[0]
+        if a is None:
+            a = self.audio.position() / 1000.0 - self._pcm_lead_sec
+            b = a
+        i0 = max(0, min(n, int(round(min(a, b) * sr))))
+        i1 = max(i0, min(n, int(round(max(a, b) * sr))))
+        off = float(self.spin_offset.value())
+        head = max(0.0, -off)
+        overlap = max(0.0, min(i1 / sr, head) - i0 / sr)
+        off += overlap
+        if i0 / sr <= max(0.0, -off) + 1e-9:
+            off -= clip.shape[0] / sr
+        self._daw_push_undo()
+        self._daw_apply(np.concatenate([pcm[:i0], clip, pcm[i1:]], axis=0))
+        if abs(off - float(self.spin_offset.value())) > 1e-9:
+            self.spin_offset.setValue(round(off, 3))
+        if self.daw_page is not None:
+            lead = self.daw_page.wave._wave_lead
+            self.daw_page.wave.set_selection_range(
+                (lead + i0 / sr, lead + (i0 + clip.shape[0]) / sr))
         return True
 
     def _daw_span(self, a, b):

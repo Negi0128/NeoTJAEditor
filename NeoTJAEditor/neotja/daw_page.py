@@ -308,7 +308,9 @@ class DawPage(QWidget):
             " background: #e8ecf4; border-radius: 5px; }")
         self.sld_gain.setRange(-240, 120)        # 0.1 dB 刻み(-24 〜 +12 dB)
         self.sld_gain.setValue(0)
+        self.sld_gain.setToolTip("トラックの音量。保存するとき音に焼く(ダブルクリックで 0 dB)")
         self.sld_gain.valueChanged.connect(self._on_track)
+        self.sld_gain.installEventFilter(self)
         self.sld_gain.setFocusPolicy(Qt.NoFocus)
         v.addWidget(self.sld_gain)
         self.lab_gain = QLabel("0.0 dB")
@@ -342,12 +344,16 @@ class DawPage(QWidget):
             return None
         if mods == ctrl:
             return {Qt.Key_Z: "undo", Qt.Key_Y: "redo", Qt.Key_S: "save",
-                    Qt.Key_A: "all"}.get(key)
+                    Qt.Key_A: "all", Qt.Key_C: "copy", Qt.Key_X: "cutcopy",
+                    Qt.Key_V: "paste"}.get(key)
         if mods == ctrl | Qt.ShiftModifier and key == Qt.Key_Z:
             return "redo"
         return None
 
     def eventFilter(self, obj, e):
+        if obj is getattr(self, "sld_gain", None) and e.type() == QEvent.MouseButtonDblClick:
+            self.sld_gain.setValue(0)
+            return True
         if obj is self.wave and e.type() in (QEvent.ShortcutOverride, QEvent.KeyPress):
             act = self._key_action(e)
             if act is not None:
@@ -370,6 +376,18 @@ class DawPage(QWidget):
         elif act == "cut":
             if self.btn_cut.isEnabled():
                 self._on_range_tool("cut")
+        elif act in ("copy", "cutcopy"):
+            if self.wave.selection_range() is not None:
+                self._on_range_tool(act)
+        elif act == "paste":
+            if self._editable:
+                rng = self.wave.selection_range()
+                lead = self.wave._wave_lead
+                if rng is None:
+                    self._edit("paste", None, None)
+                else:
+                    self._edit("paste", max(0.0, rng[0] - lead),
+                               max(0.0, rng[1] - lead))
         else:
             btn = {"undo": self.btn_undo, "redo": self.btn_redo,
                    "save": self.btn_save}[act]
