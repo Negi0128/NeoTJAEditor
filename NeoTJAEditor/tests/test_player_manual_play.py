@@ -130,6 +130,20 @@ class LagOffsetTests(unittest.TestCase):
         W._queue_press(f, 'don', 0)
         self.assertAlmostEqual(f._pending_presses[-1][0], 1.95)
 
+    def test_simultaneous_presses_are_all_judged(self):
+        """同時押しは捨てずに、押した順に1打ずつ判定する(2026-12-04)。"""
+        from neotja.chart_preview_widget import ChartPreviewWidget as W
+
+        class Fake:
+            pass
+        f = Fake()
+        got = []
+        f._play_press = lambda kind, side, at=None: got.append((at, kind, side))
+        f._pending_presses = [(1.002, 'ka', 1), (1.0, 'don', 0), (1.001, 'don', 1)]
+        W._flush_presses(f)
+        self.assertEqual(got, [(1.0, 'don', 0), (1.001, 'don', 1), (1.002, 'ka', 1)])
+        self.assertEqual(f._pending_presses, [])
+
 class ScoreTests(unittest.TestCase):
     def test_good_ok_bad_points_and_gain_events(self):
         from neotja.player.play_state import PlayState

@@ -2965,19 +2965,14 @@ class ChartPreviewWidget(QWidget):
             self._chord_timer.start(max(1, int(round(self.PRESS_CHORD_SEC * 1000))))
 
     def _flush_presses(self):
-        """猶予のあいだに押された打を1つに絞って判定する。
+        """猶予のあいだに押された打を、押した順に**1打ずつ**判定する。
 
-        同時押しは1打として扱い、残りは捨てる(音も光も出さない)。
-          面と縁が混ざっていたら … 面を採る
-          同じ種類どうしなら     … 右を採る
-        両方の条件が同じなら、先に押したほうを採る。"""
+        同時押しも捨てない(利用者の指定 2026-12-04)。ドンとカッが近い所で
+        両方を同時に叩けば、それぞれの音符が取れる。以前は1打にまとめて
+        残りを捨てていた。"""
         pend, self._pending_presses = self._pending_presses, []
-        if not pend:
-            return
-        faces = [p for p in pend if p[1] == KIND_DON]
-        pool = faces or pend
-        win = max(pool, key=lambda p: p[2])   # 同点なら max は先頭を返す
-        self._play_press(win[1], win[2], at=win[0])
+        for at, kind, side in sorted(pend, key=lambda p: p[0]):
+            self._play_press(kind, side, at=at)
 
     def _play_press(self, kind, side=0, at=None):
         """1打を判定して、音を鳴らして、描き直す。at は押した譜面時刻。"""
