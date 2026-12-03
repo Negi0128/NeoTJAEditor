@@ -2649,7 +2649,7 @@ class PreviewDock(QDockWidget):
         self.daw_page = DawPage(
             wf, self._toggle_play_pause, self._on_stop,
             lambda sec: self._on_seek_requested(sec + wf._wave_lead),
-            edit_cb=self._daw_edit)
+            edit_cb=self._daw_edit, is_playing=lambda: self.audio.is_playing())
         self.daw_page.setFixedHeight(self.PANE_BASE_H)
         # 画面の中へ入れても(_update_pane_host)、中身は自分で塗る。
         page = QWidget()

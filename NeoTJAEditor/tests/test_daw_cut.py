@@ -177,6 +177,35 @@ class DawCutTest(unittest.TestCase):
             self.assertTrue(wave._range_select)
 
     @real_qt_test
+    def test_play_selection_only(self):
+        """範囲を選んで ▶: 範囲の頭から鳴らし、終わりで止まる。"""
+        from PySide6.QtTest import QTest
+        with editor_session() as (win, root):
+            win.config_data["master_volume"] = 0.0
+            win.show()
+            open_test_chart(win, root, body="1111,\n" * 4)
+            d = win.preview_dock
+            d.set_bottom_mode(d.MODE_WAVE)
+            for _ in range(100):
+                if d._daw_pcm is not None:
+                    break
+                QTest.qWait(30)
+            page = d.daw_page
+            wave = page.wave
+            lead = wave._wave_lead
+            wave.set_selection_range((lead + 2.0, lead + 2.5))
+            page.btn_play.click()
+            QTest.qWait(150)
+            self.assertTrue(d.audio.is_playing())
+            self.assertGreaterEqual(wave.position_sec, lead + 2.0 - 0.05)
+            for _ in range(60):
+                if not d.audio.is_playing():
+                    break
+                QTest.qWait(30)
+            self.assertFalse(d.audio.is_playing())
+            self.assertAlmostEqual(wave.position_sec, lead + 2.5, delta=0.15)
+
+    @real_qt_test
     def test_keys(self):
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest

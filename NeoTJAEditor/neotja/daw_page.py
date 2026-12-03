@@ -118,9 +118,14 @@ class _AmpScale(QWidget):
 class DawPage(QWidget):
     """DAW モードのページ一式。"""
 
-    def __init__(self, wave, toggle_play, stop, seek_sec, edit_cb=None, parent=None):
+    def __init__(self, wave, toggle_play, stop, seek_sec, edit_cb=None,
+                 is_playing=None, parent=None):
         super().__init__(parent)
         self.setObjectName("dawPage")
+        self._toggle_play = toggle_play
+        self._is_playing = is_playing
+        #: 範囲だけ再生しているときの止める時刻(波形の時刻)。
+        self._play_until = None
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setStyleSheet(_CSS)
         self.wave = wave
@@ -147,7 +152,8 @@ class DawPage(QWidget):
             bar.addWidget(b)
             return b
 
-        self.btn_play = tb("▶", "再生 / 一時停止 (Space)", toggle_play)
+        self.btn_play = tb("▶", "再生 / 一時停止 (Space)。範囲を選んでいればそこだけ",
+                           self._on_play)
         self.btn_stop = tb("■", "停止", stop)
         self.btn_home = tb("|◀", "曲の頭へ", lambda: self._seek_sec(0.0))
         self.btn_end = tb("▶|", "曲の終わりへ", self._seek_end)
@@ -327,6 +333,8 @@ class DawPage(QWidget):
                                 | Qt.AltModifier | Qt.MetaModifier)
         ctrl = Qt.ControlModifier
         if mods == Qt.NoModifier:
+            if key == Qt.Key_Space:
+                return "play"
             if key in (Qt.Key_Delete, Qt.Key_Backspace):
                 return "cut"
             if key == Qt.Key_Escape and self.wave.selection_range() is not None:
@@ -350,7 +358,9 @@ class DawPage(QWidget):
         return super().eventFilter(obj, e)
 
     def _run_key(self, act):
-        if act == "clear":
+        if act == "play":
+            self._on_play()
+        elif act == "clear":
             self.wave.set_selection_range(None)
         elif act == "all":
             w = self.wave
@@ -461,7 +471,28 @@ class DawPage(QWidget):
                 meter = mc
         return bpm, meter
 
+    def _on_play(self):
+        """▶: 止まっていて範囲を選んでいれば、範囲の頭から終わりまでだけ鳴らす。"""
+        playing = self._is_playing() if self._is_playing is not None else False
+        rng = self.wave.selection_range()
+        self._play_until = None
+        if not playing and rng is not None and self._is_playing is not None:
+            self._seek_sec(max(0.0, rng[0] - self.wave._wave_lead))
+            self._play_until = rng[1]
+        self._toggle_play()
+
+    def _check_play_until(self):
+        until = self._play_until
+        if until is None or self._is_playing is None:
+            return
+        if not self._is_playing():
+            self._play_until = None
+        elif self.wave.position_sec >= until:
+            self._play_until = None
+            self._toggle_play()
+
     def _refresh(self):
+        self._check_play_until()
         if not self.isVisible():
             return
         t = self.wave.position_sec
