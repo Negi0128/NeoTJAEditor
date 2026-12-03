@@ -1439,9 +1439,13 @@ def merge_multi_hit_notes(lists, tol=MULTI_MERGE_SEC):
         kind = hit_sound_kind(note[1])
         t = note[0]
         prev = last.get(kind)
-        if prev is not None and t - prev <= tol:
+        if prev is not None and t - prev[0] <= tol:
+            # 同じ位置で大音符の難易度があれば大音符にする(両手の2打)。
+            if note[1] in "34" and out[prev[1]][1] not in "34":
+                kept = out[prev[1]]
+                out[prev[1]] = (kept[0], note[1]) + tuple(kept[2:])
             continue
-        last[kind] = t
+        last[kind] = (t, len(out))
         out.append(note)
     return out
 

@@ -675,6 +675,28 @@ class MixerCore:
 # ----------------------------------------------------------------------
 # 打音 / メトロノーム アダプタ(preview_dock が使う set_* を MixerCore へ転送)
 # ----------------------------------------------------------------------
+def hit_events(notes, offset: float):
+    """打音の予定 [(譜面時刻, 文字, BPM)] → [(音声時刻, 音の種類)](昇順)。
+
+    - "1"/"3" はドン、"2"/"4" はカ、"P" は風船の割れる音。
+    - 大音符("3"/"4")は**同じ音を2つ同時に**鳴らす(両手で叩く。利用者の
+      指定 2026-12-04)。連打・風船の刻みは "1" で入ってくるので1つのまま。
+
+    画面(_HitSoundAdapter)と録画(recorder)の両方がここを通る。"""
+    out = []
+    for t, c, _bpm in (notes or []):
+        a = t - offset
+        if c == "P":
+            out.append((a, "pop"))
+            continue
+        kind = "don" if c in "13" else "ka"
+        out.append((a, kind))
+        if c in "34":
+            out.append((a, kind))
+    out.sort()
+    return out
+
+
 class _HitSoundAdapter:
     """HitSoundEngine と同じ呼び出し面(set_schedule/set_sound_files/set_enabled/
     set_playback_rate/check_and_play)を持つが、実体は MixerCore への薄い転送。
@@ -691,8 +713,8 @@ class _HitSoundAdapter:
         # 補正は一切かけない(原理的に不要)。char in "13" は面(ドン)、他は縁(カッ)。
         # "P" は風船の割れる音(preview_dock.POP_CHAR)。打音と同じ予定表に
         # 載せ、同じ出口・同じ音量で鳴らす(利用者の指定 2026-12-04)。
-        pairs = sorted((t - offset, "pop" if c == "P" else ("don" if c in "13" else "ka"))
-                       for t, c, _bpm in (notes or []))
+        # 大音符は2つ同時(hit_events)。
+        pairs = hit_events(notes, offset)
         times = [p[0] for p in pairs]
         kinds = [p[1] for p in pairs]
         self._engine.core.post(("hit_sched", times, kinds))

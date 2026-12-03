@@ -72,3 +72,21 @@ class BalloonPopMixerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BigNoteTwoHitsTest(unittest.TestCase):
+    """大音符(連打以外)は同じ音を2つ同時に鳴らす(利用者の指定 2026-12-04)。"""
+
+    def test_big_notes_are_doubled_rolls_are_not(self):
+        from neotja.mixer_engine import hit_events
+        ev = hit_events([(1.0, "3", 120), (2.0, "4", 120), (3.0, "1", 120),
+                         (4.0, "2", 120), (5.0, "P", 0.0)], 0.0)
+        self.assertEqual(ev, [(1.0, "don"), (1.0, "don"), (2.0, "ka"), (2.0, "ka"),
+                              (3.0, "don"), (4.0, "ka"), (5.0, "pop")])
+
+    def test_recorder_uses_the_same_doubling(self):
+        from neotja.recorder import hit_schedule_from_preview
+        data = {"notes": [(1.0, "3", 120, 1.0, ""), (2.0, "1", 120, 1.0, "")],
+                "rolls": [], "balloons": [], "kusudamas": [], "roll_hit_speed": 45}
+        times, kinds = hit_schedule_from_preview(data, 0.0)
+        self.assertEqual(list(zip(times, kinds)), [(1.0, "don"), (1.0, "don"), (2.0, "don")])

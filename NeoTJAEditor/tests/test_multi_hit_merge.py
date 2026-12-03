@@ -85,7 +85,8 @@ class MultiHitMergeTest(unittest.TestCase):
         merged = merge_multi_hit_notes([[(1.0, '1', 120)], [(1.0004, '3', 120)],
                                         [(1.0, '2', 120)], [(1.5, '1', 120)]])
         self.assertEqual([(t, c) for t, c, _b in merged],
-                         [(1.0, '1'), (1.0, '2'), (1.5, '1')])
+                         [(1.0, '3'), (1.0, '2'), (1.5, '1')])
+        # 同じ位置に大音符の難易度があれば、まとめた1打は大音符(両手の2打)。
 
     def test_multi_gain_and_no_division(self):
         from neotja.preview_dock import MULTI_HIT_GAIN
