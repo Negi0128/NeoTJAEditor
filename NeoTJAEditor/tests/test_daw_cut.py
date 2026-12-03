@@ -108,6 +108,47 @@ class DawCutTest(unittest.TestCase):
             self.assertFalse(d.daw_page.btn_save.isEnabled())
 
     @real_qt_test
+    def test_keys(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        with editor_session() as (win, root):
+            win.config_data["master_volume"] = 0.0
+            win.show()
+            open_test_chart(win, root, body="1111,\n" * 4)
+            d = win.preview_dock
+            d.set_bottom_mode(d.MODE_WAVE)
+            for _ in range(100):
+                if d._daw_pcm is not None:
+                    break
+                QTest.qWait(30)
+            sr, n0 = d._daw_sr, d._daw_pcm.shape[0]
+            wave = d.daw_page.wave
+            lead = wave._wave_lead
+            wave.setFocus()
+            QTest.qWait(50)
+            # Ctrl+A で全部、Esc で消す。
+            QTest.keyClick(wave, Qt.Key_A, Qt.ControlModifier)
+            self.assertAlmostEqual(wave.selection_range()[1] - lead, n0 / sr, places=3)
+            QTest.keyClick(wave, Qt.Key_Escape)
+            self.assertIsNone(wave.selection_range())
+            # Delete でカット、Ctrl+Z で戻す、Ctrl+Y でやり直す。
+            wave.set_selection_range((lead + 1.0, lead + 2.0))
+            QTest.keyClick(wave, Qt.Key_Delete)
+            self.assertEqual(d._daw_pcm.shape[0], n0 - sr)
+            QTest.keyClick(wave, Qt.Key_Z, Qt.ControlModifier)
+            self.assertEqual(d._daw_pcm.shape[0], n0)
+            QTest.keyClick(wave, Qt.Key_Y, Qt.ControlModifier)
+            self.assertEqual(d._daw_pcm.shape[0], n0 - sr)
+            QTest.keyClick(wave, Qt.Key_Z, Qt.ControlModifier | Qt.ShiftModifier)
+            # 譜面のテキストは Ctrl+Z で戻っていない(DAW が受けた)。
+            self.assertIn("1111,", win.editor.toPlainText())
+            # Ctrl+S: 確かめる窓(差し替え)が1回出る。
+            asked = []
+            d.daw_confirm_cb = lambda t, m: asked.append(m) or False
+            QTest.keyClick(wave, Qt.Key_S, Qt.ControlModifier)
+            self.assertEqual(len(asked), 1)
+
+    @real_qt_test
     def test_track_gain_and_mute(self):
         import tempfile
         from unittest import mock

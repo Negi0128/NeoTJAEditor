@@ -11,7 +11,7 @@
 """
 import bisect
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QPushButton, QSlider,
@@ -255,6 +255,7 @@ class DawPage(QWidget):
         wave.set_stereo_view(False)
         wave.set_range_select(True)
         wave.rangeChanged.connect(lambda _r: self._sync_tools())
+        wave.installEventFilter(self)
         self._apply_snap()
         # 定規・目盛り・BPM と拍子は波形の動きに付いていく(見えている間だけ)。
         self._tick = QTimer(self)
@@ -309,6 +310,53 @@ class DawPage(QWidget):
 
     def _on_cut(self):
         self._on_range_tool("cut")
+
+    # ---- キー操作(波形にフォーカスがあるとき) ----
+    def _key_action(self, e):
+        """押されたキーに当たる操作の名前。当たらなければ None。"""
+        key = e.key()
+        mods = e.modifiers() & (Qt.ControlModifier | Qt.ShiftModifier
+                                | Qt.AltModifier | Qt.MetaModifier)
+        ctrl = Qt.ControlModifier
+        if mods == Qt.NoModifier:
+            if key in (Qt.Key_Delete, Qt.Key_Backspace):
+                return "cut"
+            if key == Qt.Key_Escape and self.wave.selection_range() is not None:
+                return "clear"
+            return None
+        if mods == ctrl:
+            return {Qt.Key_Z: "undo", Qt.Key_Y: "redo", Qt.Key_S: "save",
+                    Qt.Key_A: "all"}.get(key)
+        if mods == ctrl | Qt.ShiftModifier and key == Qt.Key_Z:
+            return "redo"
+        return None
+
+    def eventFilter(self, obj, e):
+        if obj is self.wave and e.type() in (QEvent.ShortcutOverride, QEvent.KeyPress):
+            act = self._key_action(e)
+            if act is not None:
+                e.accept()
+                if e.type() == QEvent.KeyPress:
+                    self._run_key(act)
+                return True
+        return super().eventFilter(obj, e)
+
+    def _run_key(self, act):
+        if act == "clear":
+            self.wave.set_selection_range(None)
+        elif act == "all":
+            w = self.wave
+            if w.mips is not None and w.mips.duration > 0:
+                w.set_selection_range((w._wave_lead,
+                                       w._wave_lead + w.mips.duration))
+        elif act == "cut":
+            if self.btn_cut.isEnabled():
+                self._on_range_tool("cut")
+        else:
+            btn = {"undo": self.btn_undo, "redo": self.btn_redo,
+                   "save": self.btn_save}[act]
+            if btn.isEnabled():
+                self._edit(act)
 
     def _on_range_tool(self, name):
         """選んだ範囲に道具を使う(範囲は助走を引いた音源の秒で渡す)。"""
