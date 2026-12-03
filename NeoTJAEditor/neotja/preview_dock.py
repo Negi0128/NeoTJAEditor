@@ -2690,6 +2690,26 @@ class PreviewDock(QDockWidget):
             self._daw_step(self._daw_redo, self._daw_undo)
         elif name == "save":
             self.daw_save()
+        elif name == "track":
+            self.daw_set_track(*args)
+
+    # ---- DAW のトラック見出し(ミュート・音量) ----
+    #: トラックの音量(dB)。聞くときは曲の音量に掛け、保存のときに音へ焼く。
+    _daw_track_db = 0.0
+    #: ミュート。聞くときだけ。保存した音には関係しない。
+    _daw_mute = False
+
+    def _daw_song_factor(self):
+        if self._daw_mute:
+            return 0.0
+        return float(10.0 ** (self._daw_track_db / 20.0))
+
+    def daw_set_track(self, db, mute):
+        self._daw_track_db = float(db)
+        self._daw_mute = bool(mute)
+        self.audio.set_volume(self.volume_slider.value() / 100.0
+                              * self._daw_song_factor())
+        self._daw_sync_buttons()
 
     #: 保存の前に聞く(既定は窓で聞く。試験では差し替える)。(題, 本文) → bool。
     daw_confirm_cb = None
@@ -2716,12 +2736,23 @@ class PreviewDock(QDockWidget):
                 self.game_preview_window, t, m) == QMessageBox.Yes
         if not ask("音源を保存", msg):
             return False
+        pcm = self._daw_pcm
+        if self._daw_track_db:
+            # トラックの音量は書き出す音に焼く。
+            pcm = pcm * float(10.0 ** (self._daw_track_db / 20.0))
         try:
             backup = daw_io.backup_original(path)
-            daw_io.encode_ogg(self._daw_pcm, self._daw_sr, target)
+            daw_io.encode_ogg(pcm, self._daw_sr, target)
         except Exception as exc:  # noqa: BLE001
             self.status_label.setText("音源を保存できませんでした: %s" % exc)
             return False
+        if pcm is not self._daw_pcm:
+            # 焼いたので、聞くときの音量は 0 dB に戻す(二重に掛けない)。
+            self._daw_push_undo()
+            self._daw_apply(pcm)
+            self.daw_set_track(0.0, self._daw_mute)
+            if self.daw_page is not None:
+                self.daw_page.reset_track(keep_mute=True)
         self._daw_saved_pcm = self._daw_pcm
         self._daw_sync_buttons()
         if target.name != os.path.basename(path) and self.daw_set_wave_cb is not None:
@@ -2888,7 +2919,8 @@ class PreviewDock(QDockWidget):
             self.daw_page.set_edit_state(
                 editable=self._daw_pcm is not None and self._mixer_active,
                 can_undo=bool(self._daw_undo), can_redo=bool(self._daw_redo),
-                dirty=self._daw_pcm is not self._daw_saved_pcm)
+                dirty=(self._daw_pcm is not self._daw_saved_pcm
+                       or abs(self._daw_track_db) > 1e-9))
 
     def _build_wave_page(self) -> QWidget:
         """音声波形モードのページ: 波形表示(ドック側 self.waveform と同じ配線の
@@ -5194,7 +5226,10 @@ class PreviewDock(QDockWidget):
             self._daw_undo = []
             self._daw_redo = []
             self._daw_saved_pcm = pcm
+            if self._daw_track_db or self._daw_mute:
+                self.daw_set_track(0.0, False)
             if self.daw_page is not None:
+                self.daw_page.reset_track()
                 self.daw_page.set_track_name(os.path.basename(path))
                 self._daw_sync_buttons()
         for wf in self._waveforms():
@@ -5948,7 +5983,7 @@ class PreviewDock(QDockWidget):
         """曲の音量比率(0.0-1.0)を保存コールバックを呼ばずに設定する
         (settings.json の preview_volume 復元用)。実際に出る音量は
         マスター × この比率。"""
-        self.audio.set_volume(volume)
+        self.audio.set_volume(volume * self._daw_song_factor())
         self.volume_slider.blockSignals(True)
         self.volume_slider.setValue(round(volume * 100))
         self.volume_slider.blockSignals(False)
@@ -5956,7 +5991,7 @@ class PreviewDock(QDockWidget):
 
     def _on_volume_changed(self, value):
         volume = value / 100.0
-        self.audio.set_volume(volume)
+        self.audio.set_volume(volume * self._daw_song_factor())
         self.lbl_volume.setText(f"{value}%")
         if self.volume_cb:
             self.volume_cb(volume)

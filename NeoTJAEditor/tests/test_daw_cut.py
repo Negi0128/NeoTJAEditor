@@ -107,6 +107,52 @@ class DawCutTest(unittest.TestCase):
             self.assertIn("Duration: 00:00:18", out)
             self.assertFalse(d.daw_page.btn_save.isEnabled())
 
+    @real_qt_test
+    def test_track_gain_and_mute(self):
+        import tempfile
+        from unittest import mock
+        import numpy as np
+        from PySide6.QtTest import QTest
+        from neotja import user_dirs
+        user = tempfile.mkdtemp()
+        with mock.patch.object(user_dirs, "base_override", user), \
+                editor_session() as (win, root):
+            win.config_data["master_volume"] = 0.0
+            win.show()
+            open_test_chart(win, root, body="1111,\n" * 4)
+            d = win.preview_dock
+            d.set_bottom_mode(d.MODE_WAVE)
+            for _ in range(100):
+                if d._daw_pcm is not None:
+                    break
+                QTest.qWait(30)
+            vols = []
+            real = d.audio.set_volume
+            d.audio.set_volume = lambda v: (vols.append(v), real(v))
+            base = d.volume_slider.value() / 100.0
+            page = d.daw_page
+            # 音量 -6 dB: 聞く音量が半分、見出しに出る、保存できるようになる。
+            page.sld_gain.setValue(-60)
+            self.assertAlmostEqual(vols[-1], base * 10 ** (-6 / 20), places=5)
+            self.assertEqual(page.lab_gain.text(), "-6.0 dB")
+            self.assertTrue(page.btn_save.isEnabled())
+            # ミュート: 0。外すと戻る。
+            page.btn_mute.setChecked(True)
+            self.assertEqual(vols[-1], 0.0)
+            page.btn_mute.setChecked(False)
+            self.assertAlmostEqual(vols[-1], base * 10 ** (-6 / 20), places=5)
+            # 曲の音量つまみを動かしても掛かったまま。
+            d.volume_slider.setValue(50)
+            self.assertAlmostEqual(vols[-1], 0.5 * 10 ** (-6 / 20), places=5)
+            # 保存すると音に焼いて、見出しは 0 dB へ戻る。
+            ref = d._daw_pcm.copy()
+            d.daw_confirm_cb = lambda t, m: True
+            self.assertTrue(d.daw_save())
+            self.assertTrue(np.allclose(d._daw_pcm, ref * 10 ** (-6 / 20), atol=1e-5))
+            self.assertEqual(page.sld_gain.value(), 0)
+            self.assertAlmostEqual(vols[-1], 0.5, places=5)
+            self.assertFalse(page.btn_save.isEnabled())
+
 
 if __name__ == "__main__":
     unittest.main()

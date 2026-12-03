@@ -26,6 +26,7 @@ QToolButton, QPushButton { color: #e8ecf4; background: #232838;
     border: 1px solid #343b4f; border-radius: 4px; padding: 2px 8px; }
 QToolButton:hover, QPushButton:hover { background: #2b3246; }
 QToolButton:disabled, QPushButton:disabled { color: #5d6476; }
+QPushButton:checked { background: #b8873a; color: #1a1d26; border-color: #d8a85a; }
 QLabel { color: #e8ecf4; }
 QLabel[dim="true"] { color: #8d96aa; }
 QLabel[field="true"] { background: #0e1016; border: 1px solid #343b4f;
@@ -265,7 +266,10 @@ class DawPage(QWidget):
     def _build_header(self):
         w = QWidget()
         w.setFixedWidth(140)
-        w.setStyleSheet("background: #1f2430;")
+        w.setObjectName("dawHeader")
+        w.setAttribute(Qt.WA_StyledBackground, True)
+        w.setStyleSheet("QWidget#dawHeader { background: #1f2430; }"
+                        "QWidget#dawHeader QLabel { background: transparent; }")
         v = QVBoxLayout(w)
         v.setContentsMargins(6, 6, 6, 6)
         v.setSpacing(6)
@@ -276,13 +280,20 @@ class DawPage(QWidget):
         v.addWidget(self.lab_name)
         self.btn_mute = QPushButton("ミュート")
         self.btn_mute.setCheckable(True)
-        self.btn_mute.setEnabled(False)
+        self.btn_mute.toggled.connect(self._on_track)
         self.btn_mute.setFocusPolicy(Qt.NoFocus)
         v.addWidget(self.btn_mute)
         self.sld_gain = QSlider(Qt.Horizontal)
+        self.sld_gain.setStyleSheet(
+            "QSlider { background: transparent; }"
+            "QSlider::groove:horizontal { height: 4px; background: #343b4f;"
+            " border-radius: 2px; }"
+            "QSlider::sub-page:horizontal { background: #4a6fb0; border-radius: 2px; }"
+            "QSlider::handle:horizontal { width: 10px; margin: -5px 0;"
+            " background: #e8ecf4; border-radius: 5px; }")
         self.sld_gain.setRange(-240, 120)        # 0.1 dB 刻み(-24 〜 +12 dB)
         self.sld_gain.setValue(0)
-        self.sld_gain.setEnabled(False)
+        self.sld_gain.valueChanged.connect(self._on_track)
         self.sld_gain.setFocusPolicy(Qt.NoFocus)
         v.addWidget(self.sld_gain)
         self.lab_gain = QLabel("0.0 dB")
@@ -319,6 +330,22 @@ class DawPage(QWidget):
         for b in (self.btn_cut, self.btn_keep, self.btn_silence, self.btn_gain,
                   self.btn_fade_in, self.btn_fade_out):
             b.setEnabled(on)
+
+    def _on_track(self, *_a):
+        db = self.sld_gain.value() / 10.0
+        self.lab_gain.setText("%+.1f dB" % db if db else "0.0 dB")
+        self._edit("track", db, self.btn_mute.isChecked())
+
+    def reset_track(self, keep_mute=False):
+        """新しい音源を読んだ・保存で音量を焼いたとき、見出しを 0 dB へ。"""
+        for w in (self.sld_gain, self.btn_mute):
+            w.blockSignals(True)
+        self.sld_gain.setValue(0)
+        if not keep_mute:
+            self.btn_mute.setChecked(False)
+        for w in (self.sld_gain, self.btn_mute):
+            w.blockSignals(False)
+        self.lab_gain.setText("0.0 dB")
 
     def set_track_name(self, name):
         self.lab_name.setText(name or "")
