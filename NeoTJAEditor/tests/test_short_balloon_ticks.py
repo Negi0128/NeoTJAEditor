@@ -41,9 +41,12 @@ class ShortBalloonTicksTest(unittest.TestCase):
                     spans = data[group]
                     ticks = balloon_tick_notes(spans, 45)
                     pops = balloon_pop_schedule(data)
-                    times = sorted([t[0] for t in ticks] + pops)
+                    # 割れる最後の1打はドンと割れる音を同時に鳴らす(2026-12-04)。
+                    times = sorted(t[0] for t in ticks)
                     self.assertEqual(len(times), expected)
                     self.assertEqual(len(pops), int(zeros == 2))
+                    if pops:
+                        self.assertAlmostEqual(pops[0], times[-1])
                     for i, t in enumerate(times):
                         self.assertAlmostEqual(t, i / 45)
                     view = SimpleNamespace(_rolls=[], _balloons=[], _kusudamas=[], _roll_hit_speed=45)

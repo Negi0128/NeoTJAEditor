@@ -98,7 +98,8 @@ class ShortRollHitsTest(unittest.TestCase):
         from neotja.preview_dock import (balloon_pop_schedule, balloon_tick_notes,
                                          hit_notes_from_preview)
         rs = 45
-        for head, dons, pops in [('7080', 5, 0), ('7008', 7, 1)]:
+        # 割れる最後の1打はドンも鳴らす(2026-12-04)ので、ドンは8打。
+        for head, dons, pops in [('7080', 5, 0), ('7008', 8, 1)]:
             with self.subTest(head=head):
                 data = self._analyzer(rs).build_preview_timeline(chart(head, 240))
                 ticks = balloon_tick_notes(data['balloons'], rs)
@@ -106,16 +107,17 @@ class ShortRollHitsTest(unittest.TestCase):
                 self.assertEqual(len(balloon_pop_schedule(data)), pops)
                 # 本文を読み直した経路(hit_notes_from_preview)と
                 # set_preview_data の経路で同じ打音になること。
-                self.assertEqual(sorted(hit_notes_from_preview(data)), sorted(ticks))
+                pop_marks = [(t, 'P', 0.0) for t in balloon_pop_schedule(data)]
+                self.assertEqual(sorted(hit_notes_from_preview(data)), sorted(ticks + pop_marks))
                 view = self._balloon_view(data, rs)
                 start, end = view._balloons[0][0], view._balloons[0][1]
                 flashes = view.recent_drum_hits(float(end) + 0.5, 10.0)
-                self.assertEqual(len(flashes), dons + pops)
+                self.assertEqual(len(flashes), dons)
                 # roll_tick が数える番号も同じ範囲に収まる。
                 seen = {view.roll_tick(start + i / 1000.0) for i in range(0, 400)}
                 seen = {s[1] for s in seen if s}
-                self.assertEqual(max(seen), dons + pops)
-                self.assertEqual(view._cumulative_hits(float(end) + 1), dons + pops)
+                self.assertEqual(max(seen), dons)
+                self.assertEqual(view._cumulative_hits(float(end) + 1), dons)
 
     def test_balloon_remaining_count_drops_at_first_hit(self):
         rs = 45

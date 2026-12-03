@@ -2075,9 +2075,10 @@ class ChartPreviewWidget(QWidget):
     def _scan_balloon_pops(self):
         """再生中に譜面時間 now が風船/くす玉の終点を跨いだら破裂音を鳴らす。
         叩ききって割れた瞬間の演出音。停止/一時停止/シーク中は鳴らさない。"""
-        if self._play_state is not None:
+        if self._play_state is not None or self._pop_via_mixer:
             # 演奏モードの破裂は時刻ではなく打数で決まるので、ここでは鳴らさ
             # ない。叩ききった瞬間に _play_press が鳴らす。
+            # ミキサーがあるときは打音の予定表("P")が鳴らすので、ここは黙る。
             self._last_pop_scan_t = None
             return
         if not self._playing or self._pop_sound is None or not self._pop_times:
@@ -2316,6 +2317,18 @@ class ChartPreviewWidget(QWidget):
     #: ドンの約 1/3(-9dB)になり聞こえなかった(利用者の報告 2026-12-02)。
     #: QSoundEffect は 1.0 を超えられないので 1.0(ドン比 -4dB、peak は同等)。
     POP_BASE_GAIN = 1.0
+
+    #: 割れる音をミキサー(打音の予定表)が鳴らすか。True なら画面側の
+    #: QSoundEffect は使わない(preview_dock が設定する)。
+    _pop_via_mixer = False
+
+    def set_pop_via_mixer(self, on: bool):
+        self._pop_via_mixer = bool(on)
+
+    def play_pop_now(self):
+        """旧経路(QSoundEffect)で割れる音を今すぐ1回鳴らす。"""
+        if self._pop_sound is not None and self._pop_enabled:
+            self._pop_sound.play()
 
     def set_pop_enabled(self, on: bool):
         """風船の音を鳴らすかどうか(打音の ON/OFF = F1 と連動)。
@@ -2975,12 +2988,11 @@ class ChartPreviewWidget(QWidget):
         # 鳴らし手。
         popped = (before is not None and not popped_before
                   and before.pop_t is not None)
-        # 空打ちでも鳴らす(本家と同じ)。ただし**割れた打だけはドンを鳴らさ
-        # ない** — そこは風船の音(利用者の指定 2026-10-08)。
-        if not popped:
-            self._feedback("don" if kind == KIND_DON else "ka")
-        elif self._pop_sound is not None and self._pop_enabled:
-            self._pop_sound.play()
+        # 空打ちでも鳴らす(本家と同じ)。割れた打はドンと風船の音を同時に
+        # 鳴らす(利用者の指定 2026-12-04。以前はドンを外していた)。
+        self._feedback("don" if kind == KIND_DON else "ka")
+        if popped:
+            self._feedback("pop")
         self._request_repaint()
 
     def keyReleaseEvent(self, event):

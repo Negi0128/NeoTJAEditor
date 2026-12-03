@@ -1392,7 +1392,16 @@ def hit_notes_from_preview(preview_data):
     spd = data.get("roll_hit_speed", 45)
     out += balloon_tick_notes(data.get("balloons", []), spd)
     out += balloon_tick_notes(data.get("kusudamas", []), spd)
+    # 割れる音も打音と同じ予定表に載せる(ミキサーが同じ出口・同じ音量で
+    # 鳴らす。利用者の指定 2026-12-04)。以前は画面側の QSoundEffect が
+    # 再生位置を見て鳴らしていたため、1つの風船で2〜3回鳴らし直したり、
+    # 打音と出口・音量が別になったりしていた。
+    out += [(t, POP_CHAR, 0.0) for t in balloon_pop_schedule(data, spd)]
     return out
+
+
+#: 打音の予定表で「風船の割れる音」を表す文字。
+POP_CHAR = "P"
 
 
 #: 同時再生の打音の倍率(1本のときの SE に対して)。利用者の指定
@@ -1406,7 +1415,10 @@ MULTI_MERGE_SEC = 0.001
 
 def hit_sound_kind(char):
     """打音の文字 → 鳴る音の種類。ミキサー(_HitSoundAdapter)と同じ分け方で、
-    "1"/"3" は面(ドン)、ほかは縁(カッ)。大音符も同じ音を鳴らす。"""
+    "1"/"3" は面(ドン)、POP_CHAR は風船の割れる音、ほかは縁(カッ)。
+    大音符も同じ音を鳴らす。"""
+    if char == POP_CHAR:
+        return "pop"
     return "don" if char in "13" else "ka"
 
 
@@ -1472,21 +1484,18 @@ def _roll_tick_notes(spans, bpm_index, speed=None):
 
 
 def balloon_tick_notes(spans, speed, bpm_index=2):
-    """風船・くす玉の打音。割れる区間は**最後の1打を出さない**。
+    """風船・くす玉の打音。必要打数ぶん全部ドンを鳴らす。
 
-    その1打はドンではなく風船の割れる音を鳴らすため(利用者の指定
-    2026-10-08)。叩ききれずに終わる区間は割れないので、全部ドンのまま。
-    鳴らす時刻は tja_analyzer.balloon_pop_time。
+    割れる区間の最後の1打は、ドンと割れる音を**同時に**鳴らす(利用者の
+    指定 2026-12-04。以前 2026-10-08 はドンを外して割れる音だけにしていた)。
+    割れる音の時刻は tja_analyzer.balloon_pop_time で、最後の1打と同じ。
 
     画面(preview_dock)と録画(recorder)の両方がここを通る — 片方だけ直すと
     「聞こえている音と録れた音が違う」になる。"""
-    from neotja.tja_analyzer import balloon_pop_spans, balloon_pops
+    from neotja.tja_analyzer import balloon_pop_spans
     out = []
     for sp in balloon_pop_spans(spans or [], speed):
-        ticks = _roll_tick_notes([sp], bpm_index=bpm_index, speed=speed)
-        if ticks and balloon_pops(sp, speed):
-            ticks.pop()
-        out.extend(ticks)
+        out.extend(_roll_tick_notes([sp], bpm_index=bpm_index, speed=speed))
     return out
 
 
@@ -1824,6 +1833,9 @@ class PreviewDock(QDockWidget):
         self.chart_preview.set_info_update_cb(self.info_bar.set_realtime_info)
         # 操作キー刷新: ドン/カの操作フィードバック音、f/j のリード再生。
         self.chart_preview.set_hit_feedback_cb(self._play_feedback_sound)
+        # ミキサーがあれば風船の割れる音は打音の予定表から鳴らす。画面側の
+        # QSoundEffect は旧経路(audio_backend=qt)のときだけ使う。
+        self.chart_preview.set_pop_via_mixer(self._mixer_active)
         self.chart_preview.set_fadein_play_cb(self._play_fadein)
         self.chart_preview.set_reveal_cb(self._end_fadein)
         # チェックポイントを作譜モードの命令レーンにも表示する(CHECK POINT)。
@@ -5410,6 +5422,13 @@ class PreviewDock(QDockWidget):
     def _play_feedback_sound(self, kind: str):
         """操作フィードバックのドン/カ(kind='don'|'ka')を単発で鳴らす。打音
         エンジンの play_once を使う(打音がオフのときは鳴らない)。"""
+        if kind == "pop" and not self._mixer_active:
+            # 旧経路(audio_backend=qt)は割れる音を画面側の QSoundEffect が持つ。
+            try:
+                self.chart_preview.play_pop_now()
+            except Exception:  # noqa: BLE001
+                pass
+            return
         try:
             self.hit_sounds.play_once(kind)
         except Exception:

@@ -1144,6 +1144,9 @@ class HitSoundEngine(QObject):
         pairs = sorted(
             (t - self._offset + self._compensation_for_bpm(bpm) * r - w, c in "13", t - self._offset)
             for t, c, bpm in self._raw_notes
+            # 風船の割れる音("P")はミキサーだけが鳴らす。こちらの経路では
+            # 画面側(QSoundEffect)が鳴らすので、カとして鳴らさないよう外す。
+            if c != "P"
         )
         self._note_times = [p[0] for p in pairs]
         self._note_is_don = [p[1] for p in pairs]

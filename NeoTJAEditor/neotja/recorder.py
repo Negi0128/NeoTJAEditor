@@ -470,22 +470,15 @@ def multi_hit_schedule(previews, offset, muted=()):
     MULTI_HIT_GAIN を掛ける。
 
     風船の割れる音も難易度ぶん集め、同じ時刻のものは1つにする。"""
-    from neotja.preview_dock import (balloon_pop_schedule, hit_notes_from_preview,
-                                     hit_sound_kind, merge_multi_hit_notes,
-                                     MULTI_MERGE_SEC)
+    from neotja.preview_dock import (hit_notes_from_preview, hit_sound_kind,
+                                     merge_multi_hit_notes)
 
     muted = {int(i) for i in (muted or ())}
     kept = [d or {} for i, d in enumerate(previews or []) if i not in muted]
     merged = merge_multi_hit_notes([hit_notes_from_preview(d) for d in kept])
+    # 割れる音は hit_notes_from_preview が "P" として入れ、merge_multi_hit_notes
+    # が同じ時刻のものを1つにまとめる。
     pairs = [(n[0] - offset, hit_sound_kind(n[1])) for n in merged]
-    pops = sorted(t for d in kept
-                  for t in balloon_pop_schedule(d, d.get("roll_hit_speed", 45)))
-    last = None
-    for t in pops:
-        if last is not None and t - last <= MULTI_MERGE_SEC:
-            continue
-        last = t
-        pairs.append((t - offset, "pop"))
     pairs.sort()
     return [p[0] for p in pairs], [p[1] for p in pairs], len(kept)
 

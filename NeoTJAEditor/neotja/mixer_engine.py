@@ -689,7 +689,10 @@ class _HitSoundAdapter:
     def set_schedule(self, notes, offset: float):
         # notes: [(chart_time, char, bpm)]。音声時間 = chart_time - OFFSET。
         # 補正は一切かけない(原理的に不要)。char in "13" は面(ドン)、他は縁(カッ)。
-        pairs = sorted((t - offset, "don" if c in "13" else "ka") for t, c, _bpm in (notes or []))
+        # "P" は風船の割れる音(preview_dock.POP_CHAR)。打音と同じ予定表に
+        # 載せ、同じ出口・同じ音量で鳴らす(利用者の指定 2026-12-04)。
+        pairs = sorted((t - offset, "pop" if c == "P" else ("don" if c in "13" else "ka"))
+                       for t, c, _bpm in (notes or []))
         times = [p[0] for p in pairs]
         kinds = [p[1] for p in pairs]
         self._engine.core.post(("hit_sched", times, kinds))
@@ -1011,6 +1014,20 @@ class MixerAudioEngine(QObject):
         self._hit_paths = (don_path or "", ka_path or "")
         self._load_one_sfx("don", don_path, ensure_don_wav)
         self._load_one_sfx("ka", ka_path, ensure_ka_wav)
+        self._load_pop_sfx()
+
+    def _load_pop_sfx(self):
+        """風船の割れる音(skin/balloon.wav)を "pop" に積む。無ければ空
+        (割れても音は出ない — 以前の QSoundEffect と同じ)。"""
+        pcm = None
+        try:
+            from neotja import settings as settings_mod
+            path = os.path.join(str(settings_mod.skin_dir()), "balloon.wav")
+            if os.path.exists(path):
+                pcm = _load_sfx_or_none(path, self.device_sr)
+        except Exception:  # noqa: BLE001
+            pcm = None
+        self.core.post(("sfx", "pop", pcm))
 
     def _load_one_sfx(self, slot: str, path: str, synth_factory):
         """指定された打音 WAV を読む。ファイルが無いときだけでなく、あっても
