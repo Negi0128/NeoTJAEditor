@@ -2,15 +2,15 @@
 
 短い譜面をメトロノームに合わせて叩いてもらい、音符の時刻からのずれの
 平均を InputLagFrame の候補にする。譜面は利用者の指定(2026-12-03)、
-音はここで作るクリック音だけ(外の素材は使わない)。
+音は無音(メトロノームは要らないと利用者 2026-12-03)。時計を回すためだけの
+無音の WAV をここで作る。
 """
 import math
-import struct
 import wave
 from pathlib import Path
 
 BPM = 200.0
-#: 頭の空き(秒)。クリックを数拍聞いてから音符が来る。
+#: 頭の空き(秒)。少し間を置いてから音符が来る。
 LEAD = 2.4
 
 CHART = """\
@@ -43,41 +43,25 @@ def _measures() -> int:
 
 
 def _write_wav(path: Path):
-    """BPM 200 の4分でクリック。小節の頭だけ高い音。"""
-    beat = 60.0 / BPM
-    beats = int((LEAD / beat)) + _measures() * 4 + 4
-    total = LEAD + _measures() * 4 * beat + 1.5
-    n = int(total * RATE)
-    buf = [0.0] * n
-    first = LEAD - int(LEAD / beat) * beat   # 頭の空きにもクリックを揃えて置く
-    for k in range(beats):
-        t0 = first + k * beat
-        i0 = int(round(t0 * RATE))
-        accent = abs(((t0 - LEAD) / beat) % 4) < 1e-6
-        f = 1760.0 if accent else 1320.0
-        for j in range(int(0.03 * RATE)):
-            if i0 + j >= n:
-                break
-            env = math.exp(-j / (0.006 * RATE))
-            buf[i0 + j] += 0.6 * env * math.sin(2 * math.pi * f * j / RATE)
-    frames = b"".join(struct.pack("<h", int(max(-1, min(1, v)) * 32000)) for v in buf)
+    """譜面の長さぶんの無音。再生位置(=判定の時計)を回すためだけに要る。"""
+    total = LEAD + _measures() * 4 * 60.0 / BPM + 1.5
     with wave.open(str(path), "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
         w.setframerate(RATE)
-        w.writeframes(frames)
+        w.writeframes(bytes(2) * int(total * RATE))
 
 
 def prepare() -> Path:
-    """調整用の TJA(とクリック音)を書いて、その TJA の場所を返す。"""
+    """調整用の TJA(と無音の WAV)を書いて、その TJA の場所を返す。"""
     d = calib_dir()
     d.mkdir(parents=True, exist_ok=True)
-    wav = d / "metronome.wav"
+    wav = d / "silence.wav"
     if not wav.exists():
         _write_wav(wav)
     tja = d / "判定調整.tja"
     tja.write_text(
-        "TITLE:判定調整\nBPM:%g\nWAVE:metronome.wav\nOFFSET:%g\n"
+        "TITLE:判定調整\nBPM:%g\nWAVE:silence.wav\nOFFSET:%g\n"
         "COURSE:Oni\nLEVEL:1\n\n#START\n#BPMCHANGE %g\n#SCROLL 1\n#MEASURE 4/4\n%s#END\n"
         % (BPM, -LEAD, BPM, CHART, ),
         encoding="utf-8")

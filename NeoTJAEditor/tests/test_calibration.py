@@ -13,7 +13,7 @@ class CalibrationTests(unittest.TestCase):
         d = Path(tempfile.mkdtemp())
         with mock.patch.object(settings, "crash_log_path", lambda: d / "crash.log"):
             tja = c.prepare()
-        self.assertTrue((tja.parent / "metronome.wav").exists())
+        self.assertTrue((tja.parent / "silence.wav").exists())
         data = TJACourseAnalyzer({}).build_preview_timeline(tja.read_text(encoding="utf-8"))
         self.assertEqual(len(data["notes"]), 66)
 
