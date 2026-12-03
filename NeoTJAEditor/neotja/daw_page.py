@@ -164,6 +164,9 @@ class DawPage(QWidget):
                               lambda: self._on_range_tool("silence"), enabled=False)
         self.btn_gain = tb("音量…", "選んだ範囲の音量を上げ下げする",
                            lambda: self._on_range_tool("gain"), enabled=False)
+        self.btn_norm = tb("ノーマライズ",
+                           "いちばん大きい音を -1 dB にそろえる(選んでいなければ曲全体)",
+                           self._on_normalize, enabled=False)
         self.btn_fade_in = tb("フェードイン", "選んだ範囲で音を 0 から上げる",
                               lambda: self._on_range_tool("fade_in"), enabled=False)
         self.btn_fade_out = tb("フェードアウト", "選んだ範囲で音を 0 まで下げる",
@@ -385,8 +388,16 @@ class DawPage(QWidget):
         self.wave.set_shift_mode(on)
         self._sync_tools()
 
+    def _on_normalize(self):
+        rng = self.wave.selection_range()
+        if rng is None:
+            self._edit("normalize", None, None)
+        else:
+            self._on_range_tool("normalize")
+
     def _sync_tools(self):
         self.btn_move.setEnabled(self._editable)
+        self.btn_norm.setEnabled(self._editable)
         if not self._editable and self.btn_move.isChecked():
             self.btn_move.setChecked(False)
             self._on_move_mode(False)
@@ -438,7 +449,9 @@ class DawPage(QWidget):
     def _bpm_meter_at(self, t):
         """音声時刻 t での BPM と拍子(譜面の命令から)。"""
         chart_t = t + self.wave.offset
-        bpm = None
+        # 譜面より前(音源の頭など)は最初の BPM を出す。
+        raw = self.wave._bpm_changes_raw
+        bpm = raw[0][1] if raw else None
         for ct, b in self.wave._bpm_changes_raw:
             if ct <= chart_t + 1e-6:
                 bpm = b

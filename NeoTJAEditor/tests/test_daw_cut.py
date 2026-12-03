@@ -51,6 +51,10 @@ class DawCutTest(unittest.TestCase):
             self.assertEqual(float(abs(d._daw_pcm[int(0.5 * sr):int(1.5 * sr)]).max()), 0.0)
             # 音量: -6 dB で半分ほど。窓は出さずに値を渡す。
             import numpy as np
+            # 試験の音源は無音なので、ここから先は山のある音で確かめる。
+            loud = np.random.default_rng(1).uniform(-0.3, 0.3, d._daw_pcm.shape)
+            loud[int(7.0 * sr)] = 0.5
+            d._daw_apply(loud.astype(np.float32))
             ref = d._daw_pcm.copy()
             d.daw_gain_ask_cb = lambda: -6.0206
             d._daw_edit("gain", 2.0, 3.0)
@@ -63,6 +67,15 @@ class DawCutTest(unittest.TestCase):
             self.assertTrue(np.allclose(d._daw_pcm[i1 - 1], ref[i1 - 1], atol=1e-4))
             d._daw_edit("fade_out", 3.0, 4.0)
             self.assertEqual(float(abs(d._daw_pcm[i1 - 1]).max()), 0.0)
+            # ノーマライズ: 範囲なら範囲だけ、無ければ全体の山が -1 dB。
+            top = 10 ** (-1 / 20)
+            outside = d._daw_pcm[:int(5.0 * sr)].copy()
+            d._daw_edit("normalize", 6.0, 8.0)
+            seg = d._daw_pcm[int(6.0 * sr):int(8.0 * sr)]
+            self.assertAlmostEqual(float(abs(seg).max()), top, places=4)
+            self.assertTrue(np.array_equal(d._daw_pcm[:int(5.0 * sr)], outside))
+            d.daw_page._on_normalize()
+            self.assertAlmostEqual(float(abs(d._daw_pcm).max()), top, places=4)
 
 
     @real_qt_test

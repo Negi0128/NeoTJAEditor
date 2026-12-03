@@ -2682,6 +2682,8 @@ class PreviewDock(QDockWidget):
             self.daw_gain(*args)
         elif name == "shift":
             self.daw_shift(*args)
+        elif name == "normalize":
+            self.daw_normalize(*args)
         elif name == "fade_in":
             self.daw_fade(*args, fade_in=True)
         elif name == "fade_out":
@@ -2808,6 +2810,34 @@ class PreviewDock(QDockWidget):
             new = np.concatenate([gap, pcm], axis=0)
         else:
             new = pcm[-k:].copy()
+        self._daw_apply(new)
+        return True
+
+    #: ノーマライズの行き先(いちばん大きい音の高さ, dB)。
+    DAW_NORMALIZE_DB = -1.0
+
+    def daw_normalize(self, a=None, b=None):
+        """a〜b 秒(None なら曲全体)の、いちばん大きい音を -1 dB にそろえる。
+        無音しか無ければ何もしない。"""
+        pcm = self._daw_pcm
+        if pcm is None:
+            return False
+        if a is None or b is None:
+            i0, i1 = 0, pcm.shape[0]
+        else:
+            span = self._daw_span(a, b)
+            if span is None:
+                return False
+            i0, i1 = span
+        peak = float(abs(pcm[i0:i1]).max()) if i1 > i0 else 0.0
+        if peak <= 1e-6:
+            return False
+        g = (10.0 ** (self.DAW_NORMALIZE_DB / 20.0)) / peak
+        if abs(g - 1.0) < 1e-4:
+            return False
+        self._daw_push_undo()
+        new = pcm.copy()
+        new[i0:i1] *= g
         self._daw_apply(new)
         return True
 
