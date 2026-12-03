@@ -89,10 +89,11 @@ class ReadoutWidgetTests(unittest.TestCase):
         rd.set_ui_scale(1.5)
         self.assertLessEqual(abs(rd.width() - w1 * 1.5), 1.5)
         self.assertLessEqual(abs(rd.height() - h1 * 1.5), 1.5)
-        # 見本より長い値が来たら欄を広げる(字がはみ出さない)。
+        # 値が長くても枠の大きさは変えない(動かないように 2026-12-03)。字は縮めて収める。
         rd.set_ui_scale(1.0)
-        rd.set_values(1234.5, 1.0, '4/4')
-        self.assertGreater(rd.width(), w1)
+        rd.set_values(123456.5, 30.0, '64/128')
+        self.assertEqual(rd.width(), w1)
+        rd.grab()
         rd.deleteLater()
 
 

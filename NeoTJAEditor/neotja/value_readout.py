@@ -48,10 +48,12 @@ def _measure(m):
 
 class ValueReadout(QWidget):
     #: 項目(見出し, 欄の数, 欄の幅を決める見本の字)。拍子だけ欄が2つ。
-    ITEMS = (("BPM", 1, "000.000"),
-             ("拍子", 2, "00"),
-             ("SCROLL", 1, "0.000"),
-             ("見た目BPM", 1, "000.0"))
+    #: 幅は見本だけで決めて動かさない(値で枠が伸び縮みして動くのを
+    #: やめた 2026-12-03)。見本より長い値は、その欄だけ字を縮めて収める。
+    ITEMS = (("BPM", 1, "0000.000"),
+             ("拍子", 2, "000"),
+             ("SCROLL", 1, "00.000"),
+             ("見た目BPM", 1, "00000.0"))
     #: 原寸の寸法(px)。命令パネルの枠(見出し 12px・欄の字 14px)に合わせる。
     PAD_X = 7           # 枠の左右の余白
     PAD_TOP = 3
@@ -116,16 +118,13 @@ class ValueReadout(QWidget):
         return title, value
 
     def _relayout(self):
-        """原寸で枠と欄の幅を決める。見本の字より長い値が来たらそのぶん広げる。"""
+        """原寸で枠と欄の幅を決める。幅は見本の字だけで決める(値では変えない)。"""
         title_f, value_f = self._fonts()
         tm, vm = QFontMetricsF(title_f), QFontMetricsF(value_f)
         boxes = []
         x = 0.0
         for i, (cap, nfield, sample) in enumerate(self.ITEMS):
-            t = self.texts[i]
-            vals = t if nfield == 2 else (t,)
-            fw = max(vm.horizontalAdvance(sample),
-                     max(vm.horizontalAdvance(v) for v in vals)) + 2 * self.FIELD_PAD
+            fw = vm.horizontalAdvance(sample) + 2 * self.FIELD_PAD
             fw = float(round(fw))
             inner = fw * nfield + (self.SLASH_W if nfield == 2 else 0)
             bw = max(inner, round(tm.horizontalAdvance(cap)) + 2.0) + 2 * self.PAD_X
@@ -257,7 +256,13 @@ class ValueReadout(QWidget):
                 p.setPen(QPen(self.FIELD_BORDER, max(1.0, s)))
                 p.drawRoundedRect(field, 3 * s, 3 * s)
                 p.setPen(self.VALUE_COLOR)
-                p.drawText(field.adjusted(self.FIELD_PAD * s, 0, -self.FIELD_PAD * s, 0),
-                           Qt.AlignLeft | Qt.AlignVCenter, v)
+                inner = field.adjusted(self.FIELD_PAD * s, 0, -self.FIELD_PAD * s, 0)
+                adv = QFontMetricsF(value_f).horizontalAdvance(v)
+                if adv > inner.width() > 0:
+                    f2 = QFont(value_f)
+                    f2.setPixelSize(max(1, int(value_f.pixelSize() * inner.width() / adv)))
+                    p.setFont(f2)
+                p.drawText(inner, Qt.AlignLeft | Qt.AlignVCenter, v)
+                p.setFont(value_f)
                 fx += fw
         p.end()
