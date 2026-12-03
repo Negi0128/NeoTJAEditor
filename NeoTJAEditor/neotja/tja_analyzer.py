@@ -45,6 +45,30 @@ def _branch_cond(line):
     return (typ, num(1), num(2))
 
 
+#: 風船・くす玉を叩く速さの下限(打/秒)。
+BALLOON_MIN_HIT_SPEED = 30.0
+
+
+def balloon_hit_speed(roll_speed):
+    """風船・くす玉を叩く速さ(打/秒)。設定の連打秒速が 30 未満なら 30、
+    それ以上なら設定どおり(利用者の指定 2026-12-04)。黄色い連打は設定どおり
+    のままで、これを使うのは風船・くす玉だけ。"""
+    try:
+        v = float(roll_speed)
+    except (TypeError, ValueError):
+        v = 45.0
+    return max(BALLOON_MIN_HIT_SPEED, v)
+
+
+def balloon_speed_of(data):
+    """譜面データ → 風船・くす玉を叩く速さ。古いデータ(balloon_hit_speed を
+    持たない)は roll_hit_speed から求める。"""
+    data = data or {}
+    if data.get("balloon_hit_speed") is not None:
+        return float(data["balloon_hit_speed"])
+    return balloon_hit_speed(data.get("roll_hit_speed", 45))
+
+
 def balloon_pop_spans(spans, roll_hit_speed):
     """風船・くす玉の区間を「叩ききって割れる時刻」で切り詰めて返す。
 
@@ -1158,6 +1182,7 @@ class TJACourseAnalyzer:
             "lyrics": [],
             "branch_regions": [], "branch_path": [], "bar_times": [],
             "roll_hit_speed": float(self.config_data.get("roll_speed", 45)),
+            "balloon_hit_speed": balloon_hit_speed(self.config_data.get("roll_speed", 45)),
             "title": _header_value(content, "TITLE"),
             "bpm_changes": [], "measure_changes": [], "scroll_changes": [],
             "score_init": (), "score_mode": None,
@@ -1653,6 +1678,7 @@ class TJACourseAnalyzer:
             # 風船が割れるまでの時間を出すのに使う秒間打数(環境設定の連打秒速)。
             # 譜面と一緒に持たせておくと、描く側が設定を読み直さずに済む。
             "roll_hit_speed": float(self.config_data.get("roll_speed", 45)),
+            "balloon_hit_speed": balloon_hit_speed(self.config_data.get("roll_speed", 45)),
             # 曲名(録画画面の右上に出す)。ヘッダは曲に1つなので素直に拾う。
             "title": _header_value(content, "TITLE"),
             # ヘッダの BPM:(基本BPM)。無ければ None。

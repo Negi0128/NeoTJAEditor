@@ -83,7 +83,7 @@ from neotja.chart_preview_widget import (
     SIM_FPS_CHOICES, SIM_FPS_DEFAULT, normalize_sim_fps,
     snap_speed_index,
 )
-from neotja.tja_analyzer import balloon_pop_spans
+from neotja.tja_analyzer import balloon_pop_spans, balloon_speed_of
 from neotja import theme
 
 # 再生画面(ゲーム窓)は情報バー・波形も含めてアプリのテーマに
@@ -1389,7 +1389,7 @@ def hit_notes_from_preview(preview_data):
     # 経路(refresh_from_content)では 必要打数ぶんのドン と割れる音が同じ
     # 時刻に重なって鳴り、set_preview_data の経路と音が違っていた
     # (利用者の報告 2026-11-13)。両方ともここを通すようにしてある。
-    spd = data.get("roll_hit_speed", 45)
+    spd = balloon_speed_of(data)
     out += balloon_tick_notes(data.get("balloons", []), spd)
     out += balloon_tick_notes(data.get("kusudamas", []), spd)
     # 割れる音も打音と同じ予定表に載せる(ミキサーが同じ出口・同じ音量で
@@ -1508,7 +1508,7 @@ def balloon_pop_schedule(data, speed=None):
     from neotja.tja_analyzer import balloon_pop_spans, balloon_pop_time
     data = data or {}
     if speed is None:
-        speed = data.get("roll_hit_speed", 45)
+        speed = balloon_speed_of(data)
     out = []
     for key in ("balloons", "kusudamas"):
         for sp in balloon_pop_spans(data.get(key) or [], speed):

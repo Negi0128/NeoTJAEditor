@@ -147,16 +147,18 @@ class ScoreTimeline:
         # balloon_pop_spans と同じ切り詰め)。加算だけを区間の終わりまで薄く
         # 引き伸ばすと、音が止まったあとも点が入り続けて見た目と食い違うので、
         # 加算も割れる時刻までに収める。
+        from neotja.tja_analyzer import balloon_speed_of
+        bspeed = balloon_speed_of(data)
         for group in ("balloons", "kusudamas"):
             for span in data.get(group) or []:
                 need = int(span[4]) if len(span) > 4 else 0
                 start, end = float(span[0]), float(span[1])
                 # +1e-6 は打音(_roll_tick_notes)と同じ丸め。無いと区間の長さが
                 # ちょうど打の間隔の倍数のとき、加算だけ1回少なくなる。
-                hits = int(max(0.0, end - start) * speed + 1e-6)
+                hits = int(max(0.0, end - start) * bspeed + 1e-6)
                 if need > 0:
                     hits = min(need, hits)
-                    end = min(end, start + hits / speed)
+                    end = min(end, start + hits / bspeed)
                 events += self._tick_events(start, end, hits)
 
         # 連打・風船・くす玉の1打ずつの時刻(音符のぶんを除いたもの)。

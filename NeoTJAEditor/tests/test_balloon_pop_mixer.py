@@ -90,3 +90,32 @@ class BigNoteTwoHitsTest(unittest.TestCase):
                 "rolls": [], "balloons": [], "kusudamas": [], "roll_hit_speed": 45}
         times, kinds = hit_schedule_from_preview(data, 0.0)
         self.assertEqual(list(zip(times, kinds)), [(1.0, "don"), (1.0, "don"), (2.0, "don")])
+
+
+class BalloonHitSpeedTest(unittest.TestCase):
+    """風船の速さ: 設定の連打秒速が30未満なら30、それ以上は設定どおり(2026-12-04)。"""
+
+    def test_floor_is_30(self):
+        from neotja.tja_analyzer import balloon_hit_speed
+        self.assertEqual(balloon_hit_speed(18), 30.0)
+        self.assertEqual(balloon_hit_speed(30), 30.0)
+        self.assertEqual(balloon_hit_speed(31), 31.0)
+        self.assertEqual(balloon_hit_speed(45), 45.0)
+
+    def test_balloon_uses_30_but_roll_keeps_setting(self):
+        from neotja.preview_dock import hit_notes_from_preview
+        from neotja.tja_analyzer import TJACourseAnalyzer
+        text = ('BPM:120\nBALLOON:10\nCOURSE:Oni\n#START\n'
+                '7000000000000000,\n0000000000000008,\n'
+                '5000000000000000,\n0000000000000008,\n#END')
+        data = TJACourseAnalyzer({'roll_speed': 18}).build_preview_timeline(text)
+        self.assertEqual(data["roll_hit_speed"], 18.0)
+        self.assertEqual(data["balloon_hit_speed"], 30.0)
+        notes = hit_notes_from_preview(data)
+        b0 = data["balloons"][0][0]
+        r0, r1 = data["rolls"][0][0], data["rolls"][0][1]
+        bal = sorted(t for t, c, _b in notes if c == "1" and b0 <= t < r0)
+        self.assertEqual(len(bal), 10)
+        self.assertAlmostEqual(bal[1] - bal[0], 1 / 30.0)
+        roll = sorted(t for t, c, _b in notes if c == "1" and r0 <= t < r1)
+        self.assertAlmostEqual(roll[1] - roll[0], 1 / 18.0, delta=0.002)

@@ -449,7 +449,8 @@ def hit_schedule_from_preview(preview_data: dict, offset: float):
     notes += _roll_tick_notes(data.get("rolls", []), bpm_index=3)
     # 風船は割れる時刻まで(表示と同じ切り詰め)。割れる区間の最後の1打は
     # ドンにしない — そこは風船の音。
-    spd = data.get("roll_hit_speed", 45)
+    from neotja.tja_analyzer import balloon_speed_of
+    spd = balloon_speed_of(data)
     notes += balloon_tick_notes(data.get("balloons", []), spd)
     notes += balloon_tick_notes(data.get("kusudamas", []), spd)
 

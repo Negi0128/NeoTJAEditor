@@ -2605,7 +2605,10 @@ class ChartPreviewWidget(QWidget):
         self._kusudamas = sorted(data.get("kusudamas") or [], key=lambda k: k[0])
         # 風船・くす玉が割れる秒速(環境設定の連打秒速)。区間の終わりまで
         # 引き延ばすのではなく、この速さで叩いて必要打数に達した時点で割れる。
-        self._roll_hit_speed = max(1.0, float(data.get("roll_hit_speed", 45) or 45))
+        # 名前は連打だが、使うのは風船・くす玉だけ(連打は区間の打数を持って
+        # いる)。風船は秒速30が下限(tja_analyzer.balloon_hit_speed)。
+        from neotja.tja_analyzer import balloon_speed_of
+        self._roll_hit_speed = max(1.0, balloon_speed_of(data))
         from neotja.tja_analyzer import balloon_pop_spans, balloon_pops
         self._balloons = balloon_pop_spans(self._balloons, self._roll_hit_speed)
         self._kusudamas = balloon_pop_spans(self._kusudamas, self._roll_hit_speed)
