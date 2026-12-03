@@ -1874,11 +1874,15 @@ class PreviewDock(QDockWidget):
         # 「積まないだけ」にして参照はそのまま生かす。
         pages = {"通常再生": self._title_page, "軽量": self._lite_page,
                  "同時再生": self._multi_page, "音声波形": self._wave_page,
-                 "作譜": self._edit_page, "情報": self.info_bar}
+                 "作譜": self._edit_page, "情報": self.info_bar,
+                 # 音源編集(簡易 DAW。利用者の要望 2026-12-04)は音声波形と
+                 # 同じページ・同じ波形を使う(再生位置・グリッド・OFFSET の
+                 # 配線を二重に持たないため)。並ぶのはどちらか片方だけ。
+                 "音源編集": self._wave_page}
         if bool(self.config_data.get("preview_modes_legacy", False)):
             self._mode_names = ["通常再生", "軽量", "音声波形", "情報"]
         else:
-            self._mode_names = ["通常再生", "軽量", "同時再生", "作譜"]
+            self._mode_names = ["通常再生", "軽量", "同時再生", "作譜", "音源編集"]
         self.bottom_stack = QStackedWidget()
         for name in self._mode_names:
             self.bottom_stack.addWidget(pages[name])
@@ -1889,7 +1893,12 @@ class PreviewDock(QDockWidget):
         self.MODE_TITLE = _mode_idx("通常再生")
         self.MODE_LITE = _mode_idx("軽量")
         self.MODE_MULTI = _mode_idx("同時再生")
-        self.MODE_WAVE = _mode_idx("音声波形")
+        self.MODE_WAVE = (_mode_idx("音源編集") if "音源編集" in self._mode_names
+                          else _mode_idx("音声波形"))
+        if "音源編集" in self._mode_names:
+            # 音源編集では波形そのものを見て切り貼りするので、作譜ペインと
+            # 同じ高さまで伸ばす(音声波形のときの 170 では波形が細すぎる)。
+            self.game_waveform.setFixedHeight(self.PANE_BASE_H)
         self.MODE_EDIT = _mode_idx("作譜")
         self.MODE_INFO = _mode_idx("情報")
 
@@ -3564,7 +3573,8 @@ class PreviewDock(QDockWidget):
     #: 統合画面でモード切替ボタンに出す名前。内部の名前(_mode_names)は
     #: 設定の保存にも使うので変えず、見せる字だけ替える。
     MODE_DISPLAY = {"通常再生": "演奏モード", "軽量": "軽量モード",
-                    "同時再生": "同時再生モード", "作譜": "作譜モード"}
+                    "同時再生": "同時再生モード", "作譜": "作譜モード",
+                    "音源編集": "音源編集モード"}
 
     def _mode_display_name(self, name):
         if self._embedded:
