@@ -611,7 +611,9 @@ class ChartEditWaveform(WaveformWidget):
         # 「変わった所」だけを札にする)。グリッドを拍の長さで割るのに、
         # 小節ごとの拍子が要るため — _measure_beats を参照。
         self._meter_changes = sorted(
-            (float(t), int(n), int(d)) for t, n, d in (measure_changes or []))
+            # 小数の拍子(0.25/16)もあるので分数のまま持つ。
+            (float(t), Fraction(str(n)), Fraction(str(d)))
+            for t, n, d in (measure_changes or []))
         super().set_commands(bpm_changes, scroll_changes, measure_changes,
                              gogo_regions)
         # 歌詞(#LYRIC)も札にする。**この作譜ペインだけ** — 波形のほうは

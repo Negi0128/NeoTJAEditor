@@ -1,3 +1,4 @@
+from neotja.measure_value import fmt_meter
 import bisect
 import time
 
@@ -308,7 +309,7 @@ class WaveformWidget(QWidget):
         for t, sc in (scroll_changes or [])[1:]:
             raw.append((t, f"HS{sc:g}", "#ff6b6b", "hs"))
         for t, num, den in (measure_changes or [])[1:]:
-            raw.append((t, f"{int(num)}/{int(den)}", "#e0c060", "measure"))
+            raw.append((t, fmt_meter(num, den), "#e0c060", "measure"))
         self._cmd_raw = raw or None
         self._gogo_raw = list(gogo_regions or []) or None
         self._apply_offset_local(self.offset)

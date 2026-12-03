@@ -1,3 +1,4 @@
+from neotja.measure_value import MEASURE_PATTERN, fmt_meter, parse_meter
 import re
 
 from PySide6.QtGui import QSyntaxHighlighter, QTextCharFormat, QColor, QFont
@@ -128,9 +129,9 @@ def compute_highlight_data(content: str, courses_info: list) -> HighlightData:
             if s.startswith("#START"):
                 m_num, m_den = 4, 4       # コースが変わったら拍子は 4/4 に戻る
             elif s.startswith("#MEASURE"):
-                mm = re.search(r"(\d+)\s*/\s*(\d+)", s)
-                if mm and int(mm.group(2)) > 0 and int(mm.group(1)) > 0:
-                    m_num, m_den = int(mm.group(1)), int(mm.group(2))
+                mt = parse_meter(s)
+                if mt:
+                    m_num, m_den = mt
             if s.startswith("#SCROLL"):
                 if prev_line_is_scroll:
                     data.warn_lines.add(prev_scroll_line)

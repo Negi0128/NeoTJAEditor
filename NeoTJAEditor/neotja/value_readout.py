@@ -10,6 +10,7 @@ Player の詳細モード用(PreviewDock.set_value_readout)。見た目は Edito
 Editor は使わない(既定では作られない)。
 """
 
+from neotja.measure_value import fmt_part, parse_meter
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
@@ -39,11 +40,10 @@ def _num(v, digits):
 
 def _measure(m):
     """"4/4" → ("4", "4")。読めなければ ("-", "-")。"""
-    try:
-        n, d = (int(x) for x in str(m).split("/"))
-    except (TypeError, ValueError):
+    mt = parse_meter(m)
+    if mt is None:
         return ("-", "-")
-    return (str(n), str(d))
+    return (fmt_part(mt[0]), fmt_part(mt[1]))
 
 
 class ValueReadout(QWidget):

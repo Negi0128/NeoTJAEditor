@@ -26,6 +26,8 @@
 
 呼ぶ側は tidy_text() を使う。中身が変わらなければ元の文字列をそのまま返す。
 """
+from fractions import Fraction
+from neotja.measure_value import parse_meter
 import math
 import re
 
@@ -267,9 +269,9 @@ def _grid_target(m, meter):
     if n <= 0 or d <= 0:
         return None
     # この小節は 4/4 の何個ぶんか(3/16 なら 3/16)。
-    num, den = n * 4, d * 4           # (n/d) / (4/4) = n*4 / (d*4)
-    g = math.gcd(num, den)
-    num, den = num // g, den // g
+    # (n/d) / (4/4) = n/d。小数の拍子(0.25/16)も分数にして約分する。
+    r = Fraction(n) / Fraction(d)
+    num, den = r.numerator, r.denominator
     # いまの細かさを「4/4 だったら何分か」に直す。割り切れなければ触らない。
     if (need * den) % num:
         return None
@@ -357,14 +359,7 @@ def _meter_of(line):
     c = _cmd_of(line)
     if c is None or c[0] != "MEASURE":
         return None
-    parts = str(c[1]).replace(" ", "").split("/")
-    if len(parts) != 2:
-        return None
-    try:
-        n, d = int(float(parts[0])), int(float(parts[1]))
-    except (TypeError, ValueError):
-        return None
-    return (n, d) if n > 0 and d > 0 else None
+    return parse_meter(str(c[1]).replace(" ", ""), strict=True)
 
 
 def _render(measures):

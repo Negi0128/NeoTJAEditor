@@ -19,6 +19,7 @@ convert_notes / render_converted をそのまま使う(命令行を割合位置�
 1操作にまとまる。
 """
 
+from neotja.measure_value import fmt_meter, parse_meter
 import bisect
 import math
 
@@ -2240,16 +2241,8 @@ def _fmt_value(name, value):
         s = str(value).replace(chr(13), " ").replace(chr(10), " ")
         return s.split("//")[0].strip()
     if name == "MEASURE":
-        parts = str(value).replace(" ", "").split("/")
-        if len(parts) != 2:
-            return None
-        try:
-            n, d = int(parts[0]), int(parts[1])
-        except ValueError:
-            return None
-        if n <= 0 or d <= 0:
-            return None
-        return "%d/%d" % (n, d)
+        mt = parse_meter(str(value).replace(" ", ""), strict=True)
+        return None if mt is None else fmt_meter(*mt)
     try:
         return _fmt_number(value)
     except (TypeError, ValueError):
@@ -2517,16 +2510,12 @@ _REFLOW_MAX_MEASURES = 100000
 
 def _parse_meter(value):
     """"3/4" → (3, 4)。おかしな値なら None。"""
-    try:
-        n, d = (int(x) for x in str(value).split("/"))
-    except (ValueError, TypeError, AttributeError):
-        return None
-    return (n, d) if n > 0 and d > 0 else None
+    return parse_meter(value, strict=True)
 
 
 def _meter_beats(meter):
     """拍子 → 1小節の長さ(4分音符いくつぶん)。4/4 なら 4。"""
-    return Fraction(4 * int(meter[0]), int(meter[1]))
+    return Fraction(4) * Fraction(meter[0]) / Fraction(meter[1])
 
 
 def _command_value_text(line):
@@ -2785,7 +2774,7 @@ def op_meter_split(text, course_range, items):
         if mt is None:
             return None
         if mt != cur_mt:
-            adds.append((b, "line", "#MEASURE %d/%d" % mt))
+            adds.append((b, "line", "#MEASURE " + fmt_meter(*mt)))
             cur_mt = mt
     # 範囲が終わったら元の拍子へ戻す(利用者の指定)。
     # 戻す先は**次の小節**の拍子。次の小節の頭に元から #MEASURE があると
@@ -2798,7 +2787,7 @@ def op_meter_split(text, course_range, items):
     else:
         after = _DEFAULT_METER
     if after != cur_mt:
-        adds.append((end_beat, "line", "#MEASURE %d/%d" % after))
+        adds.append((end_beat, "line", "#MEASURE " + fmt_meter(*after)))
     # 範囲の中に元からあった #MEASURE は、新しいものと喧嘩するので外す。
     keep = [e for e in elements
             if not (e[1] == "line" and _command_name(e[2]) == "MEASURE"
@@ -2846,10 +2835,10 @@ def op_measure_insert(text, course_range, m, value):
         prev = _DEFAULT_METER
     lines = []
     if meter != prev:
-        lines.append("#MEASURE %d/%d" % meter)
+        lines.append("#MEASURE " + fmt_meter(*meter))
     lines.append("0,")
     if meter != prev:
-        lines.append("#MEASURE %d/%d" % prev)
+        lines.append("#MEASURE " + fmt_meter(*prev))
     # 直前の行とくっつけない。くっつくと命令が本文の一部として読まれて、
     # 拍子が効かないまま先へ進む(12.4.0 で踏んだのと同じ落とし穴)。
     head = text[:at]
@@ -2935,7 +2924,7 @@ def op_measure(text, course_range, m, value, frac=0):
     # 同じ位置にほかの命令があっても、拍子は**その先頭**に置く(小節の切れ目
     # を決める行なので、読んだときに分かりやすい)。
     _idx = next((k for k, e in enumerate(elements) if e[0] >= at), len(elements))
-    elements.insert(_idx, (at, "line", "#MEASURE %d/%d" % meter))
+    elements.insert(_idx, (at, "line", "#MEASURE " + fmt_meter(*meter)))
     elements.sort(key=lambda e: (e[0], 0 if e[1] == "line" else 1))
     head = text[:spans[m][0]]
     # 小節の範囲は前の小節のカンマの**直後**から始まる(頭の改行も範囲に入って

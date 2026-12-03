@@ -16,6 +16,7 @@ LANE_Y=196、枠はその 56px 上から)。窓は広げない・レーンには
 数字が飛ぶのを防ぐため。
 """
 
+from neotja.measure_value import MEASURE_PATTERN, fmt_meter, parse_meter
 from PySide6.QtCore import Qt, QTimer, Signal, QEvent
 from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QPushButton, QSpinBox,
@@ -754,10 +755,11 @@ class CommandPanel(QFrame):
                 self._put(self.sp_hs, float(scroll))
                 self._sync_hs_bpm()
             if measure:
-                try:
-                    n, d = (int(x) for x in str(measure).split("/"))
-                except (ValueError, TypeError):
+                mt = parse_meter(measure)
+                # 欄は整数だけ。小数の拍子(0.25/16 など)は欄を書き換えない。
+                if mt is None or any(x.denominator != 1 for x in mt):
                     return
+                n, d = (int(x) for x in mt)
                 if not self.sp_num.hasFocus():
                     self._put(self.sp_num, n)
                 if not self.sp_den.hasFocus():

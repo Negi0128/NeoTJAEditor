@@ -1,3 +1,4 @@
+from neotja.measure_value import MEASURE_PATTERN, fmt_meter, parse_meter
 import bisect
 import re
 from decimal import Decimal
@@ -95,6 +96,11 @@ def balloon_pops(span, roll_hit_speed):
     speed = max(1.0, float(roll_hit_speed or 45))
     # 浮動小数の丸めで 1 打足りなくならないよう、わずかに余裕を持たせる。
     return int((float(span[1]) - float(span[0])) * speed + 1e-6) >= need
+
+
+def _meter_num(x):
+    """拍子の分子・分母を外へ渡す形に。整数なら int、小数なら float。"""
+    return int(x) if x == int(x) else float(x)
 
 
 class TJACourseAnalyzer:
@@ -298,7 +304,7 @@ class TJACourseAnalyzer:
                     except Exception:
                         pass
                 elif line.startswith("#MEASURE"):
-                    m = re.search(r"(\d+)/(\d+)", line)
+                    m = re.search(MEASURE_PATTERN, line)
                     # 分母0 (`#MEASURE 4/0`) は書きかけのタイプミスとして普通に
                     # 起こりうる。Decimal の既定コンテキストは 0 除算を送出するので、
                     # 素直に割ると解析全体が例外で落ちる。不正な #MEASURE は無視して
@@ -693,7 +699,7 @@ class TJACourseAnalyzer:
                     except Exception:
                         pass
                 elif s.startswith("#MEASURE"):
-                    m = re.search(r"(\d+)/(\d+)", s)
+                    m = re.search(MEASURE_PATTERN, s)
                     if m and Decimal(m.group(2)) != 0:   # 分母0は無視(_analyze と同じ)
                         cur_events.append(("#MEASURE", Decimal(m.group(1)) / Decimal(m.group(2))))
                 elif s.startswith("#DELAY"):
@@ -826,7 +832,7 @@ class TJACourseAnalyzer:
                         except Exception:
                             pass
                     elif s.startswith("#MEASURE"):
-                        m = re.search(r"(\d+)/(\d+)", s)
+                        m = re.search(MEASURE_PATTERN, s)
                         if m and Decimal(m.group(2)) != 0:   # 分母0は無視(_analyze と同じ)
                             cur_events.append(("#MEASURE", Decimal(m.group(1)) / Decimal(m.group(2))))
                     elif s.startswith("#DELAY"):
@@ -1005,7 +1011,7 @@ class TJACourseAnalyzer:
                         except Exception:
                             pass
                     elif s.startswith("#MEASURE"):
-                        m = re.search(r"(\d+)/(\d+)", s)
+                        m = re.search(MEASURE_PATTERN, s)
                         if m and Decimal(m.group(2)) != 0:   # 分母0は無視(_analyze と同じ)
                             measure_val = Decimal(m.group(1)) / Decimal(m.group(2))
                     elif s.startswith("#DELAY"):
@@ -1226,7 +1232,7 @@ class TJACourseAnalyzer:
                     except Exception:
                         pass
                 elif s.startswith("#MEASURE"):
-                    m = re.search(r"(\d+)/(\d+)", s)
+                    m = re.search(MEASURE_PATTERN, s)
                     if m and Decimal(m.group(2)) != 0:   # 分母0は無視(_analyze と同じ)
                         events.append(("MEASURE", (Decimal(m.group(1)), Decimal(m.group(2)))))
                 elif s.startswith("#DELAY"):
@@ -1656,7 +1662,9 @@ class TJACourseAnalyzer:
             # 譜面プレビューのチェックポイントをエディタの行と結び付けるのに使う。
             "bar_lines": [int(ln) for ln in bar_lines],
             "bpm_changes": [(float(t), float(v)) for t, v in bpm_changes],
-            "measure_changes": [(float(t), int(num), int(den)) for t, num, den in measure_changes],
+            # 拍子は整数ならそのまま int、小数(0.25/16)なら float。
+            "measure_changes": [(float(t), _meter_num(num), _meter_num(den))
+                                for t, num, den in measure_changes],
             "scroll_changes": [(float(t), float(v)) for t, v in scroll_changes],
             # 配点。SCOREINIT の2つめが真打の基礎点で、譜面作者が本家の値を
             # 書いていることが多い。書いてあればそれが正解なので、こちらの

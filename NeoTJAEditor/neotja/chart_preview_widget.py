@@ -1,3 +1,5 @@
+from fractions import Fraction
+from neotja.measure_value import fmt_part
 import bisect
 import math
 import os
@@ -4441,8 +4443,9 @@ class ChartPreviewWidget(QWidget):
         bpm = self._bpm_changes[self._idx_at(self._bpm_times, now)][1]
         scroll = self._scroll_changes[self._idx_at(self._scroll_times, now)][1]
         mi = self._idx_at(self._measure_times, now)
-        m_num = int(self._measure_changes[mi][1])
-        m_den = int(self._measure_changes[mi][2])
+        # 字で渡す(小数の拍子 0.25/16 もそのまま出す)。
+        m_num = fmt_part(Fraction(str(self._measure_changes[mi][1])))
+        m_den = fmt_part(Fraction(str(self._measure_changes[mi][2])))
         cumulative_hits = self._cumulative_hits(now)
         # live_count (the in-progress roll/balloon tap count) is drawn
         # directly above the lane in paintEvent now, not routed through the

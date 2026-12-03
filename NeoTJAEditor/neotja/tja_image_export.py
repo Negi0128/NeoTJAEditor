@@ -1,3 +1,4 @@
+from neotja.measure_value import MEASURE_PATTERN, fmt_meter, parse_meter
 import bisect
 import os
 import re
@@ -443,12 +444,12 @@ def generate_chart_image(content: str, selected_label: str, courses: list,
             frac = note_idx / total_notes if total_notes > 0 else 0.0
             if type_ == 'cmd':
                 if val.startswith("#MEASURE"):
-                    m = re.search(r"(\d+)/(\d+)", val)
+                    mt = parse_meter(val)
                     # 分母0(#MEASURE 4/0 等の書きかけ)は無視して直前の拍子を維持。
                     # tja_analyzer 側と同じ扱い。無いと length_beats 計算で
                     # ZeroDivisionError になり書き出しが例外を出す。
-                    if m and int(m.group(2)) != 0:
-                        current_num, current_den = int(m.group(1)), int(m.group(2))
+                    if mt:
+                        current_num, current_den = mt
                 elif val.startswith("#GOGOSTART"):
                     gogo_active = True
                     m_data['gogo_toggles'].append((frac, True))
@@ -506,7 +507,7 @@ def generate_chart_image(content: str, selected_label: str, courses: list,
 
         m_data['num'] = current_num
         m_data['den'] = current_den
-        m_data['length_beats'] = current_num * 4 / current_den
+        m_data['length_beats'] = float(current_num * 4 / current_den)
         m_data['start_beat'] = total_beats
         total_beats += m_data['length_beats']
 
@@ -857,7 +858,8 @@ def generate_chart_image(content: str, selected_label: str, courses: list,
     # --- C. グリッド線 ---
     for m in parsed_measures:
         num, den = m['num'], m['den']
-        div = (num * 2) if den % 4 == 0 else den
+        # 小数の拍子(0.25/16 など)でも目盛りの数は整数に。
+        div = max(1, int((num * 2) if den % 4 == 0 else den))
         step = m['length_beats'] / div
         for i in range(1, div):
             b = m['start_beat'] + i * step
