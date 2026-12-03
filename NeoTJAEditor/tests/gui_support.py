@@ -28,6 +28,8 @@ def close_test_editor(win):
     if chara is not None:
         chara.sprites.cancel_preload()
     win.editor.modified_lines.clear()
+    # DAW の編集も捨てたことにする(閉じるときに確認の窓を出さない)。
+    win.preview_dock.daw_unsaved_ask_cb = lambda: "discard"
     win.close()
     deadline = time.monotonic() + 5
     while LINGERING_WORKERS and time.monotonic() < deadline:

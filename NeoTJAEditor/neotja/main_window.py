@@ -3067,6 +3067,12 @@ class MainWindow(QMainWindow):
     # File I/O
     # ------------------------------------------------------------------
     def _unsaved_check(self) -> bool:
+        # DAW で切り貼りした音源が先(保存すると WAVE: が替わることがあり、
+        # それは下の TJA の確認で一緒に保存できる)。
+        dock = getattr(self, "preview_dock", None)
+        if dock is not None and hasattr(dock, "daw_unsaved_check"):
+            if not dock.daw_unsaved_check():
+                return False
         # ジャケットの付け外しも「変更」(本文は変わらないが、保存しないと
         # 失われる)。
         if not self.editor.modified_lines and not self._jacket_dirty:

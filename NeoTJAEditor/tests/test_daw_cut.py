@@ -274,6 +274,48 @@ class DawCutTest(unittest.TestCase):
             self.assertEqual(len(asked), 1)
 
     @real_qt_test
+    def test_unsaved_check_before_close(self):
+        """DAW の編集が残っていたら、閉じる前に聞く。"""
+        import tempfile
+        from unittest import mock
+        from PySide6.QtTest import QTest
+        from neotja import user_dirs
+        user = tempfile.mkdtemp()
+        with mock.patch.object(user_dirs, "base_override", user), \
+                editor_session() as (win, root):
+            win.config_data["master_volume"] = 0.0
+            win.show()
+            open_test_chart(win, root, body="1111,\n" * 4)
+            d = win.preview_dock
+            d.set_bottom_mode(d.MODE_WAVE)
+            for _ in range(100):
+                if d._daw_pcm is not None:
+                    break
+                QTest.qWait(30)
+            win._mark_saved() if hasattr(win, "_mark_saved") else None
+            win.editor.modified_lines.clear()
+            self.assertTrue(win._unsaved_check())          # 何もしていない
+            d.daw_cut(1.0, 2.0)
+            asked = []
+            d.daw_unsaved_ask_cb = lambda: asked.append(1) or "cancel"
+            self.assertFalse(win._unsaved_check())
+            self.assertTrue(d.daw_dirty())
+            d.daw_unsaved_ask_cb = lambda: asked.append(1) or "discard"
+            self.assertTrue(win._unsaved_check())
+            self.assertFalse(d.daw_dirty())
+            self.assertFalse(d.daw_page.btn_save.isEnabled())
+            d.daw_cut(1.0, 2.0)
+            d.daw_unsaved_ask_cb = lambda: asked.append(1) or "save"
+            d.daw_confirm_cb = lambda t, m: self.fail("保存の確認は2回目を出さない")
+            win.editor.modified_lines.clear()
+            with mock.patch("neotja.main_window.QMessageBox.question",
+                            return_value=__import__("PySide6.QtWidgets", fromlist=["QMessageBox"]).QMessageBox.No):
+                self.assertTrue(win._unsaved_check())
+            self.assertTrue((root / "test.ogg").exists())
+            self.assertFalse(d.daw_dirty())
+            self.assertEqual(len(asked), 3)
+
+    @real_qt_test
     def test_track_gain_and_mute(self):
         import tempfile
         from unittest import mock

@@ -2727,7 +2727,46 @@ class PreviewDock(QDockWidget):
     #: WAVE: を書き換える(ogg 以外を保存して名前が変わったとき)。名前 → None。
     daw_set_wave_cb = None
 
-    def daw_save(self):
+    #: 閉じる・別の譜面を開く前に、DAW の未保存を聞く(試験では差し替える)。
+    #: () → "save" / "discard" / "cancel"。
+    daw_unsaved_ask_cb = None
+
+    def daw_dirty(self):
+        """DAW に保存していない編集があるか。"""
+        return self._daw_pcm is not None and (
+            self._daw_pcm is not self._daw_saved_pcm
+            or abs(self._daw_track_db) > 1e-9)
+
+    def daw_unsaved_check(self):
+        """DAW の編集が残っていれば保存するか聞く。先へ進んでよければ True。"""
+        if not self.daw_dirty():
+            return True
+        ask = self.daw_unsaved_ask_cb
+        if ask is None:
+            from PySide6.QtWidgets import QMessageBox
+            parent = self.window()
+            ans = QMessageBox.question(
+                parent, "確認", "DAW で編集した音源を保存しますか？",
+                QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel,
+                QMessageBox.Cancel)
+            choice = {QMessageBox.Yes: "save", QMessageBox.No: "discard"}.get(
+                ans, "cancel")
+        else:
+            choice = ask()
+        if choice == "save":
+            return bool(self.daw_save(confirm=False))
+        if choice == "discard":
+            # 捨てる: 次に読んだときにまた聞かないよう、保存済みとみなす。
+            self._daw_saved_pcm = self._daw_pcm
+            if self._daw_track_db:
+                self.daw_set_track(0.0, self._daw_mute)
+                if self.daw_page is not None:
+                    self.daw_page.reset_track(keep_mute=True)
+            self._daw_sync_buttons()
+            return True
+        return False
+
+    def daw_save(self, confirm=True):
         """切り貼りした音を ogg で元の音源へ上書きする。上書きの前に元を
         控えへ写す。ogg 以外の音源は同じ名前の .ogg を作り、WAVE: を替える。"""
         from neotja import daw_io
@@ -2745,7 +2784,7 @@ class PreviewDock(QDockWidget):
             from PySide6.QtWidgets import QMessageBox
             ask = lambda t, m: QMessageBox.question(
                 self.game_preview_window, t, m) == QMessageBox.Yes
-        if not ask("音源を保存", msg):
+        if confirm and not ask("音源を保存", msg):
             return False
         pcm = self._daw_pcm
         if self._daw_track_db:
