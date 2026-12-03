@@ -12,7 +12,7 @@ Editor は使わない(既定では作られない)。
 
 import time
 
-from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
@@ -221,31 +221,48 @@ class ValueReadout(QWidget):
         return self._mix(self.BORDER, self.FLASH, self.flash_level(index))
 
     # ------------------------------------------------------------------
+    #: 光り具合を何段に丸めて絵を作り直すか(700ms で消えるので 10 段で十分)。
+    FLASH_STEPS = 10
+
     def paintEvent(self, ev):
-        """描いた絵を使い回す。下のゲーム画面が塗られるたびにこれも呼ばれる
-        (毎秒数十回)が、値と光り具合が変わらなければ同じ絵で済む。"""
+        """枠ごとに描いた絵を使い回す。下のゲーム画面が塗られるたびにこれも
+        呼ばれる(毎秒数十回)うえ、SCROLL が音符ごとに変わる譜面では値も
+        ほぼ毎回変わる。全体を描き直すと 1回 3ms 近くかかっていたので、
+        変わった枠だけを作り直す(2026-12-03 続いていくのね で計測)。"""
+        from PySide6.QtGui import QPixmap
         dpr = self.devicePixelRatioF()
-        key = (self.texts, tuple(round(self.flash_level(i), 2) for i in range(len(self.ITEMS))),
-               self._scale, self.width(), self.height(), dpr)
-        if getattr(self, "_cache_key", None) != key:
-            from PySide6.QtGui import QPixmap
-            pm = QPixmap(max(1, round(self.width() * dpr)), max(1, round(self.height() * dpr)))
-            pm.setDevicePixelRatio(dpr)
-            pm.fill(Qt.transparent)
-            q = QPainter(pm)
-            self._render(q)
-            q.end()
-            self._cache, self._cache_key = pm, key
+        s = self._scale * self.ZOOM
+        cache = getattr(self, "_box_cache", None)
+        if cache is None:
+            cache = self._box_cache = {}
         p = QPainter(self)
-        p.drawPixmap(0, 0, self._cache)
+        for i, (x, bw, fw) in enumerate(self._layout):
+            k = round(self.flash_level(i) * self.FLASH_STEPS) / self.FLASH_STEPS
+            key = (self.texts[i], k, self._scale, dpr, bw, fw)
+            hit = cache.get(i)
+            if hit is None or hit[0] != key:
+                w = max(1, round(bw * s * dpr) + 2)
+                h = max(1, round(self.BASE_H * s * dpr) + 2)
+                pm = QPixmap(w, h)
+                pm.setDevicePixelRatio(dpr)
+                pm.fill(Qt.transparent)
+                q = QPainter(pm)
+                q.translate(-x * s, 0)
+                self._render(q, only=i, k=k)
+                q.end()
+                hit = cache[i] = (key, pm)
+            p.drawPixmap(QPointF(x * s, 0), hit[1])
         p.end()
 
-    def _render(self, p):
+    def _render(self, p, only=None, k=None):
         s = self._scale * self.ZOOM
         p.setRenderHint(QPainter.Antialiasing)
         title_f, value_f = self._fonts(s)
+        k_fixed = k
         for i, ((cap, nfield, _), (x, bw, fw)) in enumerate(zip(self.ITEMS, self._layout)):
-            k = self.flash_level(i)
+            if only is not None and i != only:
+                continue
+            k = self.flash_level(i) if k_fixed is None else k_fixed
             lw = max(1.0, (1.0 + k) * s)
             box = QRectF(x * s, 0, bw * s, self.BASE_H * s).adjusted(
                 lw / 2, lw / 2, -lw / 2, -lw / 2)
