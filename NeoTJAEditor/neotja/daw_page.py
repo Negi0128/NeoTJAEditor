@@ -227,10 +227,18 @@ class DawPage(QWidget):
         sh.addWidget(self.cmb_snap)
         stack("スナップ", snap)
         foot.addStretch(1)
+        # 波形の上に重なっていたボタンは下の並びへ(利用者の指定)。
+        b_off, b_demo = wave.take_buttons_out()
+        for b in (b_demo, b_off):
+            b.setParent(None)
+            b.setFocusPolicy(Qt.NoFocus)
+            b.setMinimumHeight(28)
+            foot.addWidget(b, 0, Qt.AlignBottom)
         v.addLayout(foot)
 
         wave.set_chart_strips(False)
-        wave.set_stereo_view(True)
+        # 波形は1本(L/R を混ぜたもの)だけ。利用者の指定。
+        wave.set_stereo_view(False)
         wave.set_range_select(True)
         self._apply_snap()
         # 定規・目盛り・BPM と拍子は波形の動きに付いていく(見えている間だけ)。

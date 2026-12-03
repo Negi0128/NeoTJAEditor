@@ -655,7 +655,21 @@ class WaveformWidget(QWidget):
     # ------------------------------------------------------------------
     # Layout
     # ------------------------------------------------------------------
+    #: ボタンを外の並びへ渡したか(take_buttons_out)。渡したら置き直さない。
+    _buttons_out = False
+
+    def take_buttons_out(self):
+        """DAW 用: OFFSET調整・DEMOSTART のボタンを外の並びへ渡し、
+        ステレオ/合成のボタンは隠す(DAW の波形は1本だけ)。渡したボタンを
+        (OFFSET調整, DEMOSTART) で返す。押したときの働きはそのまま。"""
+        self._buttons_out = True
+        self._show_stereo = False
+        self.btn_stereo.hide()
+        return self.btn_offset, self.btn_demo
+
     def _place_buttons(self):
+        if self._buttons_out:
+            return
         # Size from the font's own metrics rather than hardcoded pixels: the
         # labels are Japanese and swap between ステレオ/合成, so a fixed width
         # clips the text on some fonts/DPI settings.
