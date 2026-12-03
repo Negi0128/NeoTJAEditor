@@ -177,6 +177,18 @@ class ShortRollHitsTest(unittest.TestCase):
         self.assertEqual(view.live_tap_state(t)[:2], (None, None))
         self.assertEqual(view.balloon_sprite_state(t)[0], W.BALLOON_BURST_FRAME)
 
+    def test_play_mode_roll_with_no_hits_shows_no_fan(self):
+        """オート OFF で連打を素通りしている間(0打)は扇を出さない(2026-12-04)。"""
+        from neotja.chart_preview_widget import ChartPreviewWidget as W
+        sp = SimpleNamespace(need=0, hits=0, begun=False, pop_t=None)
+        view = SimpleNamespace(_play_state=SimpleNamespace(span_at=lambda t: sp,
+                                                           span_at_start=lambda s: sp),
+                               _rolls=[(1.0, 2.0)])
+        view.live_tap_state = W.live_tap_state.__get__(view)
+        self.assertEqual(view.live_tap_state(1.5), (None, None, 0.0))
+        sp.hits = 1
+        self.assertEqual(view.live_tap_state(1.5), (1, "roll", 1.0))
+
 
 if __name__ == '__main__':
     unittest.main()

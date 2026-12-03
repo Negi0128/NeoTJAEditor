@@ -1578,6 +1578,10 @@ class ChartPreviewWidget(QWidget):
             sp = st.span_at(t)
             if sp is not None:
                 if sp.need <= 0:
+                    # 1打も叩いていない連打は扇も出さない(素通りしている。
+                    # 利用者の指定 2026-12-04)。1打目で開く。
+                    if sp.hits <= 0:
+                        return None, None, 0.0
                     return sp.hits, "roll", 1.0
                 if sp.begun and sp.pop_t is None:
                     return sp.need - sp.hits, "balloon", 1.0
