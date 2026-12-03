@@ -134,6 +134,9 @@ class PlayerHost(QWidget):
         self.difficulty.play_requested.connect(self._on_play)
         self.difficulty.record_requested.connect(self._on_record)
         self.difficulty.art_requested.connect(self._on_art)
+        self.difficulty.settings.calibrate_requested.connect(self._on_calibrate)
+        #: 判定の自動調整中なら、戻る先 (path, course)。
+        self._calib = None
         self.difficulty.settings.changed.connect(self._on_demo_setting)
         #: 試聴を鳴らす係(PlayerCore)。初めて難易度選択を開いたときに作る。
         #: PlayerCore は裏に PreviewDock(音声エンジン一式)を持つので、
@@ -669,6 +672,8 @@ class PlayerHost(QWidget):
     def manual_play(self):
         """自分で叩くか。難易度設定の「オート演奏」(player_auto、既定 ON)が
         OFF のとき。プレイリストはいつもオート(利用者の指定)。"""
+        if self._calib is not None:
+            return True
         return (self._pl_session is None
                 and not bool(self.cfg.get("player_auto", True)))
 
@@ -973,6 +978,9 @@ class PlayerHost(QWidget):
         if ctx is None:
             return
         path, course = ctx
+        if self._calib is not None:
+            self._finish_calibration()
+            return
         if self._pl_session is not None:
             # 連続再生では結果画面を出さず、次の曲の曲名表示へ(最後ならプレイリストへ)。
             self._end_play()
@@ -1085,8 +1093,59 @@ class PlayerHost(QWidget):
     def backdrop(self):
         return self._backdrop
 
+    # ------------------------------------------------------------------
+    # 判定の自動調整
+    def _on_calibrate(self):
+        from neotja.player import calibration
+        try:
+            tja = calibration.prepare()
+        except OSError:
+            return
+        back = (self.difficulty.path, self.difficulty.current_course())
+        self.start_intro(str(tja), "Oni")
+        # start_intro の中で前の再生を片付ける(_end_play が _calib を消す)ので後で入れる。
+        self._calib = back
+
+    def _finish_calibration(self):
+        from PySide6.QtWidgets import QMessageBox
+        from neotja.player import calibration
+        back = self._calib
+        offs = []
+        core = self._core
+        try:
+            st = core.dock.chart_preview.play_state()
+            offs = list(getattr(st, "hit_offsets", []))
+            st.hit_offsets = []   # 調整の打は judge_timing.log に混ぜない
+        except Exception:  # noqa: BLE001
+            pass
+        self._end_play()
+        self._calib = None
+        if core is not None:
+            core.stop_audio()
+        value, mean, n, sd = calibration.suggest(offs)
+        if value is None:
+            QMessageBox.information(self, "判定調整",
+                                    "打数 %d / ばらつき %.0fms\nもう一度お試しください" % (n, sd))
+        else:
+            cur = int(self.cfg.get("player_input_lag", 0) or 0)
+            r = QMessageBox.question(self, "判定調整",
+                                     "平均 %+.1fms (%d打)\nInputLagFrame %d → %d"
+                                     % (mean, n, cur, value))
+            if r == QMessageBox.Yes:
+                self.cfg["player_input_lag"] = value
+                self.difficulty.settings.set_values(self.cfg)
+                try:
+                    self._save_cb()
+                except Exception:  # noqa: BLE001
+                    pass
+        if back and back[0]:
+            self.show_difficulty(back[0], back[1], fade="black")
+        else:
+            self.show_library()
+
     def _end_play(self):
         """再生画面の後片付け(音は止めない — 呼んだ側が止める)。"""
+        self._calib = None
         self._finish_timer.stop()
         self._stop_backdrop()
         self._play_ctx = None
