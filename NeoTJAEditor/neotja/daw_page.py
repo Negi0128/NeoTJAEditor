@@ -157,9 +157,12 @@ class DawPage(QWidget):
                            lambda: self._on_range_tool("keep"), enabled=False)
         self.btn_silence = tb("無音", "選んだ範囲を音の無い状態にする",
                               lambda: self._on_range_tool("silence"), enabled=False)
-        # ほかの道具はこれから作る(いまは押せない)。
-        self.tool_buttons = [tb(t, t, enabled=False) for t in
-                             ("音量…", "フェードイン", "フェードアウト")]
+        self.btn_gain = tb("音量…", "選んだ範囲の音量を上げ下げする",
+                           lambda: self._on_range_tool("gain"), enabled=False)
+        self.btn_fade_in = tb("フェードイン", "選んだ範囲で音を 0 から上げる",
+                              lambda: self._on_range_tool("fade_in"), enabled=False)
+        self.btn_fade_out = tb("フェードアウト", "選んだ範囲で音を 0 まで下げる",
+                               lambda: self._on_range_tool("fade_out"), enabled=False)
         bar.addSpacing(10)
         self.btn_undo = tb("元に戻す", "元に戻す",
                            lambda: self._edit("undo"), enabled=False)
@@ -313,7 +316,8 @@ class DawPage(QWidget):
 
     def _sync_tools(self):
         on = self._editable and self.wave.selection_range() is not None
-        for b in (self.btn_cut, self.btn_keep, self.btn_silence):
+        for b in (self.btn_cut, self.btn_keep, self.btn_silence, self.btn_gain,
+                  self.btn_fade_in, self.btn_fade_out):
             b.setEnabled(on)
 
     def set_track_name(self, name):

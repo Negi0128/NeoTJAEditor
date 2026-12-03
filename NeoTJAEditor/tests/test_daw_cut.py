@@ -49,6 +49,20 @@ class DawCutTest(unittest.TestCase):
             self.assertTrue(d.daw_silence(0.5, 1.5))
             self.assertEqual(d._daw_pcm.shape[0], n0)
             self.assertEqual(float(abs(d._daw_pcm[int(0.5 * sr):int(1.5 * sr)]).max()), 0.0)
+            # 音量: -6 dB で半分ほど。窓は出さずに値を渡す。
+            import numpy as np
+            ref = d._daw_pcm.copy()
+            d.daw_gain_ask_cb = lambda: -6.0206
+            d._daw_edit("gain", 2.0, 3.0)
+            seg = slice(int(2.0 * sr), int(3.0 * sr))
+            self.assertTrue(np.allclose(d._daw_pcm[seg], ref[seg] * 0.5, atol=1e-5))
+            # フェードイン: 頭が 0、終わりが元の大きさ。
+            d._daw_edit("fade_in", 3.0, 4.0)
+            i0, i1 = int(3.0 * sr), int(4.0 * sr)
+            self.assertEqual(float(abs(d._daw_pcm[i0]).max()), 0.0)
+            self.assertTrue(np.allclose(d._daw_pcm[i1 - 1], ref[i1 - 1], atol=1e-4))
+            d._daw_edit("fade_out", 3.0, 4.0)
+            self.assertEqual(float(abs(d._daw_pcm[i1 - 1]).max()), 0.0)
 
 
     @real_qt_test

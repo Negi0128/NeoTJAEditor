@@ -2678,6 +2678,12 @@ class PreviewDock(QDockWidget):
             self.daw_keep(*args)
         elif name == "silence":
             self.daw_silence(*args)
+        elif name == "gain":
+            self.daw_gain(*args)
+        elif name == "fade_in":
+            self.daw_fade(*args, fade_in=True)
+        elif name == "fade_out":
+            self.daw_fade(*args, fade_in=False)
         elif name == "undo":
             self._daw_step(self._daw_undo, self._daw_redo)
         elif name == "redo":
@@ -2791,6 +2797,51 @@ class PreviewDock(QDockWidget):
         self._daw_push_undo()
         new = self._daw_pcm.copy()
         new[i0:i1] = 0.0
+        self._daw_apply(new)
+        return True
+
+    #: 音量の dB を聞く(既定は窓で聞く。試験では差し替える)。() → float か None。
+    daw_gain_ask_cb = None
+
+    def daw_gain(self, a, b, db=None):
+        """音量: a〜b 秒を db デシベル上げ下げする(db が無ければ窓で聞く)。
+        1.0 を超えたぶんはそのまま(書き出しのときに割れるので、上げすぎに注意)。"""
+        span = self._daw_span(a, b)
+        if span is None:
+            return False
+        if db is None:
+            ask = self.daw_gain_ask_cb
+            if ask is None:
+                from PySide6.QtWidgets import QInputDialog
+                def ask():
+                    v, ok = QInputDialog.getDouble(
+                        self.game_preview_window, "音量",
+                        "選んだ範囲の音量（dB）", 0.0, -60.0, 24.0, 1)
+                    return v if ok else None
+            db = ask()
+            if db is None:
+                return False
+        i0, i1 = span
+        self._daw_push_undo()
+        new = self._daw_pcm.copy()
+        new[i0:i1] *= float(10.0 ** (float(db) / 20.0))
+        self._daw_apply(new)
+        return True
+
+    def daw_fade(self, a, b, fade_in=True):
+        """フェードイン/アウト: a〜b 秒で 0→1(イン)か 1→0(アウト)へ直線で。"""
+        import numpy as np
+        span = self._daw_span(a, b)
+        if span is None:
+            return False
+        i0, i1 = span
+        ramp = np.linspace(0.0, 1.0, i1 - i0, dtype=np.float32)
+        if not fade_in:
+            ramp = ramp[::-1]
+        self._daw_push_undo()
+        new = self._daw_pcm.copy()
+        seg = new[i0:i1]
+        seg *= ramp.reshape(-1, 1) if seg.ndim == 2 else ramp
         self._daw_apply(new)
         return True
 
