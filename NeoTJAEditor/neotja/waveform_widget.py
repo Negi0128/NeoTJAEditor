@@ -113,6 +113,12 @@ class WaveformWidget(QWidget):
         self._range_select = False
         self._sel_range = None
         self._range_drag = None
+        # 吸い付く先。"beat"=拍の線 / "bar"=小節線 / None=吸い付かない。
+        self._snap_mode = "beat"
+        # DAW では波形だけを出す(下の音符・命令の帯を作らない)。
+        self._chart_strips = True
+        self._bpm_changes_raw = []
+        self._measure_changes_raw = []
         # 作譜モードの波形用: 固定幅の窓を再生位置に追従スクロールさせる。
         # None なら従来の「曲全体をズーム」表示。float(秒)なら常にその秒数ぶん
         # だけを表示し、再生位置が窓内の FOLLOW_FRAC の位置に来るよう view_start
@@ -305,11 +311,16 @@ class WaveformWidget(QWidget):
         (t,num,den)]/gogo_regions[(s,e)] と同じ形。"""
         # 4つめは種類("bpm"/"hs"/"measure")。作譜ペインが種類ごとの行へ
         # 振り分けるのに使う(色で見分けていたのをやめた)。
+        self._bpm_changes_raw = list(bpm_changes or [])
+        self._measure_changes_raw = list(measure_changes or [])
         if self._same_input("commands", (list(bpm_changes or []),
                                          list(scroll_changes or []),
                                          list(measure_changes or []),
                                          list(gogo_regions or []))):
             return
+        # DAW の下の帯(いまの BPM・拍子)が読む。先頭の基準値も残す。
+        self._bpm_changes_raw = list(bpm_changes or [])
+        self._measure_changes_raw = list(measure_changes or [])
         raw = []
         for t, bpm in (bpm_changes or [])[1:]:
             raw.append((t, f"BPM{bpm:g}", "#3aa0ff", "bpm"))
@@ -939,6 +950,14 @@ class WaveformWidget(QWidget):
         if not on:
             self.set_selection_range(None)
 
+    def set_snap_mode(self, mode):
+        self._snap_mode = mode if mode in ("beat", "bar") else None
+
+    def set_chart_strips(self, on: bool):
+        """下の音符・命令の帯を出すか(DAW では出さない)。"""
+        self._chart_strips = bool(on)
+        self.update()
+
     def selection_range(self):
         return self._sel_range
 
@@ -955,7 +974,10 @@ class WaveformWidget(QWidget):
     def snap_time(self, t: float) -> float:
         """音声時刻 t をいちばん近いグリッドの線(拍・小節線)へ寄せる。
         線が無ければそのまま。"""
-        times = self._click_time_list
+        if self._snap_mode is None:
+            return t
+        times = (self._measure_time_list if self._snap_mode == "bar"
+                 else self._click_time_list)
         if not times:
             return t
         i = bisect.bisect_left(times, t)
@@ -1162,6 +1184,8 @@ class WaveformWidget(QWidget):
         paintEvent の中で数えていたものを切り出しただけ。作譜モードの
         サブクラスがグリッドやカーソルを同じ帯へ重ねるために要る。"""
         h = self.height()
+        if not self._chart_strips:
+            return (h, h, 0, h, 0)
         note_strip = self.NOTE_STRIP_H if (self._note_audio or self._span_audio) else 0
         cmd_strip = self.CMD_STRIP_H if (self._cmd_audio or self._checkpoint_audio) else 0
         wh = h - note_strip - cmd_strip

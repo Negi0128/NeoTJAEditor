@@ -1875,14 +1875,15 @@ class PreviewDock(QDockWidget):
         pages = {"通常再生": self._title_page, "軽量": self._lite_page,
                  "同時再生": self._multi_page, "音声波形": self._wave_page,
                  "作譜": self._edit_page, "情報": self.info_bar,
-                 # DAW(簡易な音源編集。利用者の要望 2026-12-04)は音声波形と
-                 # 同じページ・同じ波形を使う(再生位置・グリッド・OFFSET の
-                 # 配線を二重に持たないため)。並ぶのはどちらか片方だけ。
-                 "DAW": self._wave_page}
+                 }
         if bool(self.config_data.get("preview_modes_legacy", False)):
             self._mode_names = ["通常再生", "軽量", "音声波形", "情報"]
         else:
             self._mode_names = ["通常再生", "軽量", "同時再生", "作譜", "DAW"]
+            # DAW(簡易な音源編集。利用者の要望 2026-12-04)。波形は音声波形と
+            # 同じもの(game_waveform)を DAW のページへ移して使う — 再生位置・
+            # グリッド・OFFSET の配線を二重に持たないため。並ぶのはどちらか片方。
+            pages["DAW"] = self._build_daw_page()
         self.bottom_stack = QStackedWidget()
         for name in self._mode_names:
             self.bottom_stack.addWidget(pages[name])
@@ -1895,12 +1896,6 @@ class PreviewDock(QDockWidget):
         self.MODE_MULTI = _mode_idx("同時再生")
         self.MODE_WAVE = (_mode_idx("DAW") if "DAW" in self._mode_names
                           else _mode_idx("音声波形"))
-        if "DAW" in self._mode_names:
-            # DAW では波形そのものを見て切り貼りするので、作譜ペインと
-            # 同じ高さまで伸ばす(音声波形のときの 170 では波形が細すぎる)。
-            self.game_waveform.setFixedHeight(self.PANE_BASE_H)
-            # ドラッグで範囲を選ぶ(端は小節・拍の線へ吸い付く)。
-            self.game_waveform.set_range_select(True)
         self.MODE_EDIT = _mode_idx("作譜")
         self.MODE_INFO = _mode_idx("情報")
 
@@ -2565,7 +2560,7 @@ class PreviewDock(QDockWidget):
         if self.MODE_EDIT is not None and idx == self.MODE_EDIT:
             return self.chart_edit
         if idx == self.MODE_WAVE:
-            return self.game_waveform
+            return self.daw_page if self.daw_page is not None else self.game_waveform
         return None
 
     def focus_preview(self):
@@ -2642,6 +2637,28 @@ class PreviewDock(QDockWidget):
     # ------------------------------------------------------------------
     # Bottom-panel mode switching + playback speed (フェーズ3)
     # ------------------------------------------------------------------
+    #: DAW モードのページ(DAW を並べないときは None)。
+    daw_page = None
+
+    def _build_daw_page(self) -> QWidget:
+        """DAW モードのページ。音声波形の波形をこちらへ移して入れる。"""
+        from neotja.daw_page import DawPage
+        wf = self.game_waveform
+        wf.setMinimumHeight(60)
+        wf.setMaximumHeight(16777215)
+        self.daw_page = DawPage(
+            wf, self._toggle_play_pause, self._on_stop,
+            lambda sec: self._on_seek_requested(sec + wf._wave_lead))
+        self.daw_page.setFixedHeight(self.PANE_BASE_H)
+        # 画面の中へ入れても(_update_pane_host)、中身は自分で塗る。
+        page = QWidget()
+        v = QVBoxLayout(page)
+        v.setContentsMargins(10, 8, 10, 8)
+        v.addWidget(self.daw_page)
+        v.addStretch()
+        self._pane_layouts[self.daw_page] = v
+        return page
+
     def _build_wave_page(self) -> QWidget:
         """音声波形モードのページ: 波形表示(ドック側 self.waveform と同じ配線の
         もう1つの WaveformWidget)。見るだけで編集はしない。速度スライダーは
@@ -4939,6 +4956,8 @@ class PreviewDock(QDockWidget):
             tail = self._post_roll_for(song)
             self._pcm_tail_sec = tail
             self._tail_sec = tail
+        if chart and self.daw_page is not None:
+            self.daw_page.set_track_name(os.path.basename(path))
         for wf in self._waveforms():
             if wf is None:
                 continue

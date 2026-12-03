@@ -1,0 +1,393 @@
+"""DAW モードのページ(簡易な音源編集。利用者の要望 2026-12-04)。
+
+並びは利用者が見せてくれた DAW の画面に倣う:
+  上   … 再生の操作・編集の道具・元に戻す・拡大縮小・保存
+  定規 … 小節の番号と拍の目盛り(TJA の拍子と BPM に合わせる)
+  中   … 左にトラックの見出し、振幅の目盛り、波形(L/R)
+  下   … BPM・拍子・スナップ・いまの位置・選択範囲
+
+波形は音声波形モードと同じ WaveformWidget(preview_dock.game_waveform)を
+そのまま入れる。再生位置・グリッド・OFFSET の配線を二重に持たないため。
+"""
+import bisect
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGridLayout,
+                               QHBoxLayout, QLabel, QPushButton, QSlider,
+                               QToolButton, QVBoxLayout, QWidget)
+
+#: スナップの選び方(見せる字, 波形の吸い付き先)。
+SNAP_CHOICES = (("1/4", "beat"), ("1小節", "bar"))
+
+_CSS = """
+QWidget#dawPage { background: #1b1e26; }
+QToolButton, QPushButton { color: #e8ecf4; background: #232838;
+    border: 1px solid #343b4f; border-radius: 4px; padding: 2px 8px; }
+QToolButton:hover, QPushButton:hover { background: #2b3246; }
+QToolButton:disabled, QPushButton:disabled { color: #5d6476; }
+QLabel { color: #e8ecf4; }
+QLabel[dim="true"] { color: #8d96aa; }
+QLabel[field="true"] { background: #0e1016; border: 1px solid #343b4f;
+    border-radius: 4px; padding: 2px 8px; }
+QComboBox { color: #e8ecf4; background: #232838; border: 1px solid #343b4f;
+    border-radius: 4px; padding: 1px 6px; }
+QCheckBox { color: #8d96aa; }
+"""
+
+
+def _fmt_time(sec):
+    sec = max(0.0, float(sec))
+    m = int(sec // 60)
+    return "%d:%06.3f" % (m, sec - m * 60)
+
+
+class _Ruler(QWidget):
+    """波形の上の定規。小節の番号と拍の目盛りを、波形と同じ時間軸で引く。"""
+
+    def __init__(self, wave, parent=None):
+        super().__init__(parent)
+        self._wave = wave
+        self.setFixedHeight(22)
+
+    def paintEvent(self, _e):
+        wf = self._wave
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor("#20242f"))
+        clicks = getattr(wf, "_click_audio_times", None) or []
+        times = getattr(wf, "_click_time_list", None) or []
+        if not clicks:
+            p.end()
+            return
+        t0 = wf.view_start
+        t1 = t0 + wf._visible_span()
+        # 波形の左端がこちらの何 px 目に当たるか(見出しと目盛りの幅ぶん)。
+        dx = wf.mapTo(self.parentWidget(), wf.rect().topLeft()).x() - self.x()
+        i0 = max(0, bisect.bisect_left(times, t0) - 1)
+        i1 = bisect.bisect_right(times, t1) + 1
+        # 小節の番号は曲頭から数える(線の並びのうち小節線だけを数える)。
+        bar_no = sum(1 for _t, m in clicks[:i0] if m)
+        h = self.height()
+        f = QFont(self.font())
+        f.setPointSizeF(8.5)
+        p.setFont(f)
+        last_label_x = -999
+        for t, is_bar in clicks[i0:i1]:
+            if is_bar:
+                bar_no += 1
+            if t < t0 or t > t1:
+                continue
+            x = dx + wf._sec_to_x(t)
+            if is_bar:
+                p.setPen(QPen(QColor("#6a7390"), 1))
+                p.drawLine(x, 6, x, h)
+                if x - last_label_x >= 24:
+                    p.setPen(QColor("#e8ecf4"))
+                    p.drawText(x + 4, 14, str(bar_no))
+                    last_label_x = x
+            else:
+                p.setPen(QPen(QColor("#454c60"), 1))
+                p.drawLine(x, h - 6, x, h)
+        p.end()
+
+
+class _AmpScale(QWidget):
+    """振幅の目盛り(1.0 〜 -1.0)。波形が L/R なら2段ぶん。"""
+
+    def __init__(self, wave, parent=None):
+        super().__init__(parent)
+        self._wave = wave
+        self.setFixedWidth(30)
+
+    def paintEvent(self, _e):
+        wf = self._wave
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor("#1f2430"))
+        mips = wf.mips
+        lanes = 2 if (mips and mips.n_channels >= 2 and wf.stereo_view) else 1
+        h = self.height()
+        f = QFont(self.font())
+        f.setPointSizeF(7)
+        p.setFont(f)
+        p.setPen(QColor("#8d96aa"))
+        lane_h = h / lanes
+        for li in range(lanes):
+            top = li * lane_h
+            for v in (1.0, 0.5, 0.0, -0.5, -1.0):
+                y = top + lane_h / 2 - v * (lane_h / 2 - 6)
+                p.drawText(0, int(y) - 6, self.width() - 4, 12,
+                           Qt.AlignRight | Qt.AlignVCenter, "%.1f" % v)
+        p.end()
+
+
+class DawPage(QWidget):
+    """DAW モードのページ一式。"""
+
+    def __init__(self, wave, toggle_play, stop, seek_sec, parent=None):
+        super().__init__(parent)
+        self.setObjectName("dawPage")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setStyleSheet(_CSS)
+        self.wave = wave
+        self._seek_sec = seek_sec
+        v = QVBoxLayout(self)
+        v.setContentsMargins(10, 6, 10, 6)
+        v.setSpacing(4)
+
+        # ---- 上: 道具 ----
+        bar = QHBoxLayout()
+        bar.setSpacing(4)
+
+        def tb(text, tip, cb=None, enabled=True):
+            b = QToolButton()
+            b.setText(text)
+            b.setToolTip(tip)
+            b.setFocusPolicy(Qt.NoFocus)
+            b.setMinimumHeight(28)
+            b.setEnabled(enabled)
+            if cb is not None:
+                b.clicked.connect(cb)
+            bar.addWidget(b)
+            return b
+
+        self.btn_play = tb("▶", "再生 / 一時停止 (Space)", toggle_play)
+        self.btn_stop = tb("■", "停止", stop)
+        self.btn_home = tb("|◀", "曲の頭へ", lambda: self._seek_sec(0.0))
+        self.btn_end = tb("▶|", "曲の終わりへ", self._seek_end)
+        bar.addSpacing(10)
+        # 編集の道具はこれから作る(いまは押せない)。
+        self.tool_buttons = [tb(t, t, enabled=False) for t in
+                             ("カット", "切り出し", "無音", "音量…",
+                              "フェードイン", "フェードアウト")]
+        bar.addSpacing(10)
+        self.btn_undo = tb("元に戻す", "元に戻す", enabled=False)
+        self.btn_redo = tb("やり直す", "やり直す", enabled=False)
+        bar.addSpacing(10)
+        tb("＋", "拡大", lambda: self._zoom(0.5))
+        tb("－", "縮小", lambda: self._zoom(2.0))
+        tb("全体", "曲全体を見る", self._zoom_all)
+        bar.addStretch(1)
+        self.btn_save = tb("保存", "元の音源へ上書き(ogg)", enabled=False)
+        v.addLayout(bar)
+
+        # ---- 定規 + トラック ----
+        grid = QGridLayout()
+        grid.setSpacing(0)
+        grid.setContentsMargins(0, 0, 0, 0)
+        self.header = self._build_header()
+        self.scale = _AmpScale(wave)
+        self.ruler = _Ruler(wave)
+        grid.addWidget(self.ruler, 0, 0, 1, 3)
+        grid.addWidget(self.header, 1, 0)
+        grid.addWidget(self.scale, 1, 1)
+        grid.addWidget(wave, 1, 2)
+        grid.setColumnStretch(2, 1)
+        track = QFrame()
+        track.setObjectName("dawTrack")
+        track.setStyleSheet("QFrame#dawTrack { border: 1px solid #4a6fb0;"
+                            " border-radius: 3px; background: #1f2430; }")
+        track.setLayout(grid)
+        v.addWidget(track, 1)
+
+        # ---- 下: BPM・拍子・スナップ・位置・選択範囲 ----
+        foot = QHBoxLayout()
+        foot.setSpacing(8)
+
+        def cap(text):
+            lab = QLabel(text)
+            lab.setProperty("dim", True)
+            return lab
+
+        def field(text="", w=None):
+            lab = QLabel(text)
+            lab.setProperty("field", True)
+            if w:
+                lab.setMinimumWidth(w)
+            return lab
+
+        def stack(caption, widget):
+            box = QVBoxLayout()
+            box.setSpacing(2)
+            box.addWidget(cap(caption))
+            box.addWidget(widget)
+            foot.addLayout(box)
+
+        self.lab_bpm = field("--", 56)
+        self.lab_meter = field("--", 56)
+        stack("BPM", self.lab_bpm)
+        stack("拍子", self.lab_meter)
+        snap = QWidget()
+        sh = QHBoxLayout(snap)
+        sh.setContentsMargins(0, 0, 0, 0)
+        sh.setSpacing(4)
+        self.chk_snap = QCheckBox()
+        self.chk_snap.setChecked(True)
+        self.chk_snap.setFocusPolicy(Qt.NoFocus)
+        self.cmb_snap = QComboBox()
+        self.cmb_snap.setFocusPolicy(Qt.NoFocus)
+        for text, _mode in SNAP_CHOICES:
+            self.cmb_snap.addItem(text)
+        self.chk_snap.toggled.connect(self._apply_snap)
+        self.cmb_snap.currentIndexChanged.connect(self._apply_snap)
+        sh.addWidget(self.chk_snap)
+        sh.addWidget(self.cmb_snap)
+        stack("スナップ", snap)
+        foot.addSpacing(8)
+        self.lab_pos = QLabel("001 小節  01 拍")
+        self.lab_pos.setProperty("field", True)
+        self.lab_pos.setAlignment(Qt.AlignCenter)
+        self.lab_pos.setMinimumWidth(230)
+        self.lab_pos.setStyleSheet("color: #9fd0ff; font-size: 17pt; font-weight: bold;")
+        foot.addWidget(self.lab_pos)
+        foot.addSpacing(8)
+        sel = QVBoxLayout()
+        sel.setSpacing(2)
+        sel.addWidget(cap("選択範囲"))
+        self.lab_sel_a = field("", 230)
+        self.lab_sel_b = field("", 230)
+        sel.addWidget(self.lab_sel_a)
+        sel.addWidget(self.lab_sel_b)
+        foot.addLayout(sel)
+        foot.addStretch(1)
+        v.addLayout(foot)
+
+        wave.set_chart_strips(False)
+        wave.set_stereo_view(True)
+        wave.set_range_select(True)
+        wave.rangeChanged.connect(self._on_range)
+        self._apply_snap()
+        self._on_range(None)
+        # 定規・目盛り・位置の字は波形の動きに付いていく(見えている間だけ)。
+        self._tick = QTimer(self)
+        self._tick.setInterval(33)
+        self._tick.timeout.connect(self._refresh)
+        self._tick.start()
+
+    # ------------------------------------------------------------------
+    def _build_header(self):
+        w = QWidget()
+        w.setFixedWidth(140)
+        w.setStyleSheet("background: #1f2430;")
+        v = QVBoxLayout(w)
+        v.setContentsMargins(6, 6, 6, 6)
+        v.setSpacing(6)
+        self.lab_name = QLabel("")
+        f = self.lab_name.font()
+        f.setBold(True)
+        self.lab_name.setFont(f)
+        v.addWidget(self.lab_name)
+        self.btn_mute = QPushButton("ミュート")
+        self.btn_mute.setCheckable(True)
+        self.btn_mute.setEnabled(False)
+        self.btn_mute.setFocusPolicy(Qt.NoFocus)
+        v.addWidget(self.btn_mute)
+        self.sld_gain = QSlider(Qt.Horizontal)
+        self.sld_gain.setRange(-240, 120)        # 0.1 dB 刻み(-24 〜 +12 dB)
+        self.sld_gain.setValue(0)
+        self.sld_gain.setEnabled(False)
+        self.sld_gain.setFocusPolicy(Qt.NoFocus)
+        v.addWidget(self.sld_gain)
+        self.lab_gain = QLabel("0.0 dB")
+        self.lab_gain.setProperty("dim", True)
+        v.addWidget(self.lab_gain)
+        v.addStretch(1)
+        return w
+
+    def set_track_name(self, name):
+        self.lab_name.setText(name or "")
+
+    # ------------------------------------------------------------------
+    def _seek_end(self):
+        wf = self.wave
+        self._seek_sec(max(0.0, wf.duration - wf._wave_lead))
+
+    def _zoom(self, factor):
+        wf = self.wave
+        span = wf._follow_window or wf._visible_span()
+        wf.set_follow_window(wf.clamp_follow_window(span * factor))
+
+    def _zoom_all(self):
+        wf = self.wave
+        wf.set_follow_window(wf.clamp_follow_window(wf.follow_window_max()))
+
+    def _apply_snap(self, *_a):
+        mode = None
+        if self.chk_snap.isChecked():
+            mode = SNAP_CHOICES[max(0, self.cmb_snap.currentIndex())][1]
+        self.cmb_snap.setEnabled(self.chk_snap.isChecked())
+        self.wave.set_snap_mode(mode)
+
+    # ---- 位置の字 ----------------------------------------------------
+    def bar_beat_at(self, t):
+        """音声時刻 t が何小節目の何拍目か(1始まり)。グリッドが無ければ None。"""
+        clicks = getattr(self.wave, "_click_audio_times", None) or []
+        times = getattr(self.wave, "_click_time_list", None) or []
+        if not clicks:
+            return None
+        i = bisect.bisect_right(times, t + 1e-6) - 1
+        if i < 0:
+            return (1, 1)
+        bar = 0
+        beat = 0
+        for _t, is_bar in clicks[:i + 1]:
+            if is_bar:
+                bar += 1
+                beat = 1
+            else:
+                beat += 1
+        return (max(1, bar), max(1, beat))
+
+    def _fmt_pos(self, t):
+        bb = self.bar_beat_at(t)
+        if bb is None:
+            return "--"
+        return "%03d 小節  %02d 拍" % bb
+
+    def _on_range(self, rng):
+        if rng is None:
+            self.lab_sel_a.setText("")
+            self.lab_sel_b.setText("")
+            return
+        lead = self.wave._wave_lead
+        for lab, t in ((self.lab_sel_a, rng[0]), (self.lab_sel_b, rng[1])):
+            lab.setText("%s   %s" % (self._fmt_pos(t), _fmt_time(t - lead)))
+
+    def _bpm_meter_at(self, t):
+        """音声時刻 t での BPM と拍子(譜面の命令から)。"""
+        chart_t = t + self.wave.offset
+        bpm = None
+        for ct, b in self.wave._bpm_changes_raw:
+            if ct <= chart_t + 1e-6:
+                bpm = b
+        meter = None
+        for mc in self.wave._measure_changes_raw:
+            if mc[0] <= chart_t + 1e-6:
+                meter = mc
+        return bpm, meter
+
+    def _refresh(self):
+        if not self.isVisible():
+            return
+        t = self.wave.position_sec
+        self.lab_pos.setText(self._fmt_pos(t))
+        bpm, meter = self._bpm_meter_at(t)
+        self.lab_bpm.setText("--" if bpm is None else "%g" % bpm)
+        if meter is None:
+            self.lab_meter.setText("4/4")
+        else:
+            from neotja.measure_value import fmt_meter
+            try:
+                self.lab_meter.setText(fmt_meter(meter[1], meter[2]))
+            except Exception:  # noqa: BLE001
+                self.lab_meter.setText("%s/%s" % (meter[1], meter[2]))
+        self.ruler.update()
+        self.scale.update()
+
+    # ---- 画面の中へ入れられたとき(preview_dock._update_pane_host) ----
+    # 作譜ペインは中身を画面の面へ描いてもらうが、DAW はボタンや字が多い
+    # ふつうの部品の集まりなので、自分で塗る。場所だけ画面に空けてもらう。
+    def set_drawn_by(self, _cb):
+        return None
+
+    def paint_pane(self, _painter):
+        return None
