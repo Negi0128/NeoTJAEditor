@@ -26,7 +26,7 @@ QToolButton, QPushButton { color: #e8ecf4; background: #232838;
     border: 1px solid #343b4f; border-radius: 4px; padding: 2px 8px; }
 QToolButton:hover, QPushButton:hover { background: #2b3246; }
 QToolButton:disabled, QPushButton:disabled { color: #5d6476; }
-QPushButton:checked { background: #b8873a; color: #1a1d26; border-color: #d8a85a; }
+QToolButton:checked, QPushButton:checked { background: #b8873a; color: #1a1d26; border-color: #d8a85a; }
 QLabel { color: #e8ecf4; }
 QLabel[dim="true"] { color: #8d96aa; }
 QLabel[field="true"] { background: #0e1016; border: 1px solid #343b4f;
@@ -152,6 +152,10 @@ class DawPage(QWidget):
         self.btn_home = tb("|◀", "曲の頭へ", lambda: self._seek_sec(0.0))
         self.btn_end = tb("▶|", "曲の終わりへ", self._seek_end)
         bar.addSpacing(10)
+        self.btn_move = tb("移動", "ドラッグで音源そのものを左右にずらす(譜面は動かさない)",
+                           self._on_move_mode, enabled=False)
+        self.btn_move.setCheckable(True)
+        bar.addSpacing(10)
         self.btn_cut = tb("カット", "選んだ範囲を削って後ろを詰める",
                           self._on_cut, enabled=False)
         self.btn_keep = tb("切り出し", "選んだ範囲だけを残す",
@@ -255,6 +259,7 @@ class DawPage(QWidget):
         wave.set_stereo_view(False)
         wave.set_range_select(True)
         wave.rangeChanged.connect(lambda _r: self._sync_tools())
+        wave.clipShifted.connect(lambda d: self._edit("shift", d))
         wave.installEventFilter(self)
         self._apply_snap()
         # 定規・目盛り・BPM と拍子は波形の動きに付いていく(見えている間だけ)。
@@ -373,7 +378,18 @@ class DawPage(QWidget):
         self.btn_redo.setEnabled(bool(editable and can_redo))
         self._sync_tools()
 
+    def _on_move_mode(self, on):
+        if on:
+            self.wave.set_selection_range(None)
+        self.wave.set_range_select(not on)
+        self.wave.set_shift_mode(on)
+        self._sync_tools()
+
     def _sync_tools(self):
+        self.btn_move.setEnabled(self._editable)
+        if not self._editable and self.btn_move.isChecked():
+            self.btn_move.setChecked(False)
+            self._on_move_mode(False)
         on = self._editable and self.wave.selection_range() is not None
         for b in (self.btn_cut, self.btn_keep, self.btn_silence, self.btn_gain,
                   self.btn_fade_in, self.btn_fade_out):

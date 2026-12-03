@@ -2680,6 +2680,8 @@ class PreviewDock(QDockWidget):
             self.daw_silence(*args)
         elif name == "gain":
             self.daw_gain(*args)
+        elif name == "shift":
+            self.daw_shift(*args)
         elif name == "fade_in":
             self.daw_fade(*args, fade_in=True)
         elif name == "fade_out":
@@ -2788,6 +2790,25 @@ class PreviewDock(QDockWidget):
         if self.daw_page is not None:
             self.daw_page.wave.set_selection_range(None)
         self._seek_padded(cut_a + self._pcm_lead_sec)
+        return True
+
+    def daw_shift(self, sec):
+        """音源そのものを sec 秒ずらす(+ で後ろ = 頭に無音を足す、
+        - で前 = 頭を削る)。譜面(OFFSET)はそのまま、音だけが動く。"""
+        import numpy as np
+        pcm, sr = self._daw_pcm, self._daw_sr
+        if pcm is None or not sr:
+            return False
+        k = int(round(float(sec) * sr))
+        if k == 0 or -k >= pcm.shape[0]:
+            return False
+        self._daw_push_undo()
+        if k > 0:
+            gap = np.zeros((k,) + pcm.shape[1:], dtype=pcm.dtype)
+            new = np.concatenate([gap, pcm], axis=0)
+        else:
+            new = pcm[-k:].copy()
+        self._daw_apply(new)
         return True
 
     def _daw_span(self, a, b):

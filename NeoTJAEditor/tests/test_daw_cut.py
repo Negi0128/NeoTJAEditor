@@ -108,6 +108,62 @@ class DawCutTest(unittest.TestCase):
             self.assertFalse(d.daw_page.btn_save.isEnabled())
 
     @real_qt_test
+    def test_move_clip(self):
+        """「移動」: 波形をドラッグして音源だけをずらす。OFFSET はそのまま。"""
+        import numpy as np
+        from PySide6.QtCore import QEvent, QPointF, Qt
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication
+        with editor_session() as (win, root):
+            win.config_data["master_volume"] = 0.0
+            win.show()
+            open_test_chart(win, root, body="1111,\n" * 4)
+            d = win.preview_dock
+            d.set_bottom_mode(d.MODE_WAVE)
+            for _ in range(100):
+                if d._daw_pcm is not None:
+                    break
+                QTest.qWait(30)
+            sr, n0 = d._daw_sr, d._daw_pcm.shape[0]
+            ref = d._daw_pcm.copy()
+            page = d.daw_page
+            wave = page.wave
+            self.assertTrue(page.btn_move.isEnabled())
+            page.chk_snap.setChecked(False)
+            page.btn_move.click()
+            self.assertTrue(wave._shift_mode)
+            y = wave.height() / 3
+
+            def send(t, x, buttons):
+                ev = QMouseEvent(t, QPointF(x, y), QPointF(x, y), Qt.LeftButton,
+                                 buttons, Qt.NoModifier)
+                QApplication.sendEvent(wave, ev)
+            x0 = wave._sec_to_x(wave.view_start + 1.0)
+            x1 = wave._sec_to_x(wave.view_start + 1.5)
+            send(QEvent.MouseButtonPress, x0, Qt.LeftButton)
+            send(QEvent.MouseMove, x1, Qt.LeftButton)
+            shift = wave._clip_shift
+            self.assertAlmostEqual(shift, 0.5, delta=0.02)
+            send(QEvent.MouseButtonRelease, x1, Qt.NoButton)
+            k = int(round(shift * sr))
+            self.assertEqual(d._daw_pcm.shape[0], n0 + k)
+            self.assertEqual(float(abs(d._daw_pcm[:k]).max()), 0.0)
+            self.assertTrue(np.array_equal(d._daw_pcm[k:], ref))
+            self.assertAlmostEqual(d.spin_offset.value(), 0.0)
+            self.assertEqual(wave._clip_shift, 0.0)
+            # 左へ: 頭が削れる。
+            d.daw_shift(-shift - 0.25)
+            self.assertEqual(d._daw_pcm.shape[0], n0 - int(round(0.25 * sr)))
+            d._daw_edit("undo")
+            d._daw_edit("undo")
+            self.assertEqual(d._daw_pcm.shape[0], n0)
+            # 移動を切ると、範囲選択に戻る。
+            page.btn_move.click()
+            self.assertFalse(wave._shift_mode)
+            self.assertTrue(wave._range_select)
+
+    @real_qt_test
     def test_keys(self):
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest

@@ -40,6 +40,8 @@ class WaveformWidget(QWidget):
     followWindowChanged = Signal(float)
     #: DAW の範囲選択が変わった。(始まり, 終わり) の音声時刻、消えたら None。
     rangeChanged = Signal(object)
+    #: DAW の「移動」: 音源をずらした秒数(+ で後ろへ)。離したときに1回。
+    clipShifted = Signal(float)
 
     MIN_ZOOM = 1.0
     MAX_ZOOM = 1000.0
@@ -113,6 +115,10 @@ class WaveformWidget(QWidget):
         self._range_select = False
         self._sel_range = None
         self._range_drag = None
+        # DAW の「移動」: ドラッグ中だけ波形をずらして描く秒数。
+        self._shift_mode = False
+        self._shift_drag = None
+        self._clip_shift = 0.0
         # 吸い付く先。"beat"=拍の線 / "bar"=小節線 / None=吸い付かない。
         self._snap_mode = "beat"
         # DAW では波形だけを出す(下の音符・命令の帯を作らない)。
@@ -964,6 +970,25 @@ class WaveformWidget(QWidget):
         if not on:
             self.set_selection_range(None)
 
+    def set_shift_mode(self, on: bool):
+        """ドラッグで音源そのものを左右にずらす(DAW の「移動」)。"""
+        self._shift_mode = bool(on)
+        self._shift_drag = None
+        self._clip_shift = 0.0
+        self.setCursor(Qt.SizeHorCursor if on else Qt.ArrowCursor)
+        self.update()
+
+    def _shift_amount(self, x):
+        """押した所から x までのずらし量(秒)。スナップが有れば、つかんだ
+        音の位置がグリッドの線に乗るように寄せる。音が全部消えるほどは
+        左へ送らない。"""
+        dr = self._shift_drag
+        raw = self._x_to_sec(x) - self._x_to_sec(dr["x"])
+        d = self.snap_time(dr["t"] + raw) - dr["t"]
+        if self.mips is not None:
+            d = max(d, -max(0.0, self.mips.duration - 0.01))
+        return round(d, 3)
+
     def set_snap_mode(self, mode):
         self._snap_mode = mode if mode in ("beat", "bar") else None
 
@@ -1023,6 +1048,10 @@ class WaveformWidget(QWidget):
         if self.offset_mode:
             self.begin_offset_drag(event.position().x())
             return
+        if self._shift_mode:
+            x = event.position().x()
+            self._shift_drag = {"x": x, "t": self._x_to_sec(x), "moved": False}
+            return
         if self._range_select:
             x = event.position().x()
             self._range_drag = {"x": x, "t": self.snap_time(self._x_to_sec(x)),
@@ -1036,6 +1065,15 @@ class WaveformWidget(QWidget):
             return
         if self._offset_drag is not None:
             self.update_offset_drag(event.position().x())
+            return
+        sd = self._shift_drag
+        if sd is not None:
+            x = event.position().x()
+            if not sd["moved"] and abs(x - sd["x"]) < self.RANGE_DRAG_MIN_PX:
+                return
+            sd["moved"] = True
+            self._clip_shift = self._shift_amount(x)
+            self.update()
             return
         dr = self._range_drag
         if dr is not None:
@@ -1052,6 +1090,15 @@ class WaveformWidget(QWidget):
     def mouseReleaseEvent(self, event):
         if self._offset_drag is not None:
             self.end_offset_drag()
+        sd, self._shift_drag = self._shift_drag, None
+        if sd is not None:
+            d, self._clip_shift = self._clip_shift, 0.0
+            if not sd["moved"]:
+                self.seekRequested.emit(max(0.0, self._x_to_sec(event.position().x())))
+            elif abs(d) > 1e-9:
+                self.clipShifted.emit(d)
+            self.update()
+            return
         dr, self._range_drag = self._range_drag, None
         if dr is not None and not dr["moved"]:
             # 押しただけ: 選択を消して、その位置へ送る(今までの波形と同じ)。
@@ -1272,6 +1319,9 @@ class WaveformWidget(QWidget):
         self._fill_gogo(painter, 0, wh, t0, t1)
         self._draw_grid(painter, w, wh, t0, t1)
         self._draw_selection(painter, 0, wh + note_strip, t0, t1)
+        if self._shift_drag is not None and self._shift_drag["moved"]:
+            painter.setPen(QColor(self._pal["accent"]))
+            painter.drawText(8, 16, "%+.3f 秒" % self._clip_shift)
 
         if note_strip:
             # 譜面帯: 背景 → GOGO帯 → 白い小節線 → 音符/スパン。
@@ -1367,7 +1417,7 @@ class WaveformWidget(QWidget):
 
         # 音源の頭に足した無音のぶん、元データでは手前を読む。
         # 範囲の外(= 助走の中)は mips が 0 を返すので、そのまま平らになる。
-        lead = self._wave_lead
+        lead = self._wave_lead + self._clip_shift
         _mins, maxs = self.mips.peaks(channel, t0 - lead, t1 - lead, w)
         mid = (lane_h - 1) / 2.0
         # LANE_GAIN で縦に伸ばす(作譜ペインは行が高いので、素の倍率だと
