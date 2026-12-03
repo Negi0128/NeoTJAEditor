@@ -75,13 +75,13 @@ if __name__ == "__main__":
 
 
 class BigNoteTwoHitsTest(unittest.TestCase):
-    """大音符(連打以外)は同じ音を2つ同時に鳴らす(利用者の指定 2026-12-04)。"""
+    """大音符(連打以外)は同じ音をもう1つ半分の大きさで重ね、1.5倍にする(2026-12-04)。"""
 
     def test_big_notes_are_doubled_rolls_are_not(self):
         from neotja.mixer_engine import hit_events
         ev = hit_events([(1.0, "3", 120), (2.0, "4", 120), (3.0, "1", 120),
                          (4.0, "2", 120), (5.0, "P", 0.0)], 0.0)
-        self.assertEqual(ev, [(1.0, "don"), (1.0, "don"), (2.0, "ka"), (2.0, "ka"),
+        self.assertEqual(ev, [(1.0, "don"), (1.0, "don_big"), (2.0, "ka"), (2.0, "ka_big"),
                               (3.0, "don"), (4.0, "ka"), (5.0, "pop")])
 
     def test_recorder_uses_the_same_doubling(self):
@@ -89,7 +89,23 @@ class BigNoteTwoHitsTest(unittest.TestCase):
         data = {"notes": [(1.0, "3", 120, 1.0, ""), (2.0, "1", 120, 1.0, "")],
                 "rolls": [], "balloons": [], "kusudamas": [], "roll_hit_speed": 45}
         times, kinds = hit_schedule_from_preview(data, 0.0)
-        self.assertEqual(list(zip(times, kinds)), [(1.0, "don"), (1.0, "don"), (2.0, "don")])
+        self.assertEqual(list(zip(times, kinds)), [(1.0, "don"), (1.0, "don_big"), (2.0, "don")])
+
+    def test_big_note_is_one_and_a_half_times(self):
+        from neotja.mixer_engine import MixerCore, hit_events
+        sr = 48000
+        core = MixerCore(sr, max_block=1024)
+        core.post(("song", np.zeros((sr, 2), dtype=np.float32), sr))
+        core.post(("sfx", "don", np.full((200, 2), 0.2, dtype=np.float32)))
+        ev = hit_events([(0.1, "1", 120), (0.5, "3", 120)], 0.0)
+        core.post(("hit_sched", [t for t, _k in ev], [k for _t, k in ev]))
+        core.post(("hit_enabled", True))
+        core.post(("vol", "sfx", 1.0))
+        core.post(("play",))
+        out = np.concatenate([core.render(1024).copy() for _ in range(40)])
+        small = out[int(0.1 * sr) + 50, 0]
+        big = out[int(0.5 * sr) + 50, 0]
+        self.assertAlmostEqual(big / small, 1.5, places=3)
 
 
 class BalloonHitSpeedTest(unittest.TestCase):

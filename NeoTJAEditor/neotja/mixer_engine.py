@@ -406,6 +406,12 @@ class MixerCore:
                 self.metro_enabled = bool(cmd[1])
             elif op == "sfx":
                 self.bank[cmd[1]] = cmd[2]
+                if cmd[1] in ("don", "ka"):
+                    # 大音符の上乗せぶん(hit_events)。元の音を BIG_HIT_EXTRA 倍に。
+                    pcm = cmd[2]
+                    self.bank[cmd[1] + BIG_SUFFIX] = (
+                        None if pcm is None
+                        else (pcm * BIG_HIT_EXTRA).astype(np.float32))
             elif op == "sfx_now":
                 # 機能1(エディタでのノーツ入力音): hit_times/hit_kinds の
                 # スケジュールには一切触れず、ボイスを直接1つ生やすだけ。
@@ -675,12 +681,20 @@ class MixerCore:
 # ----------------------------------------------------------------------
 # 打音 / メトロノーム アダプタ(preview_dock が使う set_* を MixerCore へ転送)
 # ----------------------------------------------------------------------
+#: 大音符の打音は1打の何倍の大きさにするか、から1を引いたもの。2つ目の音を
+#: この倍率で重ねる(同じ音・同じ時刻なので足し算でそのまま 1+これ 倍になる)。
+#: はじめは同じ音を2つで2倍だったが、1.5倍くらいに(利用者の指定 2026-12-04)。
+BIG_HIT_EXTRA = 0.5
+BIG_SUFFIX = "_big"
+
+
 def hit_events(notes, offset: float):
     """打音の予定 [(譜面時刻, 文字, BPM)] → [(音声時刻, 音の種類)](昇順)。
 
     - "1"/"3" はドン、"2"/"4" はカ、"P" は風船の割れる音。
-    - 大音符("3"/"4")は**同じ音を2つ同時に**鳴らす(両手で叩く。利用者の
-      指定 2026-12-04)。連打・風船の刻みは "1" で入ってくるので1つのまま。
+    - 大音符("3"/"4")は同じ音をもう1つ、BIG_HIT_EXTRA 倍の大きさで重ねる
+      (両手で叩く。合わせて 1.5 倍。利用者の指定 2026-12-04)。連打・風船の
+      刻みは "1" で入ってくるので1つのまま。
 
     画面(_HitSoundAdapter)と録画(recorder)の両方がここを通る。"""
     out = []
@@ -692,7 +706,7 @@ def hit_events(notes, offset: float):
         kind = "don" if c in "13" else "ka"
         out.append((a, kind))
         if c in "34":
-            out.append((a, kind))
+            out.append((a, kind + BIG_SUFFIX))
     out.sort()
     return out
 
