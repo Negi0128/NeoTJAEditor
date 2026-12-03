@@ -222,8 +222,26 @@ class ValueReadout(QWidget):
 
     # ------------------------------------------------------------------
     def paintEvent(self, ev):
-        s = self._scale * self.ZOOM
+        """描いた絵を使い回す。下のゲーム画面が塗られるたびにこれも呼ばれる
+        (毎秒数十回)が、値と光り具合が変わらなければ同じ絵で済む。"""
+        dpr = self.devicePixelRatioF()
+        key = (self.texts, tuple(round(self.flash_level(i), 2) for i in range(len(self.ITEMS))),
+               self._scale, self.width(), self.height(), dpr)
+        if getattr(self, "_cache_key", None) != key:
+            from PySide6.QtGui import QPixmap
+            pm = QPixmap(max(1, round(self.width() * dpr)), max(1, round(self.height() * dpr)))
+            pm.setDevicePixelRatio(dpr)
+            pm.fill(Qt.transparent)
+            q = QPainter(pm)
+            self._render(q)
+            q.end()
+            self._cache, self._cache_key = pm, key
         p = QPainter(self)
+        p.drawPixmap(0, 0, self._cache)
+        p.end()
+
+    def _render(self, p):
+        s = self._scale * self.ZOOM
         p.setRenderHint(QPainter.Antialiasing)
         title_f, value_f = self._fonts(s)
         for i, ((cap, nfield, _), (x, bw, fw)) in enumerate(zip(self.ITEMS, self._layout)):
@@ -265,4 +283,3 @@ class ValueReadout(QWidget):
                 p.drawText(inner, Qt.AlignLeft | Qt.AlignVCenter, v)
                 p.setFont(value_f)
                 fx += fw
-        p.end()

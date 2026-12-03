@@ -16,7 +16,7 @@ NeoTJAEditor.exe に同居させる)。
 import os
 import time
 
-from PySide6.QtCore import Qt, Signal, QPointF, QTimer
+from PySide6.QtCore import Qt, Signal, QPointF, QRectF, QTimer
 from PySide6.QtGui import QBrush, QColor, QPainter, QRadialGradient
 from PySide6.QtWidgets import (
     QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
@@ -1632,9 +1632,30 @@ class PlayerHost(QWidget):
 
     # ------------------------------------------------------------------
     def paintEvent(self, ev):
-        """背景。ランチャーと同じ地色に、やわらかい光を2つ。"""
-        g = glass_colors()
+        """背景。ランチャーと同じ地色に、やわらかい光を2つ。
+
+        大きさが変わるまで絵を使い回す。詳細モードでは右上の値の枠など
+        透ける部品が重なっていて、それが塗り直されるたびにここまで呼ばれる
+        (1回 2〜3ms、毎秒30回以上。2026-12-03 の計測)。"""
+        key = (self.width(), self.height(), self.devicePixelRatioF())
+        pm = getattr(self, "_bg_cache", None)
+        if pm is None or getattr(self, "_bg_key", None) != key:
+            from PySide6.QtGui import QPixmap
+            dpr = key[2]
+            pm = QPixmap(max(1, round(key[0] * dpr)), max(1, round(key[1] * dpr)))
+            pm.setDevicePixelRatio(dpr)
+            q = QPainter(pm)
+            self._paint_bg(q)
+            q.end()
+            self._bg_cache, self._bg_key = pm, key
         p = QPainter(self)
+        r = ev.rect()
+        p.drawPixmap(r, pm, QRectF(r.x() * key[2], r.y() * key[2],
+                                   r.width() * key[2], r.height() * key[2]).toRect())
+        p.end()
+
+    def _paint_bg(self, p):
+        g = glass_colors()
         p.fillRect(self.rect(), QColor(COLORS["bg"]))
         w, h = self.width(), self.height()
         if w > 0 and h > 0:
@@ -1649,9 +1670,9 @@ class PlayerHost(QWidget):
                 grad.setColorAt(1, _c(col, 0))
                 p.setBrush(QBrush(grad))
                 p.drawEllipse(QPointF(cx, cy), rad, rad)
-        p.end()
 
     def refresh_theme(self):
+        self._bg_cache = None
         fam_qss = StartScreen._qss()
         self.setStyleSheet(fam_qss + library_qss() + """
         QLabel#playerName { color: %s; %s font-size: 22px; font-weight: 300; letter-spacing: 1px; }
