@@ -4875,10 +4875,10 @@ class PreviewDock(QDockWidget):
             else:
                 self.audio.set_song_pcm(self._with_lead(pcm, sr, path, audition=not chart), sr)
             self._mixer_holds = ("chart" if chart else "audition", path)
-            # 頭に助走を足したぶん、開いた直後の赤い線は**音源の頭**へ
-            # 置き直す(そうしないと助走の先頭に立って、譜面が右の外)。
+            # 開いた直後はシークバーの一番左(助走の頭)に置く(利用者の指定
+            # 2026-12-04)。以前は音源の頭(= 1小節目の直前)へ置き直していた。
             if lead > 0 and self.audio.position() <= 0:
-                self._seek_ms(self._audio_ms(0))
+                self._seek_ms(0)
         self.status_label.setText(self._silent_note or "")
         # 知らせるのは**全部済ませてから**。ミキサーへ PCM を渡す前に出すと、
         # 受け取った側が play() を呼んでも鳴らない(実際にそうなっていた)。
