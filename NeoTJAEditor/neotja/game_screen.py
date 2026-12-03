@@ -1715,6 +1715,7 @@ class _GameScreenBase:
         # 演奏モード(オート OFF)で、叩いた結果のゲージがクリアに届いた時刻。
         # (どの PlayState で採ったか, 時刻)。届いていなければ時刻は None。
         self._play_clear = (None, None)
+        self._play_join = (None, None)
         # 4体目の踊り子が出る時刻(魂ゲージが DANCER_JOIN_RATIO に届く音符の
         # 時刻)と、時刻→累計拍の対応表。どちらも set_chart が作る。
         self._dancer_join_time = None
@@ -2640,7 +2641,7 @@ class _GameScreenBase:
             if slot == DANCER_SLOT_AT_RATIO:
                 if ratio < DANCER_JOIN_RATIO:
                     continue
-                t0 = self._dancer_join_time
+                t0 = self._join_t0(now)
             elif slot == DANCER_SLOT_AT_CLEAR:
                 if ratio < GAUGE_CLEAR_RATIO:
                     continue
@@ -4208,21 +4209,35 @@ class _GameScreenBase:
         オートでは譜面から求めた時刻(_clear_time)。演奏モード(オート OFF)
         では、叩いた結果のゲージが実際にクリアに届いた瞬間を覚えて返す。
         ゲージがクリアより下へ落ちたら None(通常の背景へ戻す)。"""
+        return self._reached_t0(
+            now, "_play_clear", self._clear_time,
+            lambda g, hits: g.cleared(hits))
+
+    def _join_t0(self, now):
+        """4体目の踊り子が跳び出す起点。_clear_t0 と同じ決め方で、
+        届く境目だけが DANCER_JOIN_RATIO。"""
+        return self._reached_t0(
+            now, "_play_join", self._dancer_join_time,
+            lambda g, hits: g.ratio(hits) >= DANCER_JOIN_RATIO)
+
+    def _reached_t0(self, now, slot, auto_t0, reached):
+        """オートなら auto_t0。演奏モードでは、叩いた結果のゲージが reached に
+        なった瞬間の時刻を slot の属性に覚えて返す(届いていなければ None)。"""
         try:
             play = self.chart_preview.play_state()
         except Exception:  # noqa: BLE001
             play = None
         if play is None:
-            self._play_clear = (None, None)
-            return self._clear_time
+            setattr(self, slot, (None, None))
+            return auto_t0
         gauge = self._gauge
-        if gauge is None or not gauge.cleared(play.gauge_hits()):
-            self._play_clear = (play, None)
+        if gauge is None or not reached(gauge, play.gauge_hits()):
+            setattr(self, slot, (play, None))
             return None
-        owner, t0 = self._play_clear
+        owner, t0 = getattr(self, slot, (None, None))
         if owner is not play or t0 is None or now < t0:
             t0 = float(now)
-            self._play_clear = (play, t0)
+            setattr(self, slot, (play, t0))
         return t0
 
     @staticmethod

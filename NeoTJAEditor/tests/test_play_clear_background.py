@@ -15,6 +15,7 @@ def _screen(play):
     from neotja.game_screen import _GameScreenBase as GameScreen
     s = SimpleNamespace(_clear_time=5.0, _gauge=_Gauge(), _play_clear=(None, None),
                         chart_preview=SimpleNamespace(play_state=lambda: play[0]))
+    s._reached_t0 = lambda *a: GameScreen._reached_t0(s, *a)
     return s, (lambda now: GameScreen._clear_t0(s, now))
 
 
@@ -47,3 +48,21 @@ class PlayClearTimeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlayJoinTimeTest(unittest.TestCase):
+    """4体目の踊り子も叩いた結果のゲージで跳び出す(2026-12-04)。"""
+
+    def test_join_follows_real_gauge(self):
+        from neotja.game_screen import _GameScreenBase as G, DANCER_JOIN_RATIO
+        hits = [0]
+        play = SimpleNamespace(gauge_hits=lambda: hits[0])
+        g = SimpleNamespace(ratio=lambda h: h / 100.0)
+        s = SimpleNamespace(_dancer_join_time=2.0, _gauge=g, _play_join=(None, None),
+                            chart_preview=SimpleNamespace(play_state=lambda: play))
+        s._reached_t0 = lambda *a: G._reached_t0(s, *a)
+        t0 = lambda now: G._join_t0(s, now)
+        self.assertIsNone(t0(5.0))
+        hits[0] = int(DANCER_JOIN_RATIO * 100) + 1
+        self.assertEqual(t0(6.0), 6.0)
+        self.assertEqual(t0(7.0), 6.0)
