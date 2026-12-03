@@ -11,6 +11,7 @@ class DawCutTest(unittest.TestCase):
         from PySide6.QtTest import QTest
         with editor_session() as (win, root):
             win.config_data["master_volume"] = 0.0
+            win.config_data["daw_unlocked"] = True
             win.show()
             open_test_chart(win, root, body="1111,\n" * 4)
             d = win.preview_dock
@@ -90,6 +91,7 @@ class DawCutTest(unittest.TestCase):
         with mock.patch.object(user_dirs, "base_override", user), \
                 editor_session() as (win, root):
             win.config_data["master_volume"] = 0.0
+            win.config_data["daw_unlocked"] = True
             win.show()
             open_test_chart(win, root, body="1111,\n" * 4)
             d = win.preview_dock
@@ -130,6 +132,7 @@ class DawCutTest(unittest.TestCase):
         from PySide6.QtWidgets import QApplication
         with editor_session() as (win, root):
             win.config_data["master_volume"] = 0.0
+            win.config_data["daw_unlocked"] = True
             win.show()
             open_test_chart(win, root, body="1111,\n" * 4)
             d = win.preview_dock
@@ -182,6 +185,7 @@ class DawCutTest(unittest.TestCase):
         from PySide6.QtTest import QTest
         with editor_session() as (win, root):
             win.config_data["master_volume"] = 0.0
+            win.config_data["daw_unlocked"] = True
             win.show()
             open_test_chart(win, root, body="1111,\n" * 4)
             d = win.preview_dock
@@ -211,6 +215,7 @@ class DawCutTest(unittest.TestCase):
         from PySide6.QtTest import QTest
         with editor_session() as (win, root):
             win.config_data["master_volume"] = 0.0
+            win.config_data["daw_unlocked"] = True
             win.show()
             open_test_chart(win, root, body="1111,\n" * 4)
             d = win.preview_dock
@@ -284,6 +289,7 @@ class DawCutTest(unittest.TestCase):
         with mock.patch.object(user_dirs, "base_override", user), \
                 editor_session() as (win, root):
             win.config_data["master_volume"] = 0.0
+            win.config_data["daw_unlocked"] = True
             win.show()
             open_test_chart(win, root, body="1111,\n" * 4)
             d = win.preview_dock
@@ -326,6 +332,7 @@ class DawCutTest(unittest.TestCase):
         with mock.patch.object(user_dirs, "base_override", user), \
                 editor_session() as (win, root):
             win.config_data["master_volume"] = 0.0
+            win.config_data["daw_unlocked"] = True
             win.show()
             open_test_chart(win, root, body="1111,\n" * 4)
             d = win.preview_dock

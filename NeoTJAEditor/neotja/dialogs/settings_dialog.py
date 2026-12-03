@@ -187,6 +187,7 @@ class SettingsDialog(QDialog):
         "hit_sound_don_path", "hit_sound_ka_path", "hit_sound_use_custom",
         "audio_output_device", "wireless_offset_enabled", "wireless_offset_ms",
         "player_select_bgm", "player_select_bgm_volume", "player_play_mode", "player_unlocked",
+        "daw_unlocked",
         "preview_modes_legacy", "gpu_render", "gpu_vsync",
         "preview_max_fps",
         "nameplate_name", "nameplate_title", "nameplate_title_type",
@@ -1512,6 +1513,18 @@ class SettingsDialog(QDialog):
         form.addRow(note)
         self.player_unlock_note = note
 
+        form = self._group(outer, "DAW")
+        # ON で再生画面のモード切替に「DAWモード」が並ぶ(Player と同じく実験的)。
+        self.daw_unlock_check = QCheckBox("DAWモードを有効にする")
+        self.daw_unlock_check.setChecked(bool(cfg.get("daw_unlocked", False)))
+        form.addRow(self.daw_unlock_check)
+        note = QLabel("この機能は実装途中のモードであるため、TJA や音源等のデータが"
+                      "意図せず壊れる恐れがあります。自己責任で使用してください。")
+        note.setObjectName("dawUnlockNote")
+        note.setWordWrap(True)
+        note.setStyleSheet("color: #93a3bf; font-size: 12px; background: transparent;")
+        form.addRow(note)
+
         form = self._group(outer, "譜面プレビュー")
         self.legacy_modes_check = QCheckBox("以前のモードに戻す")
         self.legacy_modes_check.setChecked(
@@ -1653,6 +1666,7 @@ class SettingsDialog(QDialog):
         cfg["command_panel_follow"] = self.command_panel_follow_check.isChecked()
         cfg["chart_edit_tail_measure"] = self.tail_measure_check.isChecked()
         cfg["player_unlocked"] = self.player_unlock_check.isChecked()
+        cfg["daw_unlocked"] = self.daw_unlock_check.isChecked()
         cfg["gpu_render"] = self.gpu_render_check.isChecked()
         cfg["gpu_vsync"] = self.gpu_vsync_check.isChecked()
         cfg["preview_max_fps"] = int(self.max_fps_spin.value())

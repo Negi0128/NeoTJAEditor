@@ -5918,6 +5918,7 @@ class MainWindow(QMainWindow):
             self.preview_dock.refresh_theme()
             self.start_screen.refresh_theme()
             self.start_screen.set_player_locked(not self.player_unlocked())
+            self.preview_dock.apply_daw_lock()
             self.preview_dock.refresh_nameplate()
             self._sync_discord_presence()
             self.preview_dock.set_se_text_enabled(self.config_data.get("se_text_enabled", True))

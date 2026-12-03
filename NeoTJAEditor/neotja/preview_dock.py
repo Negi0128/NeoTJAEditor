@@ -4626,6 +4626,21 @@ class PreviewDock(QDockWidget):
         self.set_bottom_mode(self.MODE_EDIT)
         return True
 
+    # ---- DAW の鍵(実験的機能。環境設定「DAW」で開ける) ----
+    def daw_unlocked(self):
+        return bool(self.config_data.get("daw_unlocked", False))
+
+    def _is_daw_idx(self, idx):
+        return (idx is not None and 0 <= idx < len(self._mode_names)
+                and self._mode_names[idx] == "DAW")
+
+    def apply_daw_lock(self):
+        """環境設定で鍵を掛けたとき、DAW にいたら作譜へ戻す。"""
+        if (not self.daw_unlocked()
+                and self._is_daw_idx(self.bottom_stack.currentIndex())):
+            self.set_bottom_mode(self.MODE_EDIT if self.MODE_EDIT is not None
+                                 else self.MODE_TITLE)
+
     def cycle_bottom_mode(self):
         """通常再生→軽量→同時再生→作譜→… と循環。並びは _mode_names
         (以前のモードへ戻しているときは 通常再生/軽量/音声波形/情報)。
@@ -4641,6 +4656,8 @@ class PreviewDock(QDockWidget):
             idx = (cur + step) % n
             if idx == self.MODE_MULTI and not self.can_multi():
                 continue    # 並べる難易度が足りない。次のモードへ
+            if self._is_daw_idx(idx) and not self.daw_unlocked():
+                continue    # DAW は実験的機能。鍵が掛かっていれば飛ばす
             self.set_bottom_mode(idx)
             return
 
@@ -4683,6 +4700,8 @@ class PreviewDock(QDockWidget):
         # 支度を上から被せてしまい、ボタンは「通常再生」なのに画面だけ
         # 同時再生の形(上半分・下のページ無し)という壊れ方をしていた
         # (利用者の報告 2026-10-04: 開いた直後だとこうなる)。
+        if self._is_daw_idx(idx) and not self.daw_unlocked():
+            idx = self.MODE_EDIT if self.MODE_EDIT is not None else self.MODE_TITLE
         if idx == self.MODE_MULTI and not self.can_multi():
             # 譜面が届く前(開いた直後)は帯を作れない。**入りたかったことは
             # 覚えておき**、譜面が届いたら入り直す。黙って通常再生のままだと

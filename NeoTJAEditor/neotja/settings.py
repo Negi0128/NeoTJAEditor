@@ -27,6 +27,8 @@ _SETTINGS_KEYS = (
     "player_play_mode",
     # Player の鍵(v15.5.0 では閉じて配る。環境設定「Player（実験的）」で開ける)。
     "player_unlocked",
+    # DAW モードの鍵(実験的機能。環境設定「DAW（実験的）」で開ける)。
+    "daw_unlocked",
     # 更新で NeoTJAPlayer だけ入れ替えられなかったときの印。**次の起動で
     # 読み戻せないと意味が無い** — Editor 側は最新なので「更新の確認」は
     # 「最新です」と答えるだけで、Player を取りに行く道が無くなる。
@@ -195,6 +197,7 @@ def default_settings() -> dict:
         # オンにするとコース選択のあとに「再生／演奏」を選ぶ画面が出る。
         "player_play_mode": False,
         "player_unlocked": False,
+        "daw_unlocked": False,
         "theme": "dark",
         "font_family": "Consolas",
         "font_size": 12,
