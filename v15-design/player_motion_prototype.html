@@ -251,6 +251,7 @@ input[type=file]{display:none}
 .r3 .lb{font-size:var(--sm);color:var(--mute)}
 .r3 .sc{font:500 clamp(var(--x2),4.6vw,var(--x3))/1 Outfit;margin:var(--s1) 0 var(--s2)}
 .r3 .best{font-size:var(--sm);color:var(--mute)}
+.r3 .nb{font-style:normal;font-size:var(--xs);color:var(--bg);background:var(--sel);border-radius:var(--r1);padding:0 var(--s2);margin-left:var(--s2);font-weight:700}
 .r3 .best b{color:var(--sel);font:500 var(--md) Outfit;margin-left:var(--s2)}
 .r3 .cr{display:flex;align-items:center;gap:var(--s3);padding-left:var(--s4);border-left:1px solid var(--line);min-height:96px}
 .r3 .cr svg{width:56px;height:48px;fill:none;stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}
@@ -310,15 +311,15 @@ input[type=file]{display:none}
   <div class="layer" id="play"><canvas id="cv"></canvas><div class="hud"><div class="t" id="ptitle"></div><div class="sp"></div><div class="sc num" id="psc">0</div><button class="ib press" id="pbtn">一時停止</button></div></div>
   <div class="layer" id="pause"><div class="panel"><h3>一時停止</h3><div class="menu" id="pmenu"></div></div></div>
   <div class="layer" id="result"><div class="rside"></div><div class="rcol">
-    <div class="rhd"><div class="art" id="rart"></div><div><b id="rtitle"></b><span id="rsub"></span></div></div>
-    <div class="rpanel">
+    <div class="rhd" id="rhd"><div class="art" id="rart"></div><div><b id="rtitle"></b><span id="rsub"></span></div></div>
+    <div class="rpanel" id="rpanel">
       <div class="r1"><i class="mk" id="rmk"></i><b id="rcn"></b><span class="num" id="rlv"></span><em>オート演奏</em></div>
       <div class="r2"><div class="gh"><span>魂ゲージ</span><span>線 = クリア(80%)</span></div><div class="rbar" id="rbar"><b></b><i></i></div></div>
       <div class="r3"><div><div class="lb">スコア</div><div class="sc" id="rscore">0</div><div class="best" id="rbest"></div></div><div class="cr" id="rcrown"></div></div>
       <div class="r4" id="rj"></div>
       <div class="r5" id="rc"></div>
     </div>
-    <div class="rbtns"><button class="ghost press" id="again">もう一度プレイする</button><button class="go press" id="back">楽曲選択に戻る</button></div>
+    <div class="rbtns" id="rbtns"><button class="ghost press" id="again">もう一度プレイする</button><button class="go press" id="back">楽曲選択に戻る</button></div>
   </div></div>
   <div class="layer" id="manage"><div class="side"><h4>管理</h4><p>遊ぶ流れに出さない操作。フォルダの登録や設定はここだけ。</p><div class="menu"><button>フォルダを登録</button><button>保存済み楽曲</button><button>環境設定</button><button id="mclose">閉じる<kbd>Esc</kbd></button></div></div></div>
 </div>
@@ -522,26 +523,58 @@ function pmDo(i){$("pause").classList.remove("on");ok();if(i===0){mode="play";pl
 $("pmenu").addEventListener("click",ev=>{const b=ev.target.closest("button");if(b)pmDo(+b.dataset.i)});$("pbtn").onclick=pause;
 function crownSvg(kind){const c={silver:"#c9d3df",gold:"#f2c14e",rainbow:"url(#rb)",fail:"#93a3bf"}[kind];
  return `<svg viewBox="0 0 48 40"><defs><linearGradient id="rb" x1="0" x2="1"><stop offset="0" stop-color="#ff5a3c"/><stop offset=".35" stop-color="#f2c14e"/><stop offset=".65" stop-color="#8cc63f"/><stop offset="1" stop-color="#2fa7c9"/></linearGradient></defs><path d="M6 31L4 9l11 10 9-14 9 14 11-10-2 22z" stroke="${c}"${kind==="fail"?' stroke-dasharray="3 4"':""}/><path d="M7 36h34" stroke="${c}"/></svg>`}
+/* 結果の見せ方: 板が入る → 魂ゲージが伸びる(クリアの線で光と音)→ 良・可・不可・連打・コンボが順に数え上がる → スコア → 王冠が押される。
+   決定キー・タップで途中を飛ばして全部出す。もう一度押すとボタンが効く */
+let resT=[],resDone=true,resFin=null;
+function count(el,to,dur,snd){const t0=performance.now();let last=-1;return new Promise(res=>{(function up(){const k=Math.min(1,(performance.now()-t0)/Math.max(1,dur)),v=Math.round(to*(1-(1-k)**3));if(v!==last){el.textContent=v.toLocaleString();if(snd&&v!==last&&v%Math.max(1,Math.ceil(to/12))===0)tick();last=v}if(k<1&&!resDone)requestAnimationFrame(up);else{el.textContent=to.toLocaleString();res()}})()})}
 function showResult(){const p=playing;playing=null;mode="res";const s=p.s,Lr=$("result");
  $("rart").innerHTML=art(s);$("rtitle").textContent=s.t;$("rsub").textContent=s.sub||"";
  $("rmk").style.background=`var(${CC[crs]})`;$("rcn").textContent=CN[crs];$("rlv").textContent="★"+s.lv[crs];
  const cleared=p.g>=80,kind=p.bad===0&&p.ok===0?"rainbow":p.bad===0?"gold":cleared?"silver":"fail";
- $("rcrown").innerHTML=crownSvg(kind)+`<b>${{rainbow:"全良",gold:"フルコンボ",silver:"クリア",fail:"失敗"}[kind]}</b>`;
- $("rj").innerHTML=[["良",p.good,"j0"],["可",p.ok,"j1"],["不可",p.bad,"j2"]].map(([a,b,c])=>`<div><span class="${c}">${a}</span><b>${b}</b></div>`).join("");
- $("rc").innerHTML=[["連打数",0],["最大コンボ数",p.max]].map(([a,b])=>`<div><span>${a}</span><b>${b}</b></div>`).join("");
- const bar=$("rbar");bar.classList.toggle("ok",cleared);bar.querySelector("b").style.width="0";
- {const bk=(s.id>=0?s.id:s.t)+"/"+crs,pb=bests[bk];$("rbest").innerHTML=pb==null?"初めての記録":`自己ベスト <span class="num">${pb.toLocaleString()}</span><b>${p.score>=pb?"+":"−"}${Math.abs(p.score-pb).toLocaleString()}</b>`;if(pb==null||p.score>pb){bests[bk]=p.score;saveBests()}}
- Lr.classList.add("on");Lr.animate([{opacity:0},{opacity:1}],{duration:RM?1:400});
- [...Lr.querySelectorAll(".rhd,.r1,.r2,.r3,.r4,.r5,.rbtns")].forEach((el,i)=>el.animate([{opacity:0,transform:"translateY(16px)"},{opacity:1,transform:"none"}],{duration:RM?1:420,delay:RM?0:80+i*45,easing:"cubic-bezier(.16,1,.3,1)",fill:"backwards"}));
- $("rcrown").animate([{opacity:0,transform:"scale(.6)"},{opacity:1,transform:"scale(1.08)",offset:.7},{opacity:1,transform:"none"}],{duration:RM?1:520,delay:RM?0:1100,easing:"ease-out",fill:"backwards"});
- requestAnimationFrame(()=>requestAnimationFrame(()=>bar.querySelector("b").style.width=p.g+"%"));
- const t0=performance.now()+300,dur=RM?1:1000;(function up(){const k=Math.max(0,Math.min(1,(performance.now()-t0)/dur)),e=1-(1-k)**3;$("rscore").textContent=Math.round(p.score*e).toLocaleString();if(k<1)requestAnimationFrame(up);else if(kind!=="fail")ok()})();
- setTimeout(()=>$("back").focus({preventScroll:true}),50);hints()}
+ const J=[["良",p.good,"j0"],["可",p.ok,"j1"],["不可",p.bad,"j2"]],C=[["連打数",0],["最大コンボ数",p.max]];
+ $("rj").innerHTML=J.map(([a,b,c])=>`<div><span class="${c}">${a}</span><b>0</b></div>`).join("");
+ $("rc").innerHTML=C.map(([a])=>`<div><span>${a}</span><b>0</b></div>`).join("");
+ $("rscore").textContent="0";$("rcrown").innerHTML=crownSvg(kind)+`<b>${{rainbow:"全良",gold:"フルコンボ",silver:"クリア",fail:"失敗"}[kind]}</b>`;$("rcrown").style.visibility="hidden";
+ const bk=(s.id>=0?s.id:s.t)+"/"+crs,pb=bests[bk],nb=pb==null||p.score>pb;
+ $("rbest").innerHTML=pb==null?"初めての記録":`自己ベスト <span class="num">${pb.toLocaleString()}</span><b>${p.score>=pb?"+":"−"}${Math.abs(p.score-pb).toLocaleString()}</b>`;$("rbest").style.visibility="hidden";
+ if(nb){bests[bk]=p.score;saveBests()}
+ const bar=$("rbar"),fill=bar.querySelector("b");bar.classList.remove("ok");fill.style.transition="none";fill.style.width="0";
+ $("rbtns").style.visibility="hidden";
+ Lr.classList.add("on");resDone=false;resT.forEach(clearTimeout);resT=[];
+ Lr.animate([{opacity:0},{opacity:1}],{duration:RM?1:300});
+ $("rhd").animate([{opacity:0,transform:"translateX(-40px)"},{opacity:1,transform:"none"}],{duration:RM?1:420,easing:"cubic-bezier(.16,1,.3,1)"});
+ $("rpanel").animate([{opacity:0,transform:"translateX(-60px)"},{opacity:1,transform:"none"}],{duration:RM?1:480,delay:RM?0:80,easing:"cubic-bezier(.16,1,.3,1)",fill:"backwards"});
+ const at=(ms,fn)=>resT.push(setTimeout(()=>{if(!resDone)fn()},RM?0:ms));
+ /* 1. 魂ゲージ: 0 から伸ばす。クリアの線を越えた瞬間に光と音 */
+ at(450,()=>{const t0=performance.now(),D=900;let crossed=false;(function g(){const k=Math.min(1,(performance.now()-t0)/D),v=p.g*k;fill.style.width=v+"%";
+   if(!crossed&&v>=80){crossed=true;bar.classList.add("ok");ok();bar.animate([{boxShadow:"0 0 0 0 rgba(127,227,255,.9)"},{boxShadow:"0 0 0 8px rgba(127,227,255,0)"}],{duration:500})}
+   if(k%0.1<0.02)tick();if(k<1&&!resDone)requestAnimationFrame(g)})()});
+ /* 2. 良・可・不可 → 連打・最大コンボ を順に */
+ const jb=[...$("rj").querySelectorAll("b")],cb=[...$("rc").querySelectorAll("b")];
+ J.forEach(([,v],i)=>at(1450+i*260,()=>{count(jb[i],v,380,true);jb[i].parentNode.animate([{transform:"translateY(6px)",opacity:.4},{transform:"none",opacity:1}],{duration:260,easing:"ease-out"})}));
+ C.forEach(([,v],i)=>at(2250+i*260,()=>{count(cb[i],v,380,true);cb[i].parentNode.animate([{transform:"translateY(6px)",opacity:.4},{transform:"none",opacity:1}],{duration:260,easing:"ease-out"})}));
+ /* 3. スコア */
+ at(2850,()=>count($("rscore"),p.score,800,true));
+ /* 4. 王冠を押す → 自己ベスト → ボタン */
+ at(3750,()=>{const cr=$("rcrown");cr.style.visibility="visible";cr.animate([{opacity:0,transform:"scale(1.8)"},{opacity:1,transform:"scale(.94)",offset:.6},{transform:"none"}],{duration:420,easing:"cubic-bezier(.3,0,.2,1)"});
+   if(kind!=="fail"){don();setTimeout(ok,60)}else tick();
+   $("rpanel").animate([{transform:"translateY(0)"},{transform:"translateY(3px)"},{transform:"none"}],{duration:160,delay:250})});
+ at(4150,()=>{const b=$("rbest");b.style.visibility="visible";b.animate([{opacity:0,transform:"translateY(6px)"},{opacity:1,transform:"none"}],{duration:300});if(nb&&pb!=null){b.innerHTML+=` <em class="nb">自己ベスト更新</em>`;tick()}});
+ at(4450,finishResult);
+ resFin=()=>{/* 飛ばしたとき: 全部を最後の形に */
+   fill.style.width=p.g+"%";bar.classList.toggle("ok",cleared);jb.forEach((e,i)=>e.textContent=J[i][1].toLocaleString());cb.forEach((e,i)=>e.textContent=C[i][1].toLocaleString());
+   $("rscore").textContent=p.score.toLocaleString();$("rcrown").style.visibility="visible";$("rbest").style.visibility="visible";
+   if(nb&&pb!=null&&!$("rbest").querySelector(".nb"))$("rbest").innerHTML+=` <em class="nb">自己ベスト更新</em>`};
+ hints()}
+function finishResult(){if(resDone&&$("rbtns").style.visibility==="visible")return;resDone=true;resT.forEach(clearTimeout);resT=[];if(resFin)resFin();
+ const r=$("rbtns");r.style.visibility="visible";r.animate([{opacity:0,transform:"translateY(12px)"},{opacity:1,transform:"none"}],{duration:RM?1:300,easing:"cubic-bezier(.16,1,.3,1)"});
+ setTimeout(()=>$("back").focus({preventScroll:true}),30)}
+$("result").addEventListener("click",ev=>{if(!resDone&&!ev.target.closest("button"))finishResult()});
 /* 戻り先は楽曲選択。一覧から来たら同じ位置、開いたファイル・最近からはホーム(最近の先頭に入る) */
-function toSelect(){playing=null;["play","result","pause","intro","diff"].forEach(id=>$(id).classList.remove("on"));mode="nav";
+function toSelect(){resDone=true;resT.forEach(clearTimeout);resT=[];playing=null;["play","result","pause","intro","diff"].forEach(id=>$(id).classList.remove("on"));mode="nav";
  const ent=cur.id>=0?{id:cur.id}:{s:cur};recent=[ent,...recent.filter(r=>cur.id<0?r.s!==cur:r.id!==cur.id)].slice(0,8);
  if(from==="home"){hf=3;stack=[{v:"home"}]}render(-1)}
-$("again").onclick=()=>{$("result").classList.remove("on");ok();mode="intro";startPlay()};$("back").onclick=()=>{ok();toSelect()};
+$("again").onclick=()=>{resDone=true;resT.forEach(clearTimeout);resT=[];$("result").classList.remove("on");ok();mode="intro";startPlay()};$("back").onclick=()=>{ok();toSelect()};
 $("intro").onclick=skipIntro;
 
 /* ---- その他 ---- */
@@ -549,7 +582,7 @@ $("snd").innerHTML=SNDI(true);$("snd").onclick=()=>{snd=!snd;$("snd").innerHTML=
 $("mg").onclick=()=>{const m=$("manage");m.classList.add("on");requestAnimationFrame(()=>requestAnimationFrame(()=>m.classList.add("show")))};
 function closeMg(){const m=$("manage");m.classList.remove("show");setTimeout(()=>m.classList.remove("on"),RM?0:480)}
 $("manage").addEventListener("click",ev=>{if(ev.target.id==="manage"||ev.target.id==="mclose")closeMg()});
-function hints(){const v=top().v;const H=mode==="diff"?[["← →","難易度"],["Enter","演奏する"],["Esc","戻る"]]:mode==="search"?[["↑ ↓","選ぶ"],["Enter","その曲へ"],["Esc","閉じる"]]:mode==="nav"?(v==="home"?[["1 2 3","扉を選ぶ"],["← →","移る"],["Enter","決定"],["/","検索"]]:v==="list"?[["↑ ↓","曲"],["PgUp PgDn","速く"],["← →","前後のジャンル"],["Enter","決定"],["Esc","戻る"],["/","検索"]]:[["← → ↑ ↓","選ぶ"],["Enter","決定"],["Esc","戻る"],["/","検索"]]):[];
+function hints(){const v=top().v;const H=mode==="diff"?[["← →","難易度"],["Enter","演奏する"],["Esc","戻る"]]:mode==="search"?[["↑ ↓","選ぶ"],["Enter","その曲へ"],["Esc","閉じる"]]:mode==="res"?(resDone?[["← →","選ぶ"],["Enter","決定"],["R","もう一度"],["Esc","楽曲選択へ"]]:[["Enter","飛ばす"]]):mode==="nav"?(v==="home"?[["1 2 3","扉を選ぶ"],["← →","移る"],["Enter","決定"],["/","検索"]]:v==="list"?[["↑ ↓","曲"],["PgUp PgDn","速く"],["← →","前後のジャンル"],["Enter","決定"],["Esc","戻る"],["/","検索"]]:[["← → ↑ ↓","選ぶ"],["Enter","決定"],["Esc","戻る"],["/","検索"]]):[];
  $("hint").innerHTML=H.map(([k,t])=>`<span class="k"><kbd>${k}</kbd>${t}</span>`).join("")+`<span class="note">曲名・数・絵は試作用の見本</span>`}
 function nextGenre(d){const e=top();const g=G.findIndex(x=>x.ids===e.ids);if(g<0)return;const sim=G[g].sim,list=SIMS[sim].gi,k=list.indexOf(g)+d;if(k<0||k>=list.length)return;const gi=list[k];
  stack[stack.length-1]={v:"list",name:G[gi].n,ids:G[gi].ids,c:G[gi].c};const prev=stack[stack.length-2];if(prev&&prev.v==="genres")prev.tf=k+1;tick();render(d)}
@@ -561,7 +594,7 @@ addEventListener("keydown",e=>{const k=e.key;
  else if(mode==="intro"){if(k==="Enter"||k===" "||k==="Escape")skipIntro();else return}
  else if(mode==="play"){if(k==="Escape")pause();else return}
  else if(mode==="pause"){if(k==="ArrowDown"){pm=(pm+1)%3;tick();drawPM()}else if(k==="ArrowUp"){pm=(pm+2)%3;tick();drawPM()}else if(k==="Enter")pmDo(pm);else if(k==="Escape")pmDo(0);else if(k==="r"||k==="R")pmDo(1);else if(k==="q"||k==="Q")pmDo(2);else return}
- else if(mode==="res"){if(k==="Enter"||k==="Escape"){ok();toSelect()}else if(k==="r"||k==="R")$("again").click();else return}
+ else if(mode==="res"){if(!resDone){if(k==="Enter"||k===" "||k==="Escape")finishResult();else return}else if(k==="Enter"||k===" "){document.activeElement===$("again")?$("again").click():(ok(),toSelect())}else if(k==="Escape"){ok();toSelect()}else if(k==="ArrowLeft"){$("again").focus();tick()}else if(k==="ArrowRight"){$("back").focus();tick()}else if(k==="r"||k==="R")$("again").click();else return}
  else{const v=top().v;if(k==="/"){openSearch()}else if((k==="Escape"||k==="Backspace")&&stack.length>1)back();
   else if(v==="home"){const n=homeItems().length;if(k==="1"||k==="2"||k==="3")door(["open","lib","pl"][+k-1]);else if(k==="ArrowRight"){hf=Math.min(n-1,hf+1);tick();hfocus()}else if(k==="ArrowLeft"){hf=Math.max(0,hf-1);tick();hfocus()}else if(k==="ArrowDown"){if(hf<3){hf=3;tick();hfocus()}}else if(k==="ArrowUp"){if(hf>2){hf=0;tick();hfocus()}}else if(k==="Enter"||k===" "){const it=homeItems()[hf];it.click()}else return}
   else if(v==="list"){if(k==="ArrowDown")lfocus(L.f+1);else if(k==="ArrowUp")lfocus(L.f-1);else if(k==="PageDown")lfocus(L.f+10);else if(k==="PageUp")lfocus(L.f-10);else if(k==="Home")lfocus(0);else if(k==="End")lfocus(L.rows.length-1);else if(k==="ArrowRight")nextGenre(1);else if(k==="ArrowLeft")nextGenre(-1);else if(k==="Enter"||k===" ")openDiff(S[L.rows[L.f]],$("lart").querySelector(".tc"),"list");else return}
