@@ -1005,7 +1005,7 @@ class WaveformWidget(QWidget):
         左へ送らない。"""
         dr = self._shift_drag
         raw = self._x_to_sec(x) - self._x_to_sec(dr["x"])
-        d = self.snap_time(dr["t"] + raw) - dr["t"]
+        d = self._drag_snap(dr["t"] + raw) - dr["t"]
         if self.mips is not None:
             d = max(d, -max(0.0, self.mips.duration - 0.01))
         return round(d, 3)
@@ -1049,6 +1049,13 @@ class WaveformWidget(QWidget):
         self.rangeChanged.emit(rng)
         self.update()
 
+    #: マウス操作中に Ctrl を押している(その間はグリッドに吸い付かない)。
+    _snap_off = False
+
+    def _drag_snap(self, t: float) -> float:
+        """ドラッグ用の吸い付け。Ctrl を押している間はそのまま。"""
+        return t if self._snap_off else self.snap_time(t)
+
     def snap_time(self, t: float) -> float:
         """音声時刻 t をいちばん近いグリッドの線(拍・小節線)へ寄せる。
         線が無ければそのまま。"""
@@ -1082,6 +1089,7 @@ class WaveformWidget(QWidget):
 
     def mousePressEvent(self, event):
         self.setFocus(Qt.MouseFocusReason)
+        self._snap_off = bool(event.modifiers() & Qt.ControlModifier)
         if event.button() != Qt.LeftButton:
             return
         if self.offset_mode:
@@ -1099,7 +1107,7 @@ class WaveformWidget(QWidget):
             return
         if self._range_select:
             x = event.position().x()
-            t = self.snap_time(self._x_to_sec(x))
+            t = self._drag_snap(self._x_to_sec(x))
             if event.modifiers() & Qt.ShiftModifier:
                 # Shift+クリック: 今の範囲(無ければカーソル)からここまで広げる。
                 # そのままドラッグすれば動く側の端がついてくる。
@@ -1119,6 +1127,7 @@ class WaveformWidget(QWidget):
         self.seekRequested.emit(max(0.0, self._x_to_sec(event.position().x())))
 
     def mouseMoveEvent(self, event):
+        self._snap_off = bool(event.modifiers() & Qt.ControlModifier)
         if not (event.buttons() & Qt.LeftButton):
             if self._range_select and not self.offset_mode and not self._shift_mode:
                 edge = self._range_edge_at(event.position().x()) is not None
@@ -1143,7 +1152,7 @@ class WaveformWidget(QWidget):
                 return
             dr["moved"] = True
             self.set_selection_range(
-                (dr["t"], self.snap_time(self._x_to_sec(x))), anchor=dr["t"])
+                (dr["t"], self._drag_snap(self._x_to_sec(x))), anchor=dr["t"])
             return
         if self._dragging:
             self.seekRequested.emit(max(0.0, self._x_to_sec(event.position().x())))

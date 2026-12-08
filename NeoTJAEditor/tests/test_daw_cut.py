@@ -540,6 +540,51 @@ class DawCutTest(unittest.TestCase):
             self.assertEqual(d._daw_pcm.shape[0], n0 + int(round(shift * sr)))
 
     @real_qt_test
+    def test_ctrl_drag_ignores_snap(self):
+        """ドラッグ中に Ctrl を押している間はグリッドに吸い付かない。"""
+        from PySide6.QtCore import QEvent, QPointF, Qt
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication
+        with editor_session() as (win, root):
+            win.config_data["master_volume"] = 0.0
+            win.config_data["daw_unlocked"] = True
+            win.show()
+            open_test_chart(win, root, body="1111,\n" * 4)
+            d = win.preview_dock
+            d.set_bottom_mode(d.MODE_WAVE)
+            for _ in range(100):
+                if d._daw_pcm is not None:
+                    break
+                QTest.qWait(30)
+            page = d.daw_page
+            wave = page.wave
+            lead = wave._wave_lead
+            page._zoom_all()
+            QTest.qWait(50)
+            self.assertTrue(page.chk_snap.isChecked())
+            y = wave.height() / 3
+            xs = lambda t: wave._sec_to_x(lead + t)
+
+            def drag(t0, t1, mods):
+                for typ, t, btn in ((QEvent.MouseButtonPress, t0, Qt.LeftButton),
+                                    (QEvent.MouseMove, t1, Qt.LeftButton),
+                                    (QEvent.MouseButtonRelease, t1, Qt.NoButton)):
+                    pt = QPointF(xs(t), y)
+                    QApplication.sendEvent(wave, QMouseEvent(
+                        typ, pt, pt, Qt.LeftButton, btn, mods))
+                return tuple(v - lead for v in wave.selection_range())
+
+            a, b = drag(1.1, 2.4, Qt.NoModifier)
+            self.assertAlmostEqual(a, 1.0, places=6)
+            self.assertAlmostEqual(b, 2.5, places=6)
+            wave.set_selection_range(None)
+            a, b = drag(1.1, 2.4, Qt.ControlModifier)
+            self.assertAlmostEqual(a, 1.1, delta=0.05)
+            self.assertAlmostEqual(b, 2.4, delta=0.05)
+            self.assertGreater(abs(b - 2.5), 0.02)
+
+    @real_qt_test
     def test_keys(self):
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
