@@ -274,6 +274,54 @@ class DawCutTest(unittest.TestCase):
             self.assertAlmostEqual(pos(), 3.5, delta=0.02)
 
     @real_qt_test
+    def test_shift_extends_selection(self):
+        """Shift+← / → は範囲の動く側の端を 1/4 ずつ送る。Shift+クリックは
+        今の範囲を押した所まで広げる(起点は変えない)。"""
+        from PySide6.QtCore import Qt, QPoint
+        from PySide6.QtTest import QTest
+        with editor_session() as (win, root):
+            win.config_data["master_volume"] = 0.0
+            win.config_data["daw_unlocked"] = True
+            win.show()
+            open_test_chart(win, root, body="1111,\n" * 4)
+            d = win.preview_dock
+            d.set_bottom_mode(d.MODE_WAVE)
+            for _ in range(100):
+                if d._daw_pcm is not None:
+                    break
+                QTest.qWait(30)
+            wave = d.daw_page.wave
+            lead = wave._wave_lead
+            rel = lambda: tuple(round(v - lead, 2) for v in wave.selection_range())
+            wave.setFocus()
+            d._seek_padded(lead + 1.0)
+            for _ in range(30):
+                QTest.qWait(20)
+                if abs(wave.position_sec - lead - 1.0) < 0.01:
+                    break
+            QTest.keyClick(wave, Qt.Key_Right, Qt.ShiftModifier)
+            QTest.keyClick(wave, Qt.Key_Right, Qt.ShiftModifier)
+            self.assertEqual(rel(), (1.0, 2.0))
+            QTest.keyClick(wave, Qt.Key_Left, Qt.ShiftModifier)
+            self.assertEqual(rel(), (1.0, 1.5))
+            # 起点の左へ越えると、反対側へ伸びる。
+            for _ in range(3):
+                QTest.keyClick(wave, Qt.Key_Left, Qt.ShiftModifier)
+            self.assertEqual(rel(), (0.0, 1.0))
+            # Shift+クリック: 起点(1.0)はそのまま、押した所(3.0)まで。
+            x = wave._sec_to_x(lead + 3.0)
+            QTest.mouseClick(wave, Qt.LeftButton, Qt.ShiftModifier,
+                             QPoint(x, wave.height() // 3))
+            self.assertEqual(rel(), (1.0, 3.0))
+            # 続けて Shift+→ は右端(3.0)を動かす。
+            QTest.keyClick(wave, Qt.Key_Right, Qt.ShiftModifier)
+            self.assertEqual(rel(), (1.0, 3.5))
+            # Shift なしのクリックは今まで通り範囲を消す。
+            QTest.mouseClick(wave, Qt.LeftButton, Qt.NoModifier,
+                             QPoint(x, wave.height() // 3))
+            self.assertIsNone(wave.selection_range())
+
+    @real_qt_test
     def test_keys(self):
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest

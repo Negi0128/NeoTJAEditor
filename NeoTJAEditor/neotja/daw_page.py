@@ -341,6 +341,11 @@ class DawPage(QWidget):
                     Qt.Key_V: "paste"}.get(key)
         if mods == ctrl | Qt.ShiftModifier and key == Qt.Key_Z:
             return "redo"
+        if mods == Qt.ShiftModifier and not self.wave.offset_mode:
+            if key == Qt.Key_Left:
+                return "sel_prev"
+            if key == Qt.Key_Right:
+                return "sel_next"
         return None
 
     def eventFilter(self, obj, e):
@@ -361,6 +366,8 @@ class DawPage(QWidget):
             self._on_play()
         elif act in ("prev", "next"):
             self.step_cursor(1 if act == "next" else -1)
+        elif act in ("sel_prev", "sel_next"):
+            self.step_selection(1 if act == "sel_next" else -1)
         elif act == "clear":
             self.wave.set_selection_range(None)
         elif act == "all":
@@ -439,6 +446,19 @@ class DawPage(QWidget):
         dest = max(lo, min(dest, hi))
         self._seek_sec(max(0.0, dest - w._wave_lead))
         self._on_wave_seek(dest)
+
+    def step_selection(self, direction):
+        """範囲の動く側の端をグリッド1つぶん送る(範囲が無ければカーソルから)。"""
+        w = self.wave
+        rng = w.selection_range()
+        if rng is None:
+            moving = w.position_sec
+        else:
+            a = w.selection_anchor()
+            moving = rng[1] if abs(a - rng[0]) < 1e-9 else rng[0]
+        dest = self.grid_step_target(moving, direction)
+        lo, hi = w._wave_lead, w._wave_lead + (w.mips.duration if w.mips else 0.0)
+        w.extend_selection_to(max(lo, min(dest, hi)))
 
     def _on_range_tool(self, name):
         """選んだ範囲に道具を使う(範囲は助走を引いた音源の秒で渡す)。"""

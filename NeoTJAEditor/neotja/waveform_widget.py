@@ -115,6 +115,8 @@ class WaveformWidget(QWidget):
         self._range_select = False
         self._sel_range = None
         self._range_drag = None
+        # 範囲の動かない側の端(Shift で広げるときの起点)。
+        self._sel_anchor = None
         # DAW の「移動」: ドラッグ中だけ波形をずらして描く秒数。
         self._shift_mode = False
         self._shift_drag = None
@@ -1000,7 +1002,25 @@ class WaveformWidget(QWidget):
     def selection_range(self):
         return self._sel_range
 
-    def set_selection_range(self, rng):
+    def selection_anchor(self):
+        """範囲の動かない側の端。分からなければ左端。範囲が無ければ None。"""
+        rng = self._sel_range
+        if rng is None:
+            return None
+        a = self._sel_anchor
+        if a is not None and (abs(a - rng[0]) < 1e-9 or abs(a - rng[1]) < 1e-9):
+            return a
+        return rng[0]
+
+    def extend_selection_to(self, t: float):
+        """範囲を起点から t まで広げる(縮める)。範囲が無ければカーソルが起点。"""
+        a = self.selection_anchor()
+        if a is None:
+            a = self.position_sec
+        self.set_selection_range((a, t), anchor=a)
+
+    def set_selection_range(self, rng, anchor=None):
+        self._sel_anchor = None if rng is None else anchor
         rng = None if rng is None else (min(rng), max(rng))
         if rng is not None and rng[1] - rng[0] <= 1e-9:
             rng = None
@@ -1054,8 +1074,16 @@ class WaveformWidget(QWidget):
             return
         if self._range_select:
             x = event.position().x()
-            self._range_drag = {"x": x, "t": self.snap_time(self._x_to_sec(x)),
-                                "moved": False}
+            t = self.snap_time(self._x_to_sec(x))
+            if event.modifiers() & Qt.ShiftModifier:
+                # Shift+クリック: 今の範囲(無ければカーソル)からここまで広げる。
+                # そのままドラッグすれば動く側の端がついてくる。
+                self.extend_selection_to(t)
+                a = self.selection_anchor()
+                self._range_drag = {"x": x, "t": self.position_sec if a is None else a,
+                                    "moved": True}
+                return
+            self._range_drag = {"x": x, "t": t, "moved": False}
             return
         self._dragging = True
         self.seekRequested.emit(max(0.0, self._x_to_sec(event.position().x())))
@@ -1082,7 +1110,7 @@ class WaveformWidget(QWidget):
                 return
             dr["moved"] = True
             self.set_selection_range(
-                (dr["t"], self.snap_time(self._x_to_sec(x))))
+                (dr["t"], self.snap_time(self._x_to_sec(x))), anchor=dr["t"])
             return
         if self._dragging:
             self.seekRequested.emit(max(0.0, self._x_to_sec(event.position().x())))
