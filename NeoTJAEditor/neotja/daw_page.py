@@ -158,7 +158,7 @@ class DawPage(QWidget):
         self.btn_home = tb("|◀", "曲の頭へ", lambda: self._seek_sec(0.0))
         self.btn_end = tb("▶|", "曲の終わりへ", self._seek_end)
         bar.addSpacing(10)
-        self.btn_move = tb("移動", "ドラッグで音源そのものを左右にずらす(譜面は動かさない)",
+        self.btn_move = tb("移動", "ドラッグで音源そのものを左右にずらす(譜面は動かさない)。Alt+ドラッグでも同じ",
                            self._on_move_mode, enabled=False)
         self.btn_move.setCheckable(True)
         bar.addSpacing(10)
@@ -533,6 +533,7 @@ class DawPage(QWidget):
 
     def _sync_tools(self):
         self.btn_move.setEnabled(self._editable)
+        self.wave.set_alt_shift(self._editable)
         self.btn_paste.setEnabled(self._editable and self._can_paste)
         if not self._editable and self.btn_move.isChecked():
             self.btn_move.setChecked(False)

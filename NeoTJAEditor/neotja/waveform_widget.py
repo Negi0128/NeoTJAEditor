@@ -119,6 +119,8 @@ class WaveformWidget(QWidget):
         self._sel_anchor = None
         # DAW の「移動」: ドラッグ中だけ波形をずらして描く秒数。
         self._shift_mode = False
+        # 範囲選択のまま Alt+ドラッグで「移動」してよいか(DAW が編集できるとき)。
+        self._alt_shift = False
         self._shift_drag = None
         self._clip_shift = 0.0
         # 吸い付く先。"beat"=拍の線 / "bar"=小節線 / None=吸い付かない。
@@ -993,6 +995,10 @@ class WaveformWidget(QWidget):
         self.setCursor(Qt.SizeHorCursor if on else Qt.ArrowCursor)
         self.update()
 
+    def set_alt_shift(self, on: bool):
+        """Alt+ドラッグで「移動」を使えるようにする。"""
+        self._alt_shift = bool(on)
+
     def _shift_amount(self, x):
         """押した所から x までのずらし量(秒)。スナップが有れば、つかんだ
         音の位置がグリッドの線に乗るように寄せる。音が全部消えるほどは
@@ -1081,9 +1087,15 @@ class WaveformWidget(QWidget):
         if self.offset_mode:
             self.begin_offset_drag(event.position().x())
             return
-        if self._shift_mode:
+        alt = (self._range_select and self._alt_shift
+               and bool(event.modifiers() & Qt.AltModifier))
+        if self._shift_mode or alt:
             x = event.position().x()
-            self._shift_drag = {"x": x, "t": self._x_to_sec(x), "moved": False}
+            self._shift_drag = {"x": x, "t": self._x_to_sec(x), "moved": False,
+                                "alt": alt}
+            if alt:
+                self.set_selection_range(None)
+                self.setCursor(Qt.SizeHorCursor)
             return
         if self._range_select:
             x = event.position().x()
@@ -1142,6 +1154,8 @@ class WaveformWidget(QWidget):
         sd, self._shift_drag = self._shift_drag, None
         if sd is not None:
             d, self._clip_shift = self._clip_shift, 0.0
+            if sd.get("alt") and not self._shift_mode:
+                self.setCursor(Qt.ArrowCursor)
             if not sd["moved"]:
                 self.seekRequested.emit(max(0.0, self._x_to_sec(event.position().x())))
             elif abs(d) > 1e-9:
