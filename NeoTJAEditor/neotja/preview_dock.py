@@ -2923,18 +2923,42 @@ class PreviewDock(QDockWidget):
         return (i0, i1) if i1 > i0 else None
 
     def _daw_push_undo(self):
-        self._daw_undo.append((self._daw_pcm, float(self.spin_offset.value())))
+        self._daw_undo.append((self._daw_pcm, float(self.spin_offset.value()))
+                              + self._daw_view_state())
         del self._daw_undo[:-self.DAW_UNDO_MAX]
         self._daw_redo = []
+
+    def _daw_view_state(self):
+        """今の選択範囲とカーソル(助走を引いた音源の秒)。元に戻すときに
+        いっしょに戻す。"""
+        lead = self._pcm_lead_sec
+        page = self.daw_page
+        if page is None:
+            return None, None
+        rng = page.wave.selection_range()
+        sel = None if rng is None else (rng[0] - lead, rng[1] - lead)
+        return sel, page.wave.position_sec - lead
+
+    def _daw_restore_view(self, sel, cur):
+        page = self.daw_page
+        if page is None:
+            return
+        lead = self._pcm_lead_sec
+        page.wave.set_selection_range(
+            None if sel is None else (sel[0] + lead, sel[1] + lead))
+        if cur is not None and not self.audio.is_playing():
+            self._seek_padded(max(0.0, cur) + lead)
 
     def _daw_step(self, src, dst):
         if not src:
             return
-        dst.append((self._daw_pcm, float(self.spin_offset.value())))
-        pcm, off = src.pop()
+        dst.append((self._daw_pcm, float(self.spin_offset.value()))
+                   + self._daw_view_state())
+        pcm, off, sel, cur = src.pop()
         self._daw_apply(pcm)
         if abs(off - float(self.spin_offset.value())) > 1e-9:
             self.spin_offset.setValue(off)
+        self._daw_restore_view(sel, cur)
 
     def _daw_apply(self, pcm):
         """切り貼りした PCM を波形とミキサーへ入れ直す(位置はそのまま)。"""

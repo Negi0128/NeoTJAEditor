@@ -597,6 +597,48 @@ class DawCutTest(unittest.TestCase):
             self.assertGreater(abs(b - 2.5), 0.02)
 
     @real_qt_test
+    def test_undo_restores_selection_and_cursor(self):
+        """元に戻すと、音といっしょに選んでいた範囲とカーソルも戻る。"""
+        from PySide6.QtTest import QTest
+        with editor_session() as (win, root):
+            win.config_data["master_volume"] = 0.0
+            win.config_data["daw_unlocked"] = True
+            win.show()
+            open_test_chart(win, root, body="1111,\n" * 4)
+            d = win.preview_dock
+            d.set_bottom_mode(d.MODE_WAVE)
+            for _ in range(100):
+                if d._daw_pcm is not None:
+                    break
+                QTest.qWait(30)
+            page = d.daw_page
+            wave = page.wave
+            lead = wave._wave_lead
+
+            def wait_pos(want):
+                for _ in range(30):
+                    QTest.qWait(20)
+                    if abs(wave.position_sec - want) < 0.02:
+                        break
+                return wave.position_sec
+
+            d._seek_padded(lead + 5.0)
+            wait_pos(lead + 5.0)
+            wave.set_selection_range((lead + 2.0, lead + 3.0))
+            page._on_range_tool("cut")
+            self.assertIsNone(wave.selection_range())
+            self.assertAlmostEqual(wait_pos(lead + 1.0), lead + 1.0, delta=0.02)
+            d._daw_edit("undo")
+            rng = wave.selection_range()
+            self.assertAlmostEqual(rng[0], lead + 2.0, places=6)
+            self.assertAlmostEqual(rng[1], lead + 3.0, places=6)
+            self.assertAlmostEqual(wait_pos(lead + 5.0), lead + 5.0, delta=0.02)
+            # やり直すと、削ったあとの状態(範囲なし・つなぎ目の手前)へ。
+            d._daw_edit("redo")
+            self.assertIsNone(wave.selection_range())
+            self.assertAlmostEqual(wait_pos(lead + 1.0), lead + 1.0, delta=0.02)
+
+    @real_qt_test
     def test_keys(self):
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
