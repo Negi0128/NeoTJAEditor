@@ -152,7 +152,7 @@ class DawPage(QWidget):
             bar.addWidget(b)
             return b
 
-        self.btn_play = tb("▶", "再生 / 一時停止 (Space)。範囲を選んでいればそこだけ",
+        self.btn_play = tb("▶", "再生 / 一時停止 (Space)。範囲を選んでいればそこだけ。L でくり返し",
                            self._on_play)
         self.btn_stop = tb("■", "停止", stop)
         self.btn_home = tb("|◀", "曲の頭へ", lambda: self._seek_sec(0.0))
@@ -326,6 +326,8 @@ class DawPage(QWidget):
         if mods == Qt.NoModifier:
             if key == Qt.Key_Space:
                 return "play"
+            if key == Qt.Key_L:
+                return "loop"
             if key == Qt.Key_Left and not self.wave.offset_mode:
                 return "prev"
             if key == Qt.Key_Right and not self.wave.offset_mode:
@@ -377,6 +379,8 @@ class DawPage(QWidget):
     def _run_key(self, act):
         if act == "play":
             self._on_play()
+        elif act == "loop":
+            self._on_play(loop=True)
         elif act in ("prev", "next"):
             self.step_cursor(1 if act == "next" else -1)
         elif act in ("sel_prev", "sel_next"):
@@ -605,9 +609,16 @@ class DawPage(QWidget):
     def _playing(self):
         return bool(self._is_playing()) if self._is_playing is not None else False
 
-    def _on_play(self):
+    #: L で鳴らしたとき、範囲の頭(波形の時刻)。終わりまで来たらここへ戻って続ける。
+    _play_loop = None
+    #: ループで頭へ戻した時刻。戻した直後は位置がまだ古いので、少し待つ。
+    _loop_jump_at = 0.0
+
+    def _on_play(self, loop=False):
         """▶ / Space。止まっていれば鳴らす(範囲を選んでいれば範囲だけ)。
-        鳴っていれば止めて、始めた位置へ戻す。"""
+        鳴っていれば止めて、始めた位置へ戻す。loop(L キー)なら範囲を
+        くり返す。"""
+        self._play_loop = None
         if self._playing():
             self._play_until = None
             back = self._play_from
@@ -622,6 +633,8 @@ class DawPage(QWidget):
             self._seek_sec(max(0.0, rng[0] - self.wave._wave_lead))
             self._play_until = rng[1]
             start = rng[0]
+            if loop:
+                self._play_loop = rng[0]
         else:
             start = self.wave.position_sec
         if self._is_playing is not None:
@@ -647,6 +660,13 @@ class DawPage(QWidget):
             return
         until = self._play_until
         if until is not None and self.wave.position_sec >= until:
+            import time
+            if self._play_loop is not None:
+                # ループ: 範囲の頭へ戻って鳴らし続ける。
+                if time.monotonic() - self._loop_jump_at > 0.15:
+                    self._loop_jump_at = time.monotonic()
+                    self._seek_sec(max(0.0, self._play_loop - self.wave._wave_lead))
+                return
             # 範囲の終わりまで鳴らした: 止めて範囲の頭へ戻す。
             self._on_play()
 

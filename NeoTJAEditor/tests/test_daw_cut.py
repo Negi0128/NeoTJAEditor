@@ -194,6 +194,51 @@ class DawCutTest(unittest.TestCase):
             self.assertAlmostEqual(wave.position_sec, lead + 2.0, delta=0.05)
 
     @real_qt_test
+    def test_loop_selection(self):
+        """L: 範囲をくり返し鳴らす。Space で止めると範囲の頭へ戻る。"""
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        with editor_session() as (win, root):
+            win.config_data["master_volume"] = 0.0
+            win.config_data["daw_unlocked"] = True
+            win.show()
+            open_test_chart(win, root, body="1111,\n" * 4)
+            d = win.preview_dock
+            d.set_bottom_mode(d.MODE_WAVE)
+            for _ in range(100):
+                if d._daw_pcm is not None:
+                    break
+                QTest.qWait(30)
+            wave = d.daw_page.wave
+            lead = wave._wave_lead
+            wave.set_selection_range((lead + 2.0, lead + 2.5))
+            wave.setFocus()
+            QTest.keyClick(wave, Qt.Key_L)
+            # 範囲(0.5 秒)の3周ぶん待っても鳴り続け、範囲の中にいる。
+            seen_wrap, last = False, None
+            for _ in range(50):
+                QTest.qWait(30)
+                p = wave.position_sec
+                if last is not None and p < last - 0.2:
+                    seen_wrap = True
+                last = p
+            self.assertTrue(d.audio.is_playing())
+            self.assertTrue(seen_wrap)
+            self.assertGreaterEqual(wave.position_sec, lead + 2.0 - 0.05)
+            self.assertLess(wave.position_sec, lead + 2.5 + 0.15)
+            QTest.keyClick(wave, Qt.Key_Space)
+            QTest.qWait(150)
+            self.assertFalse(d.audio.is_playing())
+            self.assertAlmostEqual(wave.position_sec, lead + 2.0, delta=0.05)
+            # 次の Space はふつうの範囲再生(終わりで止まる)。
+            QTest.keyClick(wave, Qt.Key_Space)
+            for _ in range(60):
+                QTest.qWait(30)
+                if not d.audio.is_playing():
+                    break
+            self.assertFalse(d.audio.is_playing())
+
+    @real_qt_test
     def test_space_stop_returns_to_start(self):
         """Space で止めると、再生を始めた位置へ戻る(Audacity・REAPER と同じ)。"""
         from PySide6.QtCore import Qt
