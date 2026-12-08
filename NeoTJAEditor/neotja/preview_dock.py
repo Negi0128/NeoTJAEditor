@@ -2827,8 +2827,21 @@ class PreviewDock(QDockWidget):
             self.spin_offset.setValue(round(off + overlap, 3))
         if self.daw_page is not None:
             self.daw_page.wave.set_selection_range(None)
-        self._seek_padded(cut_a + self._pcm_lead_sec)
+        self._seek_padded(self._daw_preroll(cut_a))
         return True
+
+    #: 削ったあとカーソルを置く、つなぎ目の手前の拍数(Space ですぐ聴ける)。
+    DAW_PREROLL_BEATS = 2
+
+    def _daw_preroll(self, seam):
+        """つなぎ目 seam(音源の秒)の数拍手前を、助走込みの秒で返す。
+        音源の頭より前には出ない。"""
+        lead = self._pcm_lead_sec
+        bpm = None
+        if self.daw_page is not None:
+            bpm, _m = self.daw_page._bpm_meter_at(seam + lead)
+        beat = 60.0 / bpm if bpm and bpm > 0 else 0.5
+        return lead + max(0.0, seam - self.DAW_PREROLL_BEATS * beat)
 
     def daw_shift(self, sec):
         """音源そのものを sec 秒ずらす(+ で後ろ = 頭に無音を足す、

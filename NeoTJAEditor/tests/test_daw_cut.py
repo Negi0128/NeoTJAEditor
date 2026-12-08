@@ -26,6 +26,15 @@ class DawCutTest(unittest.TestCase):
             self.assertTrue(d.daw_cut(2.0, 3.0))
             self.assertEqual(d._daw_pcm.shape[0], n0 - sr)
             self.assertAlmostEqual(d.spin_offset.value(), 0.0)
+            # カーソルはつなぎ目(2秒)の2拍手前 = BPM120 で 1 秒。
+            wave = d.daw_page.wave
+            for _ in range(30):
+                QTest.qWait(20)
+                if abs(wave.position_sec - wave._wave_lead - 1.0) < 0.02:
+                    break
+            self.assertAlmostEqual(wave.position_sec - wave._wave_lead, 1.0, delta=0.02)
+            # 頭に近いつなぎ目は、音源の頭で止まる。
+            self.assertAlmostEqual(d._daw_preroll(0.3), d._pcm_lead_sec)
             # 譜面が 1 秒目から始まるとき、頭の 0〜0.5 秒を削ると OFFSET が 0.5 進む。
             d.spin_offset.setValue(-1.0)
             self.assertTrue(d.daw_cut(0.0, 0.5))
