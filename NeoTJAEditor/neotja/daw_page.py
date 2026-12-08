@@ -334,6 +334,10 @@ class DawPage(QWidget):
                 return "cut"
             if key == Qt.Key_Escape and self.wave.selection_range() is not None:
                 return "clear"
+            if key == Qt.Key_Home:
+                return "home"
+            if key == Qt.Key_End:
+                return "end"
             return None
         if mods == ctrl:
             return {Qt.Key_Z: "undo", Qt.Key_Y: "redo", Qt.Key_S: "save",
@@ -346,11 +350,20 @@ class DawPage(QWidget):
                 return "sel_prev"
             if key == Qt.Key_Right:
                 return "sel_next"
+            if key == Qt.Key_Home:
+                return "sel_home"
+            if key == Qt.Key_End:
+                return "sel_end"
         return None
 
     def eventFilter(self, obj, e):
         if obj is getattr(self, "sld_gain", None) and e.type() == QEvent.MouseButtonDblClick:
             self.sld_gain.setValue(0)
+            return True
+        if obj is self.wave and e.type() == QEvent.ContextMenu:
+            menu = self.build_context_menu(e.pos().x())
+            menu.exec(e.globalPos())
+            menu.deleteLater()
             return True
         if obj is self.wave and e.type() in (QEvent.ShortcutOverride, QEvent.KeyPress):
             act = self._key_action(e)
@@ -368,6 +381,14 @@ class DawPage(QWidget):
             self.step_cursor(1 if act == "next" else -1)
         elif act in ("sel_prev", "sel_next"):
             self.step_selection(1 if act == "sel_next" else -1)
+        elif act in ("home", "end"):
+            lo, hi = self._wave_bounds()
+            dest = lo if act == "home" else hi
+            self._seek_sec(max(0.0, dest - self.wave._wave_lead))
+            self._on_wave_seek(dest)
+        elif act in ("sel_home", "sel_end"):
+            lo, hi = self._wave_bounds()
+            self.wave.extend_selection_to(lo if act == "sel_home" else hi)
         elif act == "clear":
             self.wave.set_selection_range(None)
         elif act == "all":
@@ -446,6 +467,34 @@ class DawPage(QWidget):
         dest = max(lo, min(dest, hi))
         self._seek_sec(max(0.0, dest - w._wave_lead))
         self._on_wave_seek(dest)
+
+    def _wave_bounds(self):
+        """波形の頭と終わり(助走込みの秒)。"""
+        w = self.wave
+        lo = w._wave_lead
+        return lo, lo + (w.mips.duration if w.mips else 0.0)
+
+    def build_context_menu(self, x):
+        """右クリックのメニュー。範囲の外で押したら、先にカーソルをそこへ送る
+        (貼り付けがそこに入る)。"""
+        from PySide6.QtWidgets import QMenu
+        w = self.wave
+        rng = w.selection_range()
+        t = w._x_to_sec(x)
+        if rng is None or not (rng[0] <= t <= rng[1]):
+            if rng is not None:
+                w.set_selection_range(None)
+            lo, hi = self._wave_bounds()
+            t = max(lo, min(t, hi))
+            self._seek_sec(max(0.0, t - w._wave_lead))
+            self._on_wave_seek(t)
+        menu = QMenu(self)
+        for label, act, btn in (("削除", "cut", self.btn_cut),
+                                ("コピー", "copy", self.btn_copy),
+                                ("貼り付け", "paste", self.btn_paste)):
+            a = menu.addAction(label, lambda act=act: self._run_key(act))
+            a.setEnabled(btn.isEnabled())
+        return menu
 
     def step_selection(self, direction):
         """範囲の動く側の端をグリッド1つぶん送る(範囲が無ければカーソルから)。"""

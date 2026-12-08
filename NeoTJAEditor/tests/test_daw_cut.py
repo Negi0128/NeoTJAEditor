@@ -371,6 +371,74 @@ class DawCutTest(unittest.TestCase):
             self.assertEqual(wave.cursor().shape(), Qt.ArrowCursor)
 
     @real_qt_test
+    def test_home_end_and_context_menu(self):
+        """Home / End で頭と終わりへ。Shift 付きは範囲をそこまで広げる。
+        右クリックは 削除・コピー・貼り付け。範囲の外なら先にカーソルを送る。"""
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        with editor_session() as (win, root):
+            win.config_data["master_volume"] = 0.0
+            win.config_data["daw_unlocked"] = True
+            win.show()
+            open_test_chart(win, root, body="1111,\n" * 4)
+            d = win.preview_dock
+            d.set_bottom_mode(d.MODE_WAVE)
+            for _ in range(100):
+                if d._daw_pcm is not None:
+                    break
+                QTest.qWait(30)
+            page = d.daw_page
+            wave = page.wave
+            lead = wave._wave_lead
+            dur = wave.mips.duration
+            wave.setFocus()
+
+            def wait_pos(want):
+                for _ in range(30):
+                    QTest.qWait(20)
+                    if abs(wave.position_sec - want) < 0.02:
+                        break
+                return wave.position_sec
+
+            QTest.keyClick(wave, Qt.Key_End)
+            self.assertAlmostEqual(wait_pos(lead + dur), lead + dur, delta=0.02)
+            QTest.keyClick(wave, Qt.Key_Home)
+            self.assertAlmostEqual(wait_pos(lead), lead, delta=0.02)
+            d._seek_padded(lead + 1.0)
+            wait_pos(lead + 1.0)
+            QTest.keyClick(wave, Qt.Key_End, Qt.ShiftModifier)
+            rng = wave.selection_range()
+            self.assertAlmostEqual(rng[0], lead + 1.0, delta=0.02)
+            self.assertAlmostEqual(rng[1], lead + dur, places=6)
+            QTest.keyClick(wave, Qt.Key_Home, Qt.ShiftModifier)
+            rng = wave.selection_range()
+            self.assertAlmostEqual(rng[0], lead, places=6)
+            self.assertAlmostEqual(rng[1], lead + 1.0, delta=0.02)
+
+            # 範囲の中で右クリック: 範囲は残り、削除・コピーが使える。
+            wave.set_selection_range((lead + 1.0, lead + 2.0))
+            menu = page.build_context_menu(wave._sec_to_x(lead + 1.5))
+            acts = {a.text(): a for a in menu.actions()}
+            self.assertEqual(list(acts), ["削除", "コピー", "貼り付け"])
+            self.assertTrue(acts["削除"].isEnabled())
+            self.assertFalse(acts["貼り付け"].isEnabled())
+            acts["コピー"].trigger()
+            menu.deleteLater()
+            self.assertIsNotNone(wave.selection_range())
+            # 範囲の外で右クリック: 範囲が消え、カーソルがそこへ。貼り付けが使える。
+            menu = page.build_context_menu(wave._sec_to_x(lead + 3.0))
+            acts = {a.text(): a for a in menu.actions()}
+            self.assertIsNone(wave.selection_range())
+            self.assertAlmostEqual(wait_pos(lead + 3.0), lead + 3.0, delta=0.05)
+            self.assertFalse(acts["削除"].isEnabled())
+            self.assertTrue(acts["貼り付け"].isEnabled())
+            n0 = d._daw_pcm.shape[0]
+            acts["貼り付け"].trigger()
+            QTest.qWait(50)
+            menu.deleteLater()
+            self.assertEqual(d._daw_pcm.shape[0], n0 + round(1.0 * d._daw_sr))
+
+    @real_qt_test
     def test_keys(self):
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
