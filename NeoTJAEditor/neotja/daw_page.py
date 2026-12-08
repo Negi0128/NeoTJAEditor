@@ -261,6 +261,7 @@ class DawPage(QWidget):
         wave.set_range_select(True)
         wave.rangeChanged.connect(lambda _r: self._sync_tools())
         wave.clipShifted.connect(lambda d: self._edit("shift", d))
+        wave.seekRequested.connect(self._on_wave_seek)
         wave.installEventFilter(self)
         self._apply_snap()
         # 定規・目盛り・BPM と拍子は波形の動きに付いていく(見えている間だけ)。
@@ -437,6 +438,7 @@ class DawPage(QWidget):
         lo, hi = w._wave_lead, w._wave_lead + (w.mips.duration if w.mips else 0.0)
         dest = max(lo, min(dest, hi))
         self._seek_sec(max(0.0, dest - w._wave_lead))
+        self._on_wave_seek(dest)
 
     def _on_range_tool(self, name):
         """選んだ範囲に道具を使う(範囲は助走を引いた音源の秒で渡す)。"""
@@ -521,25 +523,62 @@ class DawPage(QWidget):
                 meter = mc
         return bpm, meter
 
+    #: 再生を始めた位置(波形の時刻)。Space で止めたらここへ戻る。
+    #: Audacity・REAPER と同じく「聞く→直す→聞き直す」を1手で回すため
+    #: (2026-12-08)。止まっているときは None。
+    _play_from = None
+    #: _play_from を立てた時刻。始めた直後はまだ鳴っていないことがあるので、
+    #: しばらくは「止まった」と見なさない。
+    _play_started_at = 0.0
+    PLAY_START_GRACE_SEC = 0.5
+
+    def _playing(self):
+        return bool(self._is_playing()) if self._is_playing is not None else False
+
     def _on_play(self):
-        """▶: 止まっていて範囲を選んでいれば、範囲の頭から終わりまでだけ鳴らす。"""
-        playing = self._is_playing() if self._is_playing is not None else False
+        """▶ / Space。止まっていれば鳴らす(範囲を選んでいれば範囲だけ)。
+        鳴っていれば止めて、始めた位置へ戻す。"""
+        if self._playing():
+            self._play_until = None
+            back = self._play_from
+            self._play_from = None
+            self._toggle_play()
+            if back is not None:
+                self._seek_sec(max(0.0, back - self.wave._wave_lead))
+            return
         rng = self.wave.selection_range()
         self._play_until = None
-        if not playing and rng is not None and self._is_playing is not None:
+        if rng is not None and self._is_playing is not None:
             self._seek_sec(max(0.0, rng[0] - self.wave._wave_lead))
             self._play_until = rng[1]
+            start = rng[0]
+        else:
+            start = self.wave.position_sec
+        if self._is_playing is not None:
+            import time
+            self._play_from = start
+            self._play_started_at = time.monotonic()
         self._toggle_play()
 
+    def _on_wave_seek(self, sec):
+        """再生中にクリックで動かしたら、そこを「始めた位置」にする。"""
+        if self._play_from is not None and self._playing():
+            self._play_from = sec
+
     def _check_play_until(self):
-        until = self._play_until
-        if until is None or self._is_playing is None:
+        if self._is_playing is None:
             return
-        if not self._is_playing():
-            self._play_until = None
-        elif self.wave.position_sec >= until:
-            self._play_until = None
-            self._toggle_play()
+        if self._play_from is not None and not self._playing():
+            import time
+            if time.monotonic() - self._play_started_at > self.PLAY_START_GRACE_SEC:
+                # ■ や曲の終わりで止まった: 戻さない。
+                self._play_from = None
+                self._play_until = None
+            return
+        until = self._play_until
+        if until is not None and self.wave.position_sec >= until:
+            # 範囲の終わりまで鳴らした: 止めて範囲の頭へ戻す。
+            self._on_play()
 
     def _refresh(self):
         self._check_play_until()

@@ -180,7 +180,55 @@ class DawCutTest(unittest.TestCase):
                     break
                 QTest.qWait(30)
             self.assertFalse(d.audio.is_playing())
-            self.assertAlmostEqual(wave.position_sec, lead + 2.5, delta=0.15)
+            # 鳴らし終えたら範囲の頭へ戻る(聞き直しが Space 1回で済む)。
+            QTest.qWait(150)
+            self.assertAlmostEqual(wave.position_sec, lead + 2.0, delta=0.05)
+
+    @real_qt_test
+    def test_space_stop_returns_to_start(self):
+        """Space で止めると、再生を始めた位置へ戻る(Audacity・REAPER と同じ)。"""
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        with editor_session() as (win, root):
+            win.config_data["master_volume"] = 0.0
+            win.config_data["daw_unlocked"] = True
+            win.show()
+            open_test_chart(win, root, body="1111,\n" * 4)
+            d = win.preview_dock
+            d.set_bottom_mode(d.MODE_WAVE)
+            for _ in range(100):
+                if d._daw_pcm is not None:
+                    break
+                QTest.qWait(30)
+            wave = d.daw_page.wave
+            lead = wave._wave_lead
+            d._seek_padded(lead + 1.0)
+            QTest.qWait(150)
+            wave.setFocus()
+            QTest.keyClick(wave, Qt.Key_Space)
+            QTest.qWait(700)
+            self.assertTrue(d.audio.is_playing())
+            self.assertGreater(wave.position_sec, lead + 1.3)
+            QTest.keyClick(wave, Qt.Key_Space)
+            QTest.qWait(200)
+            self.assertFalse(d.audio.is_playing())
+            self.assertAlmostEqual(wave.position_sec, lead + 1.0, delta=0.05)
+            # 再生中に → で送ったら、そこが戻り先になる。
+            QTest.keyClick(wave, Qt.Key_Space)
+            QTest.qWait(300)
+            QTest.keyClick(wave, Qt.Key_Right)
+            target = d.daw_page._play_from
+            QTest.qWait(300)
+            QTest.keyClick(wave, Qt.Key_Space)
+            QTest.qWait(200)
+            self.assertAlmostEqual(wave.position_sec, target, delta=0.05)
+            # ■ で止めたあとは戻り先を持たない(次の Space はその場から)。
+            QTest.keyClick(wave, Qt.Key_Space)
+            QTest.qWait(300)
+            d._on_stop()
+            QTest.qWait(700)
+            d.daw_page._refresh()
+            self.assertIsNone(d.daw_page._play_from)
 
     @real_qt_test
     def test_arrow_keys_step_by_quarter(self):
