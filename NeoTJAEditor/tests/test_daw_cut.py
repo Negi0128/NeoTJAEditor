@@ -578,6 +578,18 @@ class DawCutTest(unittest.TestCase):
             a, b = drag(1.1, 2.4, Qt.NoModifier)
             self.assertAlmostEqual(a, 1.0, places=6)
             self.assertAlmostEqual(b, 2.5, places=6)
+            # 長さはドラッグしている間だけ出る。
+            self.assertEqual(wave.range_drag_text(), "")
+            pt = QPointF(xs(3.0), y)
+            QApplication.sendEvent(wave, QMouseEvent(
+                QEvent.MouseButtonPress, pt, pt, Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+            pt = QPointF(xs(4.0), y)
+            QApplication.sendEvent(wave, QMouseEvent(
+                QEvent.MouseMove, pt, pt, Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+            self.assertEqual(wave.range_drag_text(), "1.000 秒")
+            QApplication.sendEvent(wave, QMouseEvent(
+                QEvent.MouseButtonRelease, pt, pt, Qt.LeftButton, Qt.NoButton, Qt.NoModifier))
+            self.assertEqual(wave.range_drag_text(), "")
             wave.set_selection_range(None)
             a, b = drag(1.1, 2.4, Qt.ControlModifier)
             self.assertAlmostEqual(a, 1.1, delta=0.05)

@@ -1021,6 +1021,13 @@ class WaveformWidget(QWidget):
     def selection_range(self):
         return self._sel_range
 
+    def range_drag_text(self):
+        """範囲をドラッグしている間だけ出す長さ。それ以外は空。"""
+        dr, rng = self._range_drag, self._sel_range
+        if dr is None or not dr["moved"] or rng is None:
+            return ""
+        return "%.3f 秒" % (rng[1] - rng[0])
+
     def selection_anchor(self):
         """範囲の動かない側の端。分からなければ左端。範囲が無ければ None。"""
         rng = self._sel_range
@@ -1172,6 +1179,8 @@ class WaveformWidget(QWidget):
             self.update()
             return
         dr, self._range_drag = self._range_drag, None
+        if dr is not None:
+            self.update()
         if dr is not None and not dr["moved"]:
             # 押しただけ: 選択を消して、その位置へ送る(今までの波形と同じ)。
             self.set_selection_range(None)
@@ -1394,6 +1403,9 @@ class WaveformWidget(QWidget):
         if self._shift_drag is not None and self._shift_drag["moved"]:
             painter.setPen(QColor(self._pal["accent"]))
             painter.drawText(8, 16, "%+.3f 秒" % self._clip_shift)
+        elif self.range_drag_text():
+            painter.setPen(QColor(self._pal["accent"]))
+            painter.drawText(8, 16, self.range_drag_text())
 
         if note_strip:
             # 譜面帯: 背景 → GOGO帯 → 白い小節線 → 音符/スパン。
