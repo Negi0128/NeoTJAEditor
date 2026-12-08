@@ -273,7 +273,10 @@ class DawCutTest(unittest.TestCase):
             QTest.keyClick(wave, Qt.Key_V, Qt.ControlModifier)
             self.assertEqual(d._daw_pcm.shape[0], n1 - sr + clip.shape[0])
             i = int(4.0 * sr)
-            self.assertTrue(np.array_equal(d._daw_pcm[i:i + clip.shape[0]], clip))
+            # 継ぎ目の 10ms は重ねてつなぐので、そこを除けば控えた音のまま。
+            w = int(0.011 * sr)
+            self.assertTrue(np.array_equal(d._daw_pcm[i + w:i + clip.shape[0] - w],
+                                           clip[w:-w]))
             self.assertAlmostEqual(wave.selection_range()[0], lead + 4.0, places=3)
             # Ctrl+X: 控えて削る。譜面より前で貼ると OFFSET が伸びたぶん減る。
             d._daw_edit("undo")

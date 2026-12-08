@@ -2820,8 +2820,9 @@ class PreviewDock(QDockWidget):
         cut_a, cut_b = i0 / sr, i1 / sr
         overlap = max(0.0, min(cut_b, head) - max(cut_a, 0.0))
         self._daw_push_undo()
-        new = np.concatenate([pcm[:i0], pcm[i1:]], axis=0)
-        self._daw_apply(new)
+        from neotja import daw_edit
+        # 継ぎ目は短く重ねてつなぐ(そのままだとプチッと鳴る)。
+        self._daw_apply(daw_edit.cut(pcm, i0, i1, sr))
         if overlap > 0:
             self.spin_offset.setValue(round(off + overlap, 3))
         if self.daw_page is not None:
@@ -2844,7 +2845,9 @@ class PreviewDock(QDockWidget):
             gap = np.zeros((k,) + pcm.shape[1:], dtype=pcm.dtype)
             new = np.concatenate([gap, pcm], axis=0)
         else:
-            new = pcm[-k:].copy()
+            from neotja import daw_edit
+            # 頭を削ると曲の途中から始まるので、立ち上げてプチ音を防ぐ。
+            new = daw_edit.fade_head(pcm[-k:].astype(np.float32, copy=True), sr)
         self._daw_apply(new)
         return True
 
@@ -2886,7 +2889,8 @@ class PreviewDock(QDockWidget):
         if i0 / sr <= max(0.0, -off) + 1e-9:
             off -= clip.shape[0] / sr
         self._daw_push_undo()
-        self._daw_apply(np.concatenate([pcm[:i0], clip, pcm[i1:]], axis=0))
+        from neotja import daw_edit
+        self._daw_apply(daw_edit.insert(pcm, i0, i1, clip, sr))
         if abs(off - float(self.spin_offset.value())) > 1e-9:
             self.spin_offset.setValue(round(off, 3))
         if self.daw_page is not None:
