@@ -322,6 +322,55 @@ class DawCutTest(unittest.TestCase):
             self.assertIsNone(wave.selection_range())
 
     @real_qt_test
+    def test_drag_range_edge(self):
+        """範囲の端を押してドラッグすると、その端だけ動く(グリッドに吸い付く)。"""
+        from PySide6.QtCore import Qt, QPoint
+        from PySide6.QtTest import QTest
+        with editor_session() as (win, root):
+            win.config_data["master_volume"] = 0.0
+            win.config_data["daw_unlocked"] = True
+            win.show()
+            open_test_chart(win, root, body="1111,\n" * 4)
+            d = win.preview_dock
+            d.set_bottom_mode(d.MODE_WAVE)
+            for _ in range(100):
+                if d._daw_pcm is not None:
+                    break
+                QTest.qWait(30)
+            wave = d.daw_page.wave
+            lead = wave._wave_lead
+            y = wave.height() // 3
+            xs = lambda t: wave._sec_to_x(lead + t)
+            rel = lambda: tuple(round(v - lead, 2) for v in wave.selection_range())
+            wave.set_selection_range((lead + 1.0, lead + 2.0))
+
+            def drag(t0, t1):
+                QTest.mousePress(wave, Qt.LeftButton, Qt.NoModifier, QPoint(xs(t0), y))
+                QTest.mouseMove(wave, QPoint(xs(t1) + 1, y))
+                QTest.mouseRelease(wave, Qt.LeftButton, Qt.NoModifier, QPoint(xs(t1) + 1, y))
+
+            drag(2.0, 3.0)
+            self.assertEqual(rel(), (1.0, 3.0))
+            drag(1.0, 0.5)
+            self.assertEqual(rel(), (0.5, 3.0))
+            # 右端を左端の向こうまで引くと、向きが入れ替わる。
+            drag(3.0, 0.0)
+            self.assertEqual(rel(), (0.0, 0.5))
+            # 端の上ではカーソルが左右矢印になる。
+            from PySide6.QtCore import QEvent, QPointF
+            from PySide6.QtGui import QMouseEvent
+
+            def hover(t):
+                pt = QPointF(xs(t), y)
+                wave.mouseMoveEvent(QMouseEvent(
+                    QEvent.MouseMove, pt, wave.mapToGlobal(pt), Qt.NoButton,
+                    Qt.NoButton, Qt.NoModifier))
+            hover(0.5)
+            self.assertEqual(wave.cursor().shape(), Qt.SizeHorCursor)
+            hover(2.0)
+            self.assertEqual(wave.cursor().shape(), Qt.ArrowCursor)
+
+    @real_qt_test
     def test_keys(self):
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest

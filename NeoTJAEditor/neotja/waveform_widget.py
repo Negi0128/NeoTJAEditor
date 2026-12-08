@@ -965,6 +965,19 @@ class WaveformWidget(QWidget):
     # ---- DAW の範囲選択 ------------------------------------------------
     #: これより動かなければ「押しただけ」(その位置へ送る)。
     RANGE_DRAG_MIN_PX = 4
+    #: 範囲の端からこれだけ以内を押すと、その端をつかむ。
+    RANGE_EDGE_PX = 6
+
+    def _range_edge_at(self, x):
+        """x が範囲の端の近くなら、その反対側の端(動かない側)の時刻。"""
+        rng = self._sel_range
+        if rng is None or not self._range_select:
+            return None
+        d0 = abs(self._sec_to_x(rng[0]) - x)
+        d1 = abs(self._sec_to_x(rng[1]) - x)
+        if min(d0, d1) > self.RANGE_EDGE_PX:
+            return None
+        return rng[1] if d0 <= d1 else rng[0]
 
     def set_range_select(self, on: bool):
         """ドラッグで範囲を選べるようにする(DAW モード)。"""
@@ -1083,6 +1096,11 @@ class WaveformWidget(QWidget):
                 self._range_drag = {"x": x, "t": self.position_sec if a is None else a,
                                     "moved": True}
                 return
+            other = self._range_edge_at(x)
+            if other is not None:
+                # 範囲の端をつかんだ: 反対側を起点にして、つかんだ端だけ動かす。
+                self._range_drag = {"x": x, "t": other, "moved": True}
+                return
             self._range_drag = {"x": x, "t": t, "moved": False}
             return
         self._dragging = True
@@ -1090,6 +1108,9 @@ class WaveformWidget(QWidget):
 
     def mouseMoveEvent(self, event):
         if not (event.buttons() & Qt.LeftButton):
+            if self._range_select and not self.offset_mode and not self._shift_mode:
+                edge = self._range_edge_at(event.position().x()) is not None
+                self.setCursor(Qt.SizeHorCursor if edge else Qt.ArrowCursor)
             return
         if self._offset_drag is not None:
             self.update_offset_drag(event.position().x())
