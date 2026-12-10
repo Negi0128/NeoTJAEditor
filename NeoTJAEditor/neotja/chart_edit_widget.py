@@ -2467,6 +2467,7 @@ class ChartEditWaveform(WaveformWidget):
         W/Q は「空いているグリッドも含む帯」に効かせたいので、選んだものとは
         分けて持つ。囲って選んだときは、呼ぶ側が両方を立てる。"""
         self._sel = set(keys)
+        self._sel_version += 1
         self.update()
         self.selectionChanged.emit()
 
@@ -4237,61 +4238,83 @@ class ChartEditWaveform(WaveformWidget):
     def selected_note_chart_times(self):
         """選んでいる音符(連打・風船の頭は除く)の譜面時刻。上のレーンに
         同じ音符を示すのに使う。"""
+        return [t + self.offset for t, _n, _r in self._selected_combo_marks()]
+
+    #: 選択を入れ替えるたびに増える(コンボ番号の控えを作り直す目印)。
+    _sel_version = 0
+    _combo_cache = (None, [])
+
+    def _selected_combo_marks(self):
+        """[(音声時刻, コンボ番号, 半径)] を時刻順に。選択か音符が変わった
+        ときだけ作り直す(作譜は 120fps で塗るので、毎コマ数え直さない)。"""
         times = self._note_time_list
-        if not self._sel or not times:
-            return []
+        ck = self._combo_cache[0]
+        # 一覧そのものを持っておき「同じ物か」で見る(id だけだと、捨てた
+        # 一覧の番地が新しい一覧に使い回されたときに古い控えを返してしまう)。
+        if (ck is not None and ck[0] == self._sel_version and ck[1] is times
+                and ck[2] is self._note_audio):
+            return self._combo_cache[1]
+        key = (self._sel_version, times, self._note_audio)
         out = []
-        for key, orow, t, _half in self._selected_objects(self._sel):
-            if key[0] != "note" or orow != "note":
-                continue
-            i = bisect.bisect_left(times, t - 1e-6)
-            if i < len(times) and abs(times[i] - t) < 1e-6:
-                out.append(t + self.offset)
+        if self._sel and times:
+            chars = self._note_audio
+            for k, orow, t, _half in self._selected_objects(self._sel):
+                if k[0] != "note" or orow != "note":
+                    continue
+                i = bisect.bisect_left(times, t - 1e-6)
+                if i < len(times) and abs(times[i] - t) < 1e-6:
+                    rad = (self.NOTE_R_BIG if chars[i][1] in ("3", "4")
+                           else self.NOTE_R)
+                    out.append((t, bisect.bisect_right(times, t + 1e-6), rad))
+            out.sort()
+        self._combo_cache = (key, out)
         return out
 
     def selected_combo_numbers(self):
-        """選んでいる音符が何コンボ目か [(音声時刻, 番号)]。選んだ中の
-        最初と最後だけ(大量に選んだとき数字で埋まらないように)。
+        """選んでいる音符が何コンボ目か [(音声時刻, 番号)]。選んだ音符ぜんぶ
+        (利用者の指定 2026-12-10。最初は最初と最後だけだった)。
 
         数え方はゲーム画面のコンボと同じ: 譜面の音符(連打・風船は入らない)
         を時刻順に並べて何番目か(chart_preview.combo_at と同じ一覧)。"""
-        times = self._note_time_list
-        if not self._sel or not times:
-            return []
-        picked = []
-        for key, orow, t, _half in self._selected_objects(self._sel):
-            if key[0] != "note" or orow != "note":
-                continue
-            i = bisect.bisect_left(times, t - 1e-6)
-            if i < len(times) and abs(times[i] - t) < 1e-6:
-                picked.append((t, bisect.bisect_right(times, t + 1e-6)))
-        if not picked:
-            return []
-        picked.sort()
-        return [picked[0]] if len(picked) == 1 else [picked[0], picked[-1]]
+        return [(t, n) for t, n, _r in self._selected_combo_marks()]
 
     def _draw_combo_labels(self, p, note_cy):
-        """選んだ音符の右上に、何コンボ目かを出す(PeepoDrumKit のように)。"""
+        """選んだ音符の真上に、何コンボ目かを出す(PeepoDrumKit のように)。
+        画面に入っているぶんだけ描く。"""
         if self._note_drag is not None:
             return
-        got = self.selected_combo_numbers()
-        if not got:
+        marks = self._selected_combo_marks()
+        if not marks:
             return
+        w = self.width()
+        # 画面に入る範囲を、描くときと同じ「秒→画素」で二分探索する
+        # (_x_to_sec は描いている最中の表示幅とずれることがあった)。
+        sx = self._sec_to_x
+
+        def first_at_or_right(px):
+            a, z = 0, len(marks)
+            while a < z:
+                mid = (a + z) // 2
+                if sx(marks[mid][0]) < px:
+                    a = mid + 1
+                else:
+                    z = mid
+            return a
+        lo, hi = first_at_or_right(-60), first_at_or_right(w + 60)
+        if lo >= hi:
+            return
+        # 見た目は PeepoDrumKit に合わせる: 音符の真上に、白っぽい細い字
+        # (利用者の指定 2026-12-10。スクショで示された)。
         f = self.font()
-        f.setPixelSize(self.fpx(15))
-        f.setBold(True)
+        f.setPixelSize(self.fpx(12))
+        f.setBold(False)
         p.setFont(f)
-        r, g, b = self.RANGE_COLOR
-        for t, n in got:
-            rad = (self.NOTE_R_BIG if self._char_at_time(t) in ("3", "4")
-                   else self.NOTE_R)
-            _x0, x1 = self._object_hrange("note", t, rad)
-            x = x1 + 5
-            y = note_cy - rad - 4
+        fm = p.fontMetrics()
+        p.setPen(QColor(225, 225, 225))
+        for t, n, rad in marks[lo:hi]:
             text = str(n)
-            p.setPen(QColor(0, 0, 0, 200))
-            p.drawText(x + 1, y + 1, text)
-            p.setPen(QColor(r, g, b))
+            x = self._sec_to_x(t) - fm.horizontalAdvance(text) // 2
+            y = note_cy - rad - 3 - fm.descent() - 3
             p.drawText(x, y, text)
 
     #: 選んだ命令を指す印。縦線の太さと、行の上に出す三角の大きさ(px)。

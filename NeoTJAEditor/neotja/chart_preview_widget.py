@@ -2719,7 +2719,7 @@ class ChartPreviewWidget(QWidget):
     _sel_note_times = ()
     #: 選んだ音符の番号(_note_times の添字)。描くときは「入っているか」だけ見る。
     _sel_note_idx = frozenset()
-    #: 番号を出す音符 {添字: コンボ番号}。選んだ中の最初と最後だけ。
+    #: 番号を出す音符 {添字: コンボ番号}。選んだ音符ぜんぶ。
     _sel_note_label = {}
 
     def set_selected_notes(self, chart_times):
@@ -2740,42 +2740,98 @@ class ChartPreviewWidget(QWidget):
             if i < len(ts) and abs(ts[i] - t) < 1e-6:
                 idx.append(i)
         self._sel_note_idx = frozenset(idx)
-        label = {}
-        if idx:
-            for i in (idx[0], idx[-1]):
-                # ゲーム画面のコンボ(combo_at)と同じ数え方。
-                label[i] = bisect.bisect_right(ts, ts[i])
-        self._sel_note_label = label
+        self._sel_text = {}
+        self._sel_box_pix = {}
+        # ゲーム画面のコンボ(combo_at)と同じ数え方。
+        self._sel_note_label = {i: bisect.bisect_right(ts, ts[i]) for i in idx}
 
     def selected_note_marks(self):
         """テスト用: (選んだ音符の添字, {添字: コンボ番号})。"""
         return self._sel_note_idx, dict(self._sel_note_label)
 
-    _sel_pen = None
     _sel_font = None
+    #: 数字の絵 {番号: QPixmap}。選択が変わったら作り直す。
+    _sel_text = {}
+    #: 枠の絵 {半径: QPixmap}。
+    _sel_box_pix = {}
+
+    #: 枠と数字の絵を作る倍率。描く先の実際の拡大率に合わせる — 合わないと
+    #: 毎コマ拡大縮小して貼ることになり、密な譜面で1コマ 2ms 以上重くなった。
+    _SEL_PIX_DPR = 1.0
+
+    def _sel_box_pixmap(self, r):
+        """半径 r の音符を囲む緑の枠(絵)。半径ごとに1枚だけ作る。"""
+        pix = self._sel_box_pix.get(r)
+        if pix is None:
+            d = self._SEL_PIX_DPR
+            side = 2 * r + 12
+            pix = QPixmap(int(side * d), int(side * d))
+            pix.setDevicePixelRatio(d)
+            pix.fill(Qt.transparent)
+            p = QPainter(pix)
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(QPen(QColor(90, 220, 130, 235), 2))
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(QRectF(2, 2, side - 4, side - 4))
+            p.end()
+            self._sel_box_pix[r] = pix
+        return pix
+
+    def _sel_num_pixmap(self, n):
+        """コンボ番号の絵(影つき)。番号ごとに1回だけ作り、選択が変わるまで使う。"""
+        pix = self._sel_text.get(n)
+        if pix is None:
+            if self._sel_font is None:
+                f = QFont(self.font())
+                f.setPixelSize(int(self.NOTE_R_SMALL * 0.7))
+                f.setBold(False)
+                self._sel_font = f
+            fm = QFontMetricsF(self._sel_font)
+            text = str(n)
+            w, h = fm.horizontalAdvance(text) + 4, fm.height() + 2
+            d = self._SEL_PIX_DPR
+            pix = QPixmap(int(w * d), int(h * d))
+            pix.setDevicePixelRatio(d)
+            pix.fill(Qt.transparent)
+            p = QPainter(pix)
+            p.setRenderHint(QPainter.TextAntialiasing)
+            p.setFont(self._sel_font)
+            # PeepoDrumKit と同じく白っぽい細い字。レーンの絵の上でも読める
+            # よう、薄い影だけ付ける。
+            base = fm.ascent()
+            p.setPen(QColor(0, 0, 0, 170))
+            p.drawText(QPointF(2, base + 1), text)
+            p.setPen(QColor(235, 235, 235))
+            p.drawText(QPointF(1, base), text)
+            p.end()
+            self._sel_text[n] = pix
+        return pix
 
     def _draw_selected_notes(self, painter, boxes, mid_y):
-        """選んだ音符を緑の枠で囲み、最初と最後にコンボ番号を出す。"""
-        if self._sel_pen is None:
-            from PySide6.QtGui import QFont
-            self._sel_pen = QPen(QColor(90, 220, 130, 235), 3)
-            f = QFont(self.font())
-            f.setPixelSize(int(self.NOTE_R_SMALL * 0.9))
-            f.setBold(True)
-            self._sel_font = f
-        painter.setBrush(Qt.NoBrush)
+        """選んだ音符を緑の枠で囲み、真上にコンボ番号を出す。
+
+        枠も数字も前もって絵にしておき、毎コマは貼るだけ(drawRect や文字の
+        描画を毎コマ繰り返すと、密な譜面で全部選んだときに1コマ 2ms 近く
+        増えた)。"""
+        dev = painter.device()
+        scale = abs(painter.worldTransform().m11()) * (
+            dev.devicePixelRatioF() if dev is not None else 1.0)
+        scale = max(0.25, round(scale * 4) / 4)
+        if scale != self._SEL_PIX_DPR:
+            self._SEL_PIX_DPR = scale
+            self._sel_text = {}
+            self._sel_box_pix = {}
         labels = self._sel_note_label
         for x, r, i in boxes:
-            painter.setPen(self._sel_pen)
-            painter.drawRect(QRectF(x - r - 4, mid_y - r - 4, 2 * r + 8, 2 * r + 8))
+            box = self._sel_box_pixmap(r)
+            half = r + 6
+            painter.drawPixmap(QPointF(x - half, mid_y - half), box)
             n = labels.get(i)
             if n is not None:
-                painter.setFont(self._sel_font)
-                tx, ty = x + r + 7, mid_y - r + self._sel_font.pixelSize() * 0.4
-                painter.setPen(QColor(0, 0, 0, 220))
-                painter.drawText(QPointF(tx + 2, ty + 2), str(n))
-                painter.setPen(QColor(90, 220, 130))
-                painter.drawText(QPointF(tx, ty), str(n))
+                num = self._sel_num_pixmap(n)
+                d = num.devicePixelRatio()
+                nw, nh = num.width() / d, num.height() / d
+                painter.drawPixmap(QPointF(x - nw / 2, mid_y - half - nh + 2), num)
 
     def mousePressEvent(self, event):
         if self._controls_locked:

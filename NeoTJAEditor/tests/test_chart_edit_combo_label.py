@@ -32,9 +32,9 @@ class ChartEditComboLabelTest(unittest.TestCase):
             # 連打のあとも続きから数える(連打は入らない)。
             ce.set_selection({key(4, 0)})
             self.assertEqual([n for _t, n in ce.selected_combo_numbers()], [8])
-            # たくさん選んだら、最初と最後だけ。
+            # たくさん選んだら、ぜんぶに出す。
             ce.set_selection({key(0, s) for s in range(4)} | {key(4, 0), key(4, 1)})
-            self.assertEqual([n for _t, n in ce.selected_combo_numbers()], [1, 9])
+            self.assertEqual([n for _t, n in ce.selected_combo_numbers()], [1, 2, 3, 4, 8, 9])
             # 何も選んでいなければ出さない。
             ce.set_selection(set())
             self.assertEqual(ce.selected_combo_numbers(), [])
@@ -46,7 +46,7 @@ class ChartEditComboLabelTest(unittest.TestCase):
             ce.set_selection({key(0, 2), key(1, 0), key(1, 1)})
             idx, labels = pd.chart_preview.selected_note_marks()
             self.assertEqual(sorted(idx), [2, 4, 5])
-            self.assertEqual(labels, {2: 3, 5: 6})
+            self.assertEqual(labels, {2: 3, 4: 5, 5: 6})
             # 作譜を出していないときは、レーンには出さない。
             pd.set_bottom_mode(pd.MODE_TITLE)
             self.assertEqual(pd.chart_preview.selected_note_marks()[0], frozenset())
