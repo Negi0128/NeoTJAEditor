@@ -4234,6 +4234,21 @@ class ChartEditWaveform(WaveformWidget):
             p.setPen(pen)
             p.drawRect(int(lo_x), int(lo_y), int(hi_x - lo_x), int(hi_y - lo_y))
 
+    def selected_note_chart_times(self):
+        """選んでいる音符(連打・風船の頭は除く)の譜面時刻。上のレーンに
+        同じ音符を示すのに使う。"""
+        times = self._note_time_list
+        if not self._sel or not times:
+            return []
+        out = []
+        for key, orow, t, _half in self._selected_objects(self._sel):
+            if key[0] != "note" or orow != "note":
+                continue
+            i = bisect.bisect_left(times, t - 1e-6)
+            if i < len(times) and abs(times[i] - t) < 1e-6:
+                out.append(t + self.offset)
+        return out
+
     def selected_combo_numbers(self):
         """選んでいる音符が何コンボ目か [(音声時刻, 番号)]。選んだ中の
         最初と最後だけ(大量に選んだとき数字で埋まらないように)。

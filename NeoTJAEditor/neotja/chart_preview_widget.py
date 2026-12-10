@@ -2710,8 +2710,72 @@ class ChartPreviewWidget(QWidget):
         # values happen to match the previous chart's - the info bar must
         # refresh after a chart/course/branch change.
         self._last_info = None
+        self._resolve_selected_notes()
         self._request_repaint()
         self._push_realtime_info()
+
+    # ---- 作譜で選んだ音符(緑の枠とコンボ番号) ----------------------------
+    #: 選んだ音符の譜面時刻。編集で並びが変わっても、ここから引き直す。
+    _sel_note_times = ()
+    #: 選んだ音符の番号(_note_times の添字)。描くときは「入っているか」だけ見る。
+    _sel_note_idx = frozenset()
+    #: 番号を出す音符 {添字: コンボ番号}。選んだ中の最初と最後だけ。
+    _sel_note_label = {}
+
+    def set_selected_notes(self, chart_times):
+        """作譜で選んだ音符(譜面時刻の列)。空で消える。選択が変わったときに
+        1回だけ呼ばれる。毎コマの計算は増やさない。"""
+        times = tuple(sorted(float(t) for t in (chart_times or ())))
+        if times == self._sel_note_times:
+            return
+        self._sel_note_times = times
+        self._resolve_selected_notes()
+        self._request_repaint()
+
+    def _resolve_selected_notes(self):
+        ts = self._note_times
+        idx = []
+        for t in self._sel_note_times:
+            i = bisect.bisect_left(ts, t - 1e-6)
+            if i < len(ts) and abs(ts[i] - t) < 1e-6:
+                idx.append(i)
+        self._sel_note_idx = frozenset(idx)
+        label = {}
+        if idx:
+            for i in (idx[0], idx[-1]):
+                # ゲーム画面のコンボ(combo_at)と同じ数え方。
+                label[i] = bisect.bisect_right(ts, ts[i])
+        self._sel_note_label = label
+
+    def selected_note_marks(self):
+        """テスト用: (選んだ音符の添字, {添字: コンボ番号})。"""
+        return self._sel_note_idx, dict(self._sel_note_label)
+
+    _sel_pen = None
+    _sel_font = None
+
+    def _draw_selected_notes(self, painter, boxes, mid_y):
+        """選んだ音符を緑の枠で囲み、最初と最後にコンボ番号を出す。"""
+        if self._sel_pen is None:
+            from PySide6.QtGui import QFont
+            self._sel_pen = QPen(QColor(90, 220, 130, 235), 3)
+            f = QFont(self.font())
+            f.setPixelSize(int(self.NOTE_R_SMALL * 0.9))
+            f.setBold(True)
+            self._sel_font = f
+        painter.setBrush(Qt.NoBrush)
+        labels = self._sel_note_label
+        for x, r, i in boxes:
+            painter.setPen(self._sel_pen)
+            painter.drawRect(QRectF(x - r - 4, mid_y - r - 4, 2 * r + 8, 2 * r + 8))
+            n = labels.get(i)
+            if n is not None:
+                painter.setFont(self._sel_font)
+                tx, ty = x + r + 7, mid_y - r + self._sel_font.pixelSize() * 0.4
+                painter.setPen(QColor(0, 0, 0, 220))
+                painter.drawText(QPointF(tx + 2, ty + 2), str(n))
+                painter.setPen(QColor(90, 220, 130))
+                painter.drawText(QPointF(tx, ty), str(n))
 
     def mousePressEvent(self, event):
         if self._controls_locked:
@@ -4997,6 +5061,8 @@ class ChartPreviewWidget(QWidget):
             # 開始時刻なので、これで「開始位置から流れる」見え方になる)。
             draw_items = [d for d in draw_items if d[0] >= reveal_t]
         draw_items.sort(key=lambda d: d[0], reverse=True)
+        sel_idx = self._sel_note_idx
+        sel_boxes = [] if sel_idx else None
         for t0, kind, payload in draw_items:
             if kind == "roll":
                 x0, x1, r, r_start, r_end, heat = payload
@@ -5094,6 +5160,10 @@ class ChartPreviewWidget(QWidget):
                     painter.setOpacity(1.0)
                 else:
                     self._draw_note(painter, pre_x, mid_y, r, c, big)
+                if sel_boxes is not None and pre_x is not None and i in sel_idx:
+                    sel_boxes.append((pre_x, r, i))
+        if sel_boxes:
+            self._draw_selected_notes(painter, sel_boxes, mid_y)
 
         # --- 叩いた瞬間の判定エフェクト (本家風) --------------------------
         # 直近ヒット音符からの経過時間だけで、判定枠から広がるしぶきと「良」の

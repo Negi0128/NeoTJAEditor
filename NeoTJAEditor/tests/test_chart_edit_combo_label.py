@@ -42,9 +42,30 @@ class ChartEditComboLabelTest(unittest.TestCase):
             ce.set_selection({key(1, 3)})
             t, n = ce.selected_combo_numbers()[0]
             self.assertEqual(pd.chart_preview.combo_at(t + ce.offset), n)
+            # 上のレーンにも同じ音符が渡る(添字 = 時刻順の番号)。
+            ce.set_selection({key(0, 2), key(1, 0), key(1, 1)})
+            idx, labels = pd.chart_preview.selected_note_marks()
+            self.assertEqual(sorted(idx), [2, 4, 5])
+            self.assertEqual(labels, {2: 3, 5: 6})
+            # 作譜を出していないときは、レーンには出さない。
+            pd.set_bottom_mode(pd.MODE_TITLE)
+            self.assertEqual(pd.chart_preview.selected_note_marks()[0], frozenset())
+            pd.show_chart_edit()
+            self.assertEqual(sorted(pd.chart_preview.selected_note_marks()[0]), [2, 4, 5])
+            # 再生しても選択は残る。
+            frames = pd.chart_preview.frames_painted
+            pd.btn_play.click()
+            QTest.qWait(400)
+            self.assertTrue(pd.audio.is_playing())
+            self.assertGreater(pd.chart_preview.frames_painted, frames)
+            self.assertEqual(sorted(pd.chart_preview.selected_note_marks()[0]), [2, 4, 5])
+            pd.btn_play.click()
+            QTest.qWait(100)
+            ce.set_selection(set())
+            self.assertEqual(pd.chart_preview.selected_note_marks(), (frozenset(), {}))
             out = os.environ.get("NEOTJA_TEST_OUTPUT")
             if out:
-                ce.set_selection({key(1, 1)})
+                ce.set_selection({key(1, 0), key(1, 1), key(1, 3)})
                 ce.set_cursor_address(1, 0)
                 QTest.qWait(400)
                 Path(out).mkdir(parents=True, exist_ok=True)

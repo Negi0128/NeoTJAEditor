@@ -1885,6 +1885,9 @@ class PreviewDock(QDockWidget):
             # グリッド・OFFSET の配線を二重に持たないため。並ぶのはどちらか片方。
             pages["DAW"] = self._build_daw_page()
         self.bottom_stack = QStackedWidget()
+        # 作譜を出したり隠したりしたら、上のレーンの選択の印も出し入れする。
+        self.bottom_stack.currentChanged.connect(
+            lambda _i: self._sync_lane_selection())
         for name in self._mode_names:
             self.bottom_stack.addWidget(pages[name])
         # 番号は並びから引く。無いモードは None(比べても一致しない)。
@@ -3424,6 +3427,8 @@ class PreviewDock(QDockWidget):
         # そこへ移す(再生位置が動いたときにカーソルが付いていくのは
         # 編集ペインの set_position 側)。
         self.chart_edit.cursorMoved.connect(self._on_edit_cursor_moved)
+        # 選んだ音符は上のレーンでも緑の枠とコンボ番号で示す(2026-12-10)。
+        self.chart_edit.selectionChanged.connect(self._sync_lane_selection)
         self.chart_edit.legendToggled.connect(self._on_legend_toggled)
         self.chart_edit.show_chara = bool(
             self.config_data.get("chart_edit_chara", True))
@@ -4541,6 +4546,15 @@ class PreviewDock(QDockWidget):
         if ce is not None:
             ce.place_marker(str(kind), str(which))
 
+    def _sync_lane_selection(self):
+        """作譜で選んだ音符を上のレーンへ渡す。作譜を出していないときは消す。"""
+        cp = getattr(self, "chart_preview", None)
+        ce = getattr(self, "chart_edit", None)
+        if cp is None or ce is None or not hasattr(self, "MODE_EDIT"):
+            return      # 組み立ての途中
+        times = ce.selected_note_chart_times() if self.is_chart_edit_visible() else ()
+        cp.set_selected_notes(times)
+
     def is_chart_edit_visible(self):
         """いま下部パネルが「作譜」ページかどうか(窓の「作譜」メニュー用)。"""
         return (self.MODE_EDIT is not None
@@ -4920,6 +4934,8 @@ class PreviewDock(QDockWidget):
         self.chart_edit.clear_pending()
         # 命令が増減/変化したので、パネルの値と「追加/変更」も見直す。
         self._sync_command_panel()
+        # 音符が動いたかもしれないので、上のレーンの選択も引き直す。
+        self._sync_lane_selection()
         self._push_minimap_chart()
         self.metronome.set_schedule(self._editor_metronome_clicks,
                                     self._grid_offset())
@@ -5867,6 +5883,8 @@ class PreviewDock(QDockWidget):
         self.chart_edit.clear_pending()
         # 命令が増減/変化したので、パネルの値と「追加/変更」も見直す。
         self._sync_command_panel()
+        # 音符が動いたかもしれないので、上のレーンの選択も引き直す。
+        self._sync_lane_selection()
         self._push_minimap_chart()
         self._apply_hit_schedule(self._grid_offset())
         self._take_bar_lines(data)
