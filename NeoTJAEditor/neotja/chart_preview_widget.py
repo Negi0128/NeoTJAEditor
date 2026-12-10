@@ -993,7 +993,8 @@ class ChartPreviewWidget(QWidget):
             pend = self._pending_presses
             st.advance(min(real, pend[0][0]) if pend else real)
             return now, st.combo, self._play_recent_hit(st, now)
-        combo = self.combo_at(now)
+        j = self._paused_on_note(now)
+        combo = j + 1 if j is not None else self.combo_at(now)
         return now, combo, self._recent_hit(now)
 
     def combo_at(self, chart_time) -> int:
@@ -1676,6 +1677,27 @@ class ChartPreviewWidget(QWidget):
             return None
         return (now - lj[0], lj[2], lj[3])
 
+    #: 止めた位置がこの秒数以内で音符に重なっていれば、その音符を「叩いた
+    #: 瞬間」として見せる。描く時刻は整数ミリ秒へ切り捨てる(_view_time)
+    #: ので、グリッドに合わせて止めても音符より 1ms 弱手前になり、目の前の
+    #: 音符がコンボに数えられず、1つ前の「良」が残って見えていた
+    #: (利用者の報告 2026-12-10)。
+    PAUSE_ON_NOTE_SEC = 0.0015
+    #: そのとき演出を止めておく位置(叩いた直後のぎりぎり。利用者の指定)。
+    PAUSE_HIT_PHASE = 0.0
+
+    def _paused_on_note(self, now: float):
+        """再生モードで止めているとき、今の時刻にほぼ重なる音符の番号。
+        無ければ None。再生中・演奏モードでは使わない。"""
+        if self._playing or self._play_state is not None:
+            return None
+        ts = self._note_times
+        eps = self.PAUSE_ON_NOTE_SEC
+        i = bisect.bisect_right(ts, now + eps) - 1
+        if i >= 0 and now - ts[i] <= eps:
+            return i
+        return None
+
     def _recent_hit(self, now: float):
         """直近に判定線を通過した音符の (経過秒, 文字, コンボ番号) を返す。
         判定エフェクト(しぶき・「良」・コンボ演出)はこれだけから描ける。
@@ -1684,6 +1706,11 @@ class ChartPreviewWidget(QWidget):
         f/j のリード再生中は、開始位置より前の音符は隠している。その音符で
         火花・「良」・太鼓の色が動くと、何も無いところが光って見えるので、
         隠している間はヒット自体を無かったことにする。"""
+        j = self._paused_on_note(now)
+        if j is not None:
+            if self._reveal_time is not None and self._note_times[j] < self._reveal_time:
+                return None
+            return (self.PAUSE_HIT_PHASE, self._note_chars[j], j + 1)
         i = bisect.bisect_right(self._note_times, now) - 1
         if i < 0:
             return None
