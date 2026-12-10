@@ -2756,8 +2756,6 @@ class ChartPreviewWidget(QWidget):
     _sel_box_pix = {}
     #: まとめた枠の線。
     _sel_run_pen = None
-    #: 数字1文字ぶんの幅(間引きの見積もり用)。
-    _sel_digit_w = 10.0
 
     #: 枠と数字の絵を作る倍率。描く先の実際の拡大率に合わせる — 合わないと
     #: 毎コマ拡大縮小して貼ることになり、密な譜面で1コマ 2ms 以上重くなった。
@@ -2790,7 +2788,6 @@ class ChartPreviewWidget(QWidget):
                 f.setPixelSize(int(self.NOTE_R_SMALL * 0.7))
                 f.setBold(False)
                 self._sel_font = f
-                self._sel_digit_w = QFontMetricsF(f).horizontalAdvance("0")
             fm = QFontMetricsF(self._sel_font)
             text = str(n)
             w, h = fm.horizontalAdvance(text) + 4, fm.height() + 2
@@ -2815,12 +2812,12 @@ class ChartPreviewWidget(QWidget):
     def _draw_selected_notes(self, painter, boxes, mid_y):
         """選んだ音符を緑の枠で囲み、真上にコンボ番号を出す。
 
-        続けて選ばれていて枠がくっつく音符は1つの枠にまとめ、数字は隣と
-        ぶつかるときだけ倍数に間引く(combo_labels。作譜ペインと同じ決め方)。
+        続けて選ばれていて枠がくっつく音符は1つの枠にまとめる(combo_labels)。
+        数字は全部出す。重なってもよい(利用者の指定 2026-12-10)。
         1つだけの枠と数字は前もって絵にしておき、毎コマは貼るだけ(drawRect や
         文字の描画を毎コマ繰り返すと、密な譜面で全部選んだときに1コマ 2ms
         近く増えた)。"""
-        from neotja.combo_labels import merge_runs, pick_labels
+        from neotja.combo_labels import merge_runs
         dev = painter.device()
         scale = abs(painter.worldTransform().m11()) * (
             dev.devicePixelRatioF() if dev is not None else 1.0)
@@ -2850,12 +2847,7 @@ class ChartPreviewWidget(QWidget):
                                         a1 - a0 - 4, 2 * (rr + pad) - 4))
             for n in range(n0, n1 + 1):
                 top_of[n] = mid_y - rr - pad
-        if self._sel_font is None:
-            self._sel_num_pixmap(0)
-        dw = self._sel_digit_w
-        items = [(x, len(str(n)) * dw + 4, n) for x, _r, n in notes]
-        ends = {n for run in runs for n in (run[2], run[3])}
-        for n in pick_labels(items, ends):
+        for _x, _r, n in notes:
             num = self._sel_num_pixmap(n)
             d = num.devicePixelRatio()
             nw, nh = num.width() / d, num.height() / d

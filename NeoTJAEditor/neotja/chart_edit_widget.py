@@ -4187,19 +4187,8 @@ class ChartEditWaveform(WaveformWidget):
             # 両端がそろって選ばれている帯は、端を2つ囲むのではなく**帯ぜんたい**
             # を1つの枠で囲む(利用者の指定 2026-10-08: 端だけ緑だと見にくい)。
             done = self._draw_span_selection(p, rows)
-            # 音符の枠は、続けて選んだものを1つにまとめて描く(上のレーンと同じ)。
-            # つかんで動かしている間は1つずつ(枠が音符に付いていく)。
-            run_ts = set()
-            if self._note_drag is None:
-                runs = self._visible_note_runs()
-                run_ts = {t for _a0, _a1, _n0, _n1, _rr, ts in runs for t in ts}
-                for a0, a1, _n0, _n1, rr, _ts in runs:
-                    hh = rr + 3
-                    p.drawRect(int(a0), note_cy - hh, int(a1 - a0), 2 * hh)
             for key, orow, t, half in self._selected_objects(self._sel):
                 if key in done:
-                    continue
-                if orow == "note" and key[0] == "note" and t in run_ts:
                     continue
                 rect = rows.get(orow)
                 if rect is None:
@@ -4310,65 +4299,31 @@ class ChartEditWaveform(WaveformWidget):
             return a
         return marks[first_at_or_right(-60):first_at_or_right(w + 60)]
 
-    def _visible_note_runs(self):
-        """画面に入っている選んだ音符の枠を、続いてくっつくものでまとめる。
-        [(左, 右, 最初の番号, 最後の番号, いちばん大きい半径, その時刻の集合)]。"""
-        from neotja.combo_labels import merge_runs
-        vis = self._visible_combo_marks()
-        if not vis:
-            return []
-        boxes, rad, tm = [], {}, {}
-        for t, n, r in vis:
-            x0, x1 = self._object_hrange("note", t, r)
-            boxes.append((x0 - 3, x1 + 3, n))
-            rad[n] = max(rad.get(n, 0), r)
-            tm.setdefault(n, set()).add(t)
-        out = []
-        for a0, a1, n0, n1 in merge_runs(boxes, touch_gap=1):
-            ns = [n for n in range(n0, n1 + 1) if n in rad]
-            out.append((a0, a1, n0, n1, max(rad[n] for n in ns),
-                        set().union(*(tm[n] for n in ns))))
-        return out
-
     def _draw_combo_labels(self, p, note_cy):
         """選んだ音符の真上に、何コンボ目かを出す(PeepoDrumKit のように)。
-        画面に入っているぶんだけ。隣とぶつかるときは倍数に間引く
-        (combo_labels。上のレーンと同じ決め方)。"""
-        from neotja.combo_labels import pick_labels
+        画面に入っているぶんだけ、ぜんぶ。重なってもよい(利用者の指定
+        2026-12-10)。拡大縮小で密度が変わるので、間引きやまとめの計算は
+        しない。"""
         if self._note_drag is not None:
             return
         vis = self._visible_combo_marks()
         if not vis:
             return
-        runs = self._visible_note_runs()
-        top = {}
-        ends = set()
-        for _a0, _a1, n0, n1, rr, _ts in runs:
-            ends.update((n0, n1))
-            for n in range(n0, n1 + 1):
-                top[n] = rr
-        # 見た目は PeepoDrumKit に合わせる: 音符の真上に、白っぽい細い字
-        # (利用者の指定 2026-12-10。スクショで示された)。
+        # 見た目は PeepoDrumKit に合わせる: 音符の真上に、白っぽい細い字。
         f = self.font()
         f.setPixelSize(self.fpx(12))
         f.setBold(False)
         p.setFont(f)
         fm = p.fontMetrics()
-        items = []
-        xs = {}
-        for t, n, _r in vis:
-            x = self._sec_to_x(t)
-            tw = fm.horizontalAdvance(str(n))
-            if x - tw / 2 < self.LANE_X0:
-                continue        # 行名の列にかかる数字は出さない
-            xs[n] = x
-            items.append((x, tw, n))
         p.setPen(QColor(225, 225, 225))
-        for n in pick_labels(items, ends):
+        x_min = self.LANE_X0
+        for t, n, rad in vis:
             text = str(n)
-            x = xs[n] - fm.horizontalAdvance(text) // 2
-            y = note_cy - top.get(n, self.NOTE_R) - 3 - fm.descent() - 3
-            p.drawText(x, y, text)
+            tw = fm.horizontalAdvance(text)
+            x = self._sec_to_x(t) - tw // 2
+            if x < x_min:
+                continue        # 行名の列にかかる数字は出さない
+            p.drawText(x, note_cy - rad - 3 - fm.descent() - 3, text)
 
     #: 選んだ命令を指す印。縦線の太さと、行の上に出す三角の大きさ(px)。
     CMD_PICK_W = 3
