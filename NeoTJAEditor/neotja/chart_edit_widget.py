@@ -4234,6 +4234,51 @@ class ChartEditWaveform(WaveformWidget):
             p.setPen(pen)
             p.drawRect(int(lo_x), int(lo_y), int(hi_x - lo_x), int(hi_y - lo_y))
 
+    def selected_combo_numbers(self):
+        """選んでいる音符が何コンボ目か [(音声時刻, 番号)]。選んだ中の
+        最初と最後だけ(大量に選んだとき数字で埋まらないように)。
+
+        数え方はゲーム画面のコンボと同じ: 譜面の音符(連打・風船は入らない)
+        を時刻順に並べて何番目か(chart_preview.combo_at と同じ一覧)。"""
+        times = self._note_time_list
+        if not self._sel or not times:
+            return []
+        picked = []
+        for key, orow, t, _half in self._selected_objects(self._sel):
+            if key[0] != "note" or orow != "note":
+                continue
+            i = bisect.bisect_left(times, t - 1e-6)
+            if i < len(times) and abs(times[i] - t) < 1e-6:
+                picked.append((t, bisect.bisect_right(times, t + 1e-6)))
+        if not picked:
+            return []
+        picked.sort()
+        return [picked[0]] if len(picked) == 1 else [picked[0], picked[-1]]
+
+    def _draw_combo_labels(self, p, note_cy):
+        """選んだ音符の右上に、何コンボ目かを出す(PeepoDrumKit のように)。"""
+        if self._note_drag is not None:
+            return
+        got = self.selected_combo_numbers()
+        if not got:
+            return
+        f = self.font()
+        f.setPixelSize(self.fpx(15))
+        f.setBold(True)
+        p.setFont(f)
+        r, g, b = self.RANGE_COLOR
+        for t, n in got:
+            rad = (self.NOTE_R_BIG if self._char_at_time(t) in ("3", "4")
+                   else self.NOTE_R)
+            _x0, x1 = self._object_hrange("note", t, rad)
+            x = x1 + 5
+            y = note_cy - rad - 4
+            text = str(n)
+            p.setPen(QColor(0, 0, 0, 200))
+            p.drawText(x + 1, y + 1, text)
+            p.setPen(QColor(r, g, b))
+            p.drawText(x, y, text)
+
     #: 選んだ命令を指す印。縦線の太さと、行の上に出す三角の大きさ(px)。
     CMD_PICK_W = 3
     CMD_PICK_TRI = 5
@@ -4585,6 +4630,7 @@ class ChartEditWaveform(WaveformWidget):
         rows_top, rows_h = self.RULER_H, h - self.RULER_H
         note_cy = note_top + (note_h - wave_h) // 2
         self._draw_selection(p, note_cy)
+        self._draw_combo_labels(p, note_cy)
         self._draw_note_drag(p, rows_top, rows_h, note_cy)
 
         # --- 合作: 相手のカーソル(自分の線より下に敷く) ---
