@@ -6,8 +6,9 @@
 
 - いつも写す: #BPMCHANGE / #MEASURE / #DELAY(#DELAY も時間を変えるので、
   外すと譜面がずれる)
-- 任意で写す: #SCROLL
-- 写さない: ゴーゴー・小節線の表示・分岐・歌詞などの命令、連打・風船
+- 任意で写す: #SCROLL / ゴーゴー(#GOGOSTART #GOGOEND)/ 小節線の表示
+  (#BARLINEOFF #BARLINEON)(利用者の指定 2026-12-10)
+- 写さない: 分岐・歌詞などの命令、連打・風船
   (音符と一緒に 0 になる)
 - 分岐があるときは、ひとつの系統(既定は達人 #M)の流れだけを写す。
   系統ごとに小節の並びが違うことがあるため。
@@ -19,6 +20,8 @@
 TIME_COMMANDS = ("#BPMCHANGE", "#MEASURE", "#DELAY")
 #: 任意で写す命令。
 SCROLL_COMMAND = "#SCROLL"
+GOGO_COMMANDS = ("#GOGOSTART", "#GOGOEND")
+BARLINE_COMMANDS = ("#BARLINEOFF", "#BARLINEON")
 #: 分岐の命令。
 _BRANCH_MARKS = {"#N": "N", "#E": "E", "#M": "M"}
 
@@ -27,11 +30,16 @@ def _command_name(s):
     return s.split()[0].upper() if s else ""
 
 
-def skeleton_lines(body, include_scroll=False, branch="M"):
+def skeleton_lines(body, include_scroll=False, branch="M",
+                   include_gogo=False, include_barline=False):
     """元のコースの本文(#START と #END の間の文字列)から、写す行の並びを作る。"""
     keep = set(TIME_COMMANDS)
     if include_scroll:
         keep.add(SCROLL_COMMAND)
+    if include_gogo:
+        keep.update(GOGO_COMMANDS)
+    if include_barline:
+        keep.update(BARLINE_COMMANDS)
     out = []
     # 作りかけの小節: [("n", 数) | ("c", 命令の行)]
     cur = []

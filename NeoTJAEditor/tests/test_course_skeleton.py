@@ -24,6 +24,15 @@ class SkeletonTest(unittest.TestCase):
         self.assertEqual(skeleton_lines(body, include_scroll=True),
                          ["#SCROLL 2", "0,"])
 
+    def test_gogo_and_barline_are_optional(self):
+        body = "#BARLINEOFF\n#GOGOSTART\n11\n#GOGOEND\n11,\n#BARLINEON\n1,\n"
+        self.assertEqual(skeleton_lines(body), ["0,", "0,"])
+        self.assertEqual(
+            skeleton_lines(body, include_gogo=True, include_barline=True),
+            ["#BARLINEOFF", "#GOGOSTART", "00", "#GOGOEND", "00,", "#BARLINEON", "0,"])
+        self.assertEqual(skeleton_lines(body, include_gogo=True),
+                         ["#GOGOSTART", "00", "#GOGOEND", "00,", "0,"])
+
     def test_mid_measure_command_keeps_position(self):
         body = "1010\n#BPMCHANGE 200\n10201010,\n#DELAY 0.5\n1,\n"
         self.assertEqual(skeleton_lines(body),

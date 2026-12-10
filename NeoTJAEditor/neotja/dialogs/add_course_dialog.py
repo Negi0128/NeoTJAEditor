@@ -85,6 +85,10 @@ class AddCourseDialog(QDialog):
         form.addWidget(self.cb_source, 3, 1)
         self.chk_scroll = QCheckBox("HS(#SCROLL)も写す")
         form.addWidget(self.chk_scroll, 4, 1)
+        self.chk_gogo = QCheckBox("ゴーゴー(#GOGOSTART/END)も写す")
+        form.addWidget(self.chk_gogo, 5, 1)
+        self.chk_barline = QCheckBox("小節線の表示(#BARLINEOFF/ON)も写す")
+        form.addWidget(self.chk_barline, 6, 1)
         self.cb_source.currentIndexChanged.connect(self._sync_source)
         self._sync_source()
         layout.addWidget(card)
@@ -113,7 +117,9 @@ class AddCourseDialog(QDialog):
         return int(self.spin_level.value())
 
     def _sync_source(self, *_a):
-        self.chk_scroll.setEnabled(self.source_course() is not None)
+        on = self.source_course() is not None
+        for chk in (self.chk_scroll, self.chk_gogo, self.chk_barline):
+            chk.setEnabled(on)
 
     def source_course(self):
         """BPM・拍子を写す元のコースの鍵。「なし」なら None。"""
@@ -121,3 +127,9 @@ class AddCourseDialog(QDialog):
 
     def include_scroll(self):
         return self.source_course() is not None and self.chk_scroll.isChecked()
+
+    def include_gogo(self):
+        return self.source_course() is not None and self.chk_gogo.isChecked()
+
+    def include_barline(self):
+        return self.source_course() is not None and self.chk_barline.isChecked()

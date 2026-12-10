@@ -760,9 +760,12 @@ class MainWindow(QMainWindow):
             return
         self.add_course(dlg.course_value(), dlg.level(),
                         source=dlg.source_course(),
-                        include_scroll=dlg.include_scroll())
+                        include_scroll=dlg.include_scroll(),
+                        include_gogo=dlg.include_gogo(),
+                        include_barline=dlg.include_barline())
 
-    def add_course(self, course_value, level, source=None, include_scroll=False):
+    def add_course(self, course_value, level, source=None, include_scroll=False,
+                   include_gogo=False, include_barline=False):
         """本文の末尾に COURSE:<course_value> のひな型を1つ書き足す。
 
         書く場所は末尾(最後の #END の後)。途中に挟むと、どのコースの
@@ -771,7 +774,8 @@ class MainWindow(QMainWindow):
         切り離す。1回の undo で消えるよう、1つの QTextCursor で書く。
 
         source にコースの鍵を渡すと、そのコースの小節の区切りと BPM・拍子
-        (include_scroll なら #SCROLL も)だけを写し、音符は 0 にする
+        (include_scroll / include_gogo / include_barline なら #SCROLL /
+        ゴーゴー / 小節線の表示も)だけを写し、音符は 0 にする
         (course_skeleton。利用者の要望 2026-12-10)。"""
         key = self.analyzer.course_key(course_value, fallback=None)
         if key is None:
@@ -796,7 +800,9 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage(
                     "%s が見つかりません" % self.analyzer.DIFF_LABEL.get(source, source), 4000)
                 return False
-            body = skeleton_lines(text[span[0]:span[1]], include_scroll) or [""]
+            body = skeleton_lines(text[span[0]:span[1]], include_scroll,
+                                  include_gogo=include_gogo,
+                                  include_barline=include_barline) or [""]
         head = ["COURSE:%s" % key, "LEVEL:%d" % int(level), "BALLOON:",
                 "SCOREINIT:", "SCOREDIFF:", "", "#START"]
         block = chr(10).join(head + body + ["#END", ""])

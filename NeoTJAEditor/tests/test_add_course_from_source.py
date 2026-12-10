@@ -12,13 +12,14 @@ class AddCourseFromSourceTest(unittest.TestCase):
             open_test_chart(win, root, body=(
                 "1111,\n#BPMCHANGE 180\n#SCROLL 2\n#GOGOSTART\n2222,\n"
                 "#GOGOEND\n#MEASURE 3/4\n12\n#BPMCHANGE 90\n1,"))
-            self.assertTrue(win.add_course("Edit", 9, source="Oni", include_scroll=True))
+            self.assertTrue(win.add_course("Edit", 9, source="Oni", include_scroll=True,
+                                           include_gogo=True))
             text = win.editor.toPlainText()
             added = text[text.index("COURSE:Edit"):]
             self.assertEqual(added, "\n".join([
                 "COURSE:Edit", "LEVEL:9", "BALLOON:", "SCOREINIT:", "SCOREDIFF:", "",
-                "#START", "0,", "#BPMCHANGE 180", "#SCROLL 2", "0,",
-                "#MEASURE 3/4", "00", "#BPMCHANGE 90", "0,", "#END", ""]))
+                "#START", "0,", "#BPMCHANGE 180", "#SCROLL 2", "#GOGOSTART", "0,",
+                "#GOGOEND", "#MEASURE 3/4", "00", "#BPMCHANGE 90", "0,", "#END", ""]))
             # 元のコースはそのまま。
             self.assertIn("#GOGOSTART\n2222,", text)
             # カーソルは #START の次の行。
