@@ -11,7 +11,7 @@ TJA に新しいコースを書き足すとき、COURSE: / LEVEL: / BALLOON: …
 2026-11-12)。欄は 1 枚のカードにまとめ、OK だけアクセント色。
 """
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QHBoxLayout, QPushButton, QSpinBox, QVBoxLayout,
+    QCheckBox, QComboBox, QDialog, QHBoxLayout, QPushButton, QSpinBox, QVBoxLayout,
 )
 
 from neotja.dialogs import set_default_button
@@ -73,6 +73,20 @@ class AddCourseDialog(QDialog):
         self.spin_level.setPrefix("★")
         form.addWidget(field_label("LEVEL"), 2, 0)
         form.addWidget(self.spin_level, 2, 1)
+
+        # 元にするコース: そのコースの BPM・拍子(と任意で HS)だけを写して、
+        # 音符の無いひな型を作る(利用者の要望 2026-12-10)。既定は「なし」。
+        self.cb_source = QComboBox()
+        self.cb_source.addItem("なし", None)
+        for key in COURSE_VALUES:
+            if key in present:
+                self.cb_source.addItem(TJACourseAnalyzer.DIFF_LABEL.get(key, key), key)
+        form.addWidget(field_label("元にするコース"), 3, 0)
+        form.addWidget(self.cb_source, 3, 1)
+        self.chk_scroll = QCheckBox("HS(#SCROLL)も写す")
+        form.addWidget(self.chk_scroll, 4, 1)
+        self.cb_source.currentIndexChanged.connect(self._sync_source)
+        self._sync_source()
         layout.addWidget(card)
         # 欄が窮屈に見えない幅。高さは中身なり。
         self.setMinimumWidth(400)
@@ -97,3 +111,13 @@ class AddCourseDialog(QDialog):
 
     def level(self):
         return int(self.spin_level.value())
+
+    def _sync_source(self, *_a):
+        self.chk_scroll.setEnabled(self.source_course() is not None)
+
+    def source_course(self):
+        """BPM・拍子を写す元のコースの鍵。「なし」なら None。"""
+        return self.cb_source.currentData()
+
+    def include_scroll(self):
+        return self.source_course() is not None and self.chk_scroll.isChecked()

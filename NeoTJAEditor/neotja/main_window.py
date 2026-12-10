@@ -758,15 +758,21 @@ class MainWindow(QMainWindow):
         dlg = AddCourseDialog(self._present_course_keys(), self)
         if dlg.exec() != QDialog.Accepted:
             return
-        self.add_course(dlg.course_value(), dlg.level())
+        self.add_course(dlg.course_value(), dlg.level(),
+                        source=dlg.source_course(),
+                        include_scroll=dlg.include_scroll())
 
-    def add_course(self, course_value, level):
+    def add_course(self, course_value, level, source=None, include_scroll=False):
         """本文の末尾に COURSE:<course_value> のひな型を1つ書き足す。
 
         書く場所は末尾(最後の #END の後)。途中に挟むと、どのコースの
         BALLOON: かが変わってしまう(balloon_defs_for は #START から上へ
         たどる)ので、必ず最後に足す。手前に空行を1つ置いて前のコースと
-        切り離す。1回の undo で消えるよう、1つの QTextCursor で書く。"""
+        切り離す。1回の undo で消えるよう、1つの QTextCursor で書く。
+
+        source にコースの鍵を渡すと、そのコースの小節の区切りと BPM・拍子
+        (include_scroll なら #SCROLL も)だけを写し、音符は 0 にする
+        (course_skeleton。利用者の要望 2026-12-10)。"""
         key = self.analyzer.course_key(course_value, fallback=None)
         if key is None:
             self.statusBar().showMessage("その難易度は書けません: %s" % course_value, 4000)
@@ -780,9 +786,20 @@ class MainWindow(QMainWindow):
         # 末尾の空行を数えて「ちょうど1行の空行」になるように前置きを決める。
         tail = text.rstrip(chr(10))
         lead = "" if not tail else chr(10) * 2
-        block = chr(10).join([
-            "COURSE:%s" % key, "LEVEL:%d" % int(level), "BALLOON:",
-            "SCOREINIT:", "SCOREDIFF:", "", "#START", "", "#END", ""])
+        body = [""]
+        if source:
+            from neotja import note_edit
+            from neotja.course_skeleton import skeleton_lines
+            span = note_edit.course_body_span(
+                text, self.analyzer.course_line_range(text, source))
+            if span is None:
+                self.statusBar().showMessage(
+                    "%s が見つかりません" % self.analyzer.DIFF_LABEL.get(source, source), 4000)
+                return False
+            body = skeleton_lines(text[span[0]:span[1]], include_scroll) or [""]
+        head = ["COURSE:%s" % key, "LEVEL:%d" % int(level), "BALLOON:",
+                "SCOREINIT:", "SCOREDIFF:", "", "#START"]
+        block = chr(10).join(head + body + ["#END", ""])
         cursor = QTextCursor(doc)
         cursor.beginEditBlock()
         cursor.movePosition(QTextCursor.MoveOperation.End)
@@ -797,9 +814,9 @@ class MainWindow(QMainWindow):
         self.editor.mark_edited(start, cursor.position())
         self.setWindowModified(True)
         self._force_update()
-        # カーソルは #START と #END の間の空行へ — すぐ音符を打てるように。
-        empty_line = doc.blockCount() - 1 - 2     # 末尾: "" / "#END" / "" の並び
-        cur = QTextCursor(doc.findBlockByNumber(max(0, empty_line)))
+        # カーソルは #START の次の行へ — すぐ音符を打てるように。
+        first_body = doc.findBlock(start + len(lead) + len(chr(10).join(head)) + 1)
+        cur = QTextCursor(first_body)
         self.editor.setTextCursor(cur)
         self.editor.centerCursor()
         self.editor.setFocus(Qt.OtherFocusReason)
