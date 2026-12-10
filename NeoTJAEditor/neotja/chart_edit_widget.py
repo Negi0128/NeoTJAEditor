@@ -4139,14 +4139,64 @@ class ChartEditWaveform(WaveformWidget):
                 s = self._measure_grid(m) - 1
         return (m, s)
 
+    def _sel_draw_lists(self):
+        """選択の枠を描くための控え: (時刻順の [(時刻, 鍵, 行, 半幅)],
+        帯の一覧, 帯で囲む鍵の集まり)。選択か譜面が変わったときだけ作り直す。
+
+        毎コマ選択の全部を回していたので、たくさん選ぶと作譜の描画が重く
+        なっていた(全1024個で 1コマ 14ms。利用者の報告 2026-12-10「選択して
+        いると fps が 100 くらい落ちる」)。毎コマは画面に入る所だけを描く。"""
+        self._ensure_object_index()
+        key = (self._sel_version, self._sel, self._object_index_key)
+        ck = getattr(self, "_sel_draw_key", None)
+        if ck is not None and ck[0] == key[0] and ck[1] is key[1] and ck[2] == key[2]:
+            return self._sel_draw_cache
+        spans = list(self._selected_spans())
+        span_keys = set()
+        for k0, k1, *_rest in spans:
+            span_keys.update((k0, k1))
+        objs = sorted(((t, k, orow, half)
+                       for k, orow, t, half in self._selected_objects(self._sel)
+                       if k not in span_keys), key=lambda o: o[0])
+        self._sel_draw_cache = (objs, spans, span_keys)
+        self._sel_draw_key = key
+        return self._sel_draw_cache
+
+    #: 画面の外にどれだけはみ出たものまで描くか(px)。音符の枠・命令の印が
+    #: 端で切れないぶん。
+    SEL_DRAW_MARGIN = 80
+
+    def _visible_sel_objects(self, objs):
+        """時刻順の objs のうち、画面に入るものだけ(描くときと同じ「秒→画素」
+        で二分探索する)。"""
+        sx = self._sec_to_x
+        m = self.SEL_DRAW_MARGIN
+
+        def first_at_or_right(px):
+            a, z = 0, len(objs)
+            while a < z:
+                mid = (a + z) // 2
+                if sx(objs[mid][0]) < px:
+                    a = mid + 1
+                else:
+                    z = mid
+            return a
+        return objs[first_at_or_right(-m):first_at_or_right(self.width() + m)]
+
     def _draw_span_selection(self, p, rows):
         """両端がそろって選ばれている帯を、1つの枠で囲む。囲んだ鍵を返す。
 
         ゴーゴー・小節線の帯と、連打・風船(頭と終端)が対象。端を別々に
         囲むと、長い帯では緑の四角が離れた2つに見えて分かりにくかった
         (利用者の指定 2026-10-08)。"""
-        done = set()
-        for k0, k1, row, st, e, detail in self._selected_spans():
+        _objs, spans, span_keys = self._sel_draw_lists()
+        done = span_keys
+        w = self.width()
+        m = self.SEL_DRAW_MARGIN
+        dragging = self._note_drag is not None
+        for k0, k1, row, st, e, detail in spans:
+            if not dragging and (self._sec_to_x(e) < -m or self._sec_to_x(st) > w + m):
+                continue
             if row != "note":
                 rect = rows.get(row)
                 if rect is None:
@@ -4172,7 +4222,6 @@ class ChartEditWaveform(WaveformWidget):
                 x1 = self._sec_to_x(e) + dx1
                 p.drawRect(int(min(x0, x1)) - half - 3, v[0],
                            int(abs(x1 - x0)) + 2 * half + 6, v[1] - v[0])
-            done.update((k0, k1))
         return done
 
     def _draw_selection(self, p, note_cy):
@@ -4187,7 +4236,10 @@ class ChartEditWaveform(WaveformWidget):
             # 両端がそろって選ばれている帯は、端を2つ囲むのではなく**帯ぜんたい**
             # を1つの枠で囲む(利用者の指定 2026-10-08: 端だけ緑だと見にくい)。
             done = self._draw_span_selection(p, rows)
-            for key, orow, t, half in self._selected_objects(self._sel):
+            objs = self._sel_draw_lists()[0]
+            if self._note_drag is None:
+                objs = self._visible_sel_objects(objs)
+            for t, key, orow, half in objs:
                 if key in done:
                     continue
                 rect = rows.get(orow)
