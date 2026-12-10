@@ -2754,6 +2754,10 @@ class ChartPreviewWidget(QWidget):
     _sel_text = {}
     #: 枠の絵 {半径: QPixmap}。
     _sel_box_pix = {}
+    #: まとめた枠の線。
+    _sel_run_pen = None
+    #: 数字1文字ぶんの幅(間引きの見積もり用)。
+    _sel_digit_w = 10.0
 
     #: 枠と数字の絵を作る倍率。描く先の実際の拡大率に合わせる — 合わないと
     #: 毎コマ拡大縮小して貼ることになり、密な譜面で1コマ 2ms 以上重くなった。
@@ -2786,6 +2790,7 @@ class ChartPreviewWidget(QWidget):
                 f.setPixelSize(int(self.NOTE_R_SMALL * 0.7))
                 f.setBold(False)
                 self._sel_font = f
+                self._sel_digit_w = QFontMetricsF(f).horizontalAdvance("0")
             fm = QFontMetricsF(self._sel_font)
             text = str(n)
             w, h = fm.horizontalAdvance(text) + 4, fm.height() + 2
@@ -2810,9 +2815,12 @@ class ChartPreviewWidget(QWidget):
     def _draw_selected_notes(self, painter, boxes, mid_y):
         """選んだ音符を緑の枠で囲み、真上にコンボ番号を出す。
 
-        枠も数字も前もって絵にしておき、毎コマは貼るだけ(drawRect や文字の
-        描画を毎コマ繰り返すと、密な譜面で全部選んだときに1コマ 2ms 近く
-        増えた)。"""
+        続けて選ばれていて枠がくっつく音符は1つの枠にまとめ、数字は隣と
+        ぶつかるときだけ倍数に間引く(combo_labels。作譜ペインと同じ決め方)。
+        1つだけの枠と数字は前もって絵にしておき、毎コマは貼るだけ(drawRect や
+        文字の描画を毎コマ繰り返すと、密な譜面で全部選んだときに1コマ 2ms
+        近く増えた)。"""
+        from neotja.combo_labels import merge_runs, pick_labels
         dev = painter.device()
         scale = abs(painter.worldTransform().m11()) * (
             dev.devicePixelRatioF() if dev is not None else 1.0)
@@ -2822,16 +2830,36 @@ class ChartPreviewWidget(QWidget):
             self._sel_text = {}
             self._sel_box_pix = {}
         labels = self._sel_note_label
-        for x, r, i in boxes:
-            box = self._sel_box_pixmap(r)
-            half = r + 6
-            painter.drawPixmap(QPointF(x - half, mid_y - half), box)
-            n = labels.get(i)
-            if n is not None:
-                num = self._sel_num_pixmap(n)
-                d = num.devicePixelRatio()
-                nw, nh = num.width() / d, num.height() / d
-                painter.drawPixmap(QPointF(x - nw / 2, mid_y - half - nh + 2), num)
+        pad = 6
+        notes = sorted((x, r, labels.get(i, 0)) for x, r, i in boxes)
+        rad = {n: r for _x, r, n in notes}
+        xs = {n: x for x, _r, n in notes}
+        runs = merge_runs([(x - r - pad, x + r + pad, n) for x, r, n in notes])
+        top_of = {}
+        for a0, a1, n0, n1 in runs:
+            rr = max(rad[n] for n in range(n0, n1 + 1) if n in rad)
+            if n0 == n1:
+                painter.drawPixmap(QPointF(xs[n0] - rad[n0] - pad, mid_y - rad[n0] - pad),
+                                   self._sel_box_pixmap(rad[n0]))
+            else:
+                if self._sel_run_pen is None:
+                    self._sel_run_pen = QPen(QColor(90, 220, 130, 235), 2)
+                painter.setPen(self._sel_run_pen)
+                painter.setBrush(Qt.NoBrush)
+                painter.drawRect(QRectF(a0 + 2, mid_y - rr - pad + 2,
+                                        a1 - a0 - 4, 2 * (rr + pad) - 4))
+            for n in range(n0, n1 + 1):
+                top_of[n] = mid_y - rr - pad
+        if self._sel_font is None:
+            self._sel_num_pixmap(0)
+        dw = self._sel_digit_w
+        items = [(x, len(str(n)) * dw + 4, n) for x, _r, n in notes]
+        ends = {n for run in runs for n in (run[2], run[3])}
+        for n in pick_labels(items, ends):
+            num = self._sel_num_pixmap(n)
+            d = num.devicePixelRatio()
+            nw, nh = num.width() / d, num.height() / d
+            painter.drawPixmap(QPointF(xs[n] - nw / 2, top_of[n] - nh + 2), num)
 
     def mousePressEvent(self, event):
         if self._controls_locked:
