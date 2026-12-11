@@ -102,6 +102,16 @@ _tunnel_datas = [(_tunnel_exe, 'tools')] if os.path.exists(_tunnel_exe) else []
 if not _tunnel_datas:
     print('[spec] tools/cloudflared.exe が無いので、合作はLANのみになります')
 
+# YouTube などから落とすための公式の yt-dlp.exe と、YouTube を読み解くのに
+# 使う deno.exe。**あれば同梱する**(neotja/ytdlp_exe.py を参照)。無ければ
+# 中の yt_dlp モジュール(Python 3.9 で入る古い版)で落とす。
+for _name in ('yt-dlp.exe', 'deno.exe'):
+    _p = os.path.join(SPECPATH, 'tools', _name)
+    if os.path.exists(_p):
+        _tunnel_datas.append((_p, 'tools'))
+    else:
+        print('[spec] tools/%s が無いので同梱しません' % _name)
+
 # 非公開リポジトリから更新を取るための鍵。update_token.txt(または環境変数
 # NEOTJA_UPDATE_TOKEN)があれば neotja/_update_token.py を作って積む。無くても
 # 組み立ては通り、鍵なしの exe になる(build_version.py の説明を参照)。

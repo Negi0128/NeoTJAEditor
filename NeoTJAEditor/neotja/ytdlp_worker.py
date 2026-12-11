@@ -264,7 +264,52 @@ class YtDlpDownloadWorker(QThread):
                 'youtube': {'player_client': [player_client]}}
         return ydl_opts
 
+    def _attempt_download_exe(self, ytdlp, ffmpeg_path, player_client):
+        """同梱の yt-dlp.exe で1回落とす(neotja/ytdlp_exe.py の説明を参照)。"""
+        from neotja import ytdlp_exe
+        from neotja.child_env import child_env
+        args = ytdlp_exe.build_args(ytdlp, self.url, self.out_dir, ffmpeg_path,
+                                    want=self.want, player_client=player_client,
+                                    deno=ytdlp_exe.find_deno())
+
+        def on_progress(pct):
+            self.progress_pct.emit(pct)
+            self.progress.emit(("ダウンロード中... %.1f%%" % pct) if pct >= 0
+                               else "ダウンロード中...")
+
+        def on_postprocess():
+            self.progress_pct.emit(-1.0)
+            self.progress.emit("映像をまとめています..." if self.want == "video"
+                               else "音声をOGGに変換中...")
+        try:
+            info = ytdlp_exe.run(args, on_progress, on_postprocess,
+                                 cancelled=lambda: self._cancelled,
+                                 env=child_env())
+        except InterruptedError:
+            raise DownloadCancelled("cancelled")
+        got = info.get("filepath") or ""
+        title = info.get("title") or "untitled"
+        uploader = info.get("uploader") or info.get("channel") or ""
+        thumbnail_url = info.get("thumbnail") or ""
+        if self.want == "video":
+            try:
+                self._attempt_height = int(info.get("height") or 0) or None
+            except (TypeError, ValueError):
+                self._attempt_height = None
+            if not os.path.exists(got):
+                raise RuntimeError("落とした動画が見つかりません: %s" % got)
+            return got, title, uploader, thumbnail_url
+        ogg_path = os.path.splitext(got)[0] + ".ogg"
+        if not os.path.exists(ogg_path):
+            raise RuntimeError(f"変換後のOGGファイルが見つかりません: {ogg_path}")
+        return ogg_path, title, uploader, thumbnail_url
+
     def _attempt_download(self, yt_dlp, ffmpeg_path, player_client):
+        from neotja import ytdlp_exe
+        ytdlp = ytdlp_exe.find_ytdlp()
+        if ytdlp:
+            return self._attempt_download_exe(ytdlp, ffmpeg_path, player_client)
+
         def hook(d):
             if self._cancelled:
                 raise DownloadCancelled("cancelled")
