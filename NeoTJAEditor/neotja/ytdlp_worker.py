@@ -38,6 +38,40 @@ def _strip_pyinstaller_env():
             os.environ.pop(key, None)
 
 
+#: YouTube の失敗の中身 → 案内。上から順に見て最初に当たったもの。
+#: 以前はどんな失敗でも「BOT対策が原因の可能性」と出していたので、
+#: 落とす部品(yt-dlp)が古いだけのとき(2026-12-12 の
+#: 「Requested format is not available」)も誤った案内になっていた。
+_YOUTUBE_HINTS = (
+    (("not a bot", "confirm you’re not", "confirm you're not", "429",
+      "too many requests"),
+     "YouTube側のダウンロード制限(BOT対策)にかかっています。"
+     "時間を置いてから試してみてください。"),
+    (("private video", "video unavailable", "members-only", "join this channel",
+      "sign in to confirm your age", "age-restricted", "removed by the uploader",
+      "not available in your country", "copyright"),
+     "この動画は落とせません(非公開・削除済み・年齢制限・地域制限など)。"
+     "ブラウザで見られるか確かめてください。"),
+    (("requested format is not available", "page needs to be reloaded",
+      "unable to extract", "nsig", "signature", "sabr"),
+     "YouTube側の仕組みが変わり、アプリに入っている取り込み用の部品(yt-dlp)が"
+     "付いていけていない可能性があります。アプリの更新をお待ちください。"),
+    (("unable to download webpage", "getaddrinfo", "timed out", "connection",
+      "network is unreachable", "ssl"),
+     "通信に失敗しました。インターネットにつながっているか確かめてください。"),
+)
+
+
+def youtube_failure_hint(message):
+    """YouTube から落とせなかったときの案内。当てはまるものが無ければ
+    空文字(素のエラーだけ出す。当て推量の案内はしない)。"""
+    low = (message or "").lower()
+    for keys, hint in _YOUTUBE_HINTS:
+        if any(k in low for k in keys):
+            return hint
+    return ""
+
+
 class DownloadCancelled(Exception):
     pass
 
@@ -199,11 +233,8 @@ class YtDlpDownloadWorker(QThread):
         if self._cancelled:
             self.failed.emit("キャンセルされました。")
         elif is_youtube_url(self.url):
-            self.failed.emit(
-                f"{last_error}\n\n"
-                "YouTube側のダウンロード制限(BOT対策)が原因の可能性があります。"
-                "時間を置くか、別の動画・別のURLで試してみてください。"
-            )
+            hint = youtube_failure_hint(str(last_error))
+            self.failed.emit(f"{last_error}\n\n{hint}" if hint else f"{last_error}")
         else:
             # 他サイトでBOT対策の話をされても的外れなので、素のエラーだけ出す
             # (利用者の指定 2026-10-05)。
