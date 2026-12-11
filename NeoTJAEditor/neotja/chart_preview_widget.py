@@ -4096,6 +4096,10 @@ class ChartPreviewWidget(QWidget):
     #: 字の下端をそろえる線(段の上からの px。SENotes.png の段の座標)。
     #: ドン・カッなど多くの字の下端(28)に合わせる。
     SE_BASELINE_ROW_Y = 28
+    #: 下端をそろえず、素材の段の中の位置のまま置く字(TNDE と同じ置き方)。
+    #: 「コ」は左4割の下端が本当の下端より上に出るので、そろえると 2px
+    #: 下へ押し下げられて見えていた(利用者の報告 2026-12-12)。
+    SE_NATIVE_LABELS = frozenset(("コ",))
     _se_ink = None
     _se_row_h = 0
 
@@ -4115,6 +4119,8 @@ class ChartPreviewWidget(QWidget):
             return se_y
         k = self._se_scale_k(footer_h)
         top = self._se_ink[idx][0]
+        if align_label is None and label in self.SE_NATIVE_LABELS:
+            return se_y + top * k
         a_idx = idx
         if align_label is not None:
             a = self._se_index(align_label, big)

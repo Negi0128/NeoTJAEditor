@@ -15,7 +15,7 @@ class SeSpriteBaselineTests(unittest.TestCase):
                 self.skipTest("SENotes.png が無い環境")
             footer_h, se_y = 26, 100.0
             bottoms = set()
-            for label, big in (("ドン", False), ("カ", False), ("コ", False),
+            for label, big in (("ドン", False), ("カ", False),
                                ("カッ", False), ("ド", False), ("れんだ", False),
                                ("ドン", True), ("カッ", True)):
                 spr = cp._se_scaled(label, big, footer_h)
@@ -28,6 +28,13 @@ class SeSpriteBaselineTests(unittest.TestCase):
                 self.assertAlmostEqual(spr.height(), (bot - top + 1) * k, delta=1)
                 bottoms.add(round(y + (base - top) * k, 3))
             self.assertEqual(len(bottoms), 1, bottoms)
+            # 「コ」は素材の段の中の位置のまま(下へ押し下げない。2026-12-12)。
+            k = cp._se_scale_k(footer_h)
+            top = cp._se_ink[cp._se_index("コ", False)][0]
+            self.assertAlmostEqual(cp._se_draw_y("コ", False, footer_h, se_y),
+                                   se_y + top * k)
+            self.assertLessEqual(cp._se_draw_y("コ", False, footer_h, se_y),
+                                 cp._se_draw_y("ド", False, footer_h, se_y) + 2 * k)
             # ドン(大)は括弧が下へはみ出すので、線は段の下端より上にある
             # (以前は括弧の下端で合わせて「ドン」が上へずれていた)。
             top, bot, base = cp._se_ink[cp._se_index("ドン", True)]
