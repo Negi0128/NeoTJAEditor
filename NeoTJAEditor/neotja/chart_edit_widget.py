@@ -3334,11 +3334,29 @@ class ChartEditWaveform(WaveformWidget):
         if self._cmd_popup is not None:
             self._cmd_popup.close()
         popup = _CommandInput(self, label, text, accept)
-        x = self._sec_to_x(self.cursor_time())
+        # 赤い線が窓の外(ホイールで景色だけ送ったあと)なら、先に景色を
+        # 赤い線へ戻す。欄は赤い線の真上に出すので、戻さないと欄が窓の外、
+        # 送った量によっては画面の外へ出て見えなくなり「歌詞の欄が開かない」
+        # ように見えていた(利用者の報告 2026-12-12)。どこに入るのかも見える。
+        t = self.cursor_time()
+        span = self._visible_span()
+        x = self._sec_to_x(t)
+        if span > 0 and not (self.LANE_X0 <= x <= self.width()):
+            hi = (max(0.0, self.duration - span) if self.duration > 0
+                  else max(0.0, float(t)))
+            self.scroll_view_to(max(0.0, min(float(t) - span * self.FOLLOW_FRAC, hi)),
+                                animate=False)
+            x = self._sec_to_x(t)
         _wh, top, _strip, _b, _c = self._strip_rects()
         popup.adjustSize()
         pos = self.mapToGlobal(QPoint(max(0, x - popup.width() // 2),
                                       max(0, top - popup.height() - 4)))
+        # 念のため、欄が画面からはみ出さないように押さえる。
+        scr = self.screen()
+        if scr is not None:
+            g = scr.availableGeometry()
+            pos = QPoint(max(g.left(), min(pos.x(), g.right() - popup.width())),
+                         max(g.top(), min(pos.y(), g.bottom() - popup.height())))
         popup.open_at(pos)
         self._cmd_popup = popup
         return popup
