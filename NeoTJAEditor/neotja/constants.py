@@ -2,7 +2,7 @@ import datetime
 from decimal import getcontext
 
 APP_NAME = "NeoTJAEditor"
-VERSION = "15.8.1"
+VERSION = "15.8.2"
 
 getcontext().prec = 50
 
