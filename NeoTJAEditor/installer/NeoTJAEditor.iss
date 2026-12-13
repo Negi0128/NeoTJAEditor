@@ -86,7 +86,7 @@ var
   SystemPage, NamePage, LookPage, EditPage, RecordPage, OnlinePage: TWizardPage;
   DesktopCheck, NoSystemCheck, AutoSaveCheck, InputSoundCheck, DiscordCheck, UpdateCheck: TNewCheckBox;
   SystemEdit, NameEdit, TitleEdit, RecordEdit: TNewEdit;
-  TitleColor, DanCombo: TNewComboBox;
+  TitleColor, DanCombo, DanBack, DanColor: TNewComboBox;
   DarkRadio, LightRadio: TNewRadioButton;
   SystemButton, RecordButton: TNewButton;
   SystemStatus: TNewStaticText;
@@ -299,6 +299,9 @@ begin
   AddLine(Lines, 'nameplate_title', '"' + JsonText(Trim(TitleEdit.Text)) + '"');
   AddLine(Lines, 'nameplate_title_type', IntToStr(TitleColor.ItemIndex));
   AddLine(Lines, 'nameplate_dan', '"' + Dan + '"');
+  AddLine(Lines, 'nameplate_dan_type', IntToStr(DanBack.ItemIndex));
+  if DanColor.ItemIndex = 0 then Dan := 'white' else Dan := 'gold';
+  AddLine(Lines, 'nameplate_dan_text_color', '"' + Dan + '"');
   { 文字の位置と大きさは利用者(Negi)の値が基準 }
   AddLine(Lines, 'nameplate_title_size', '13');
   AddLine(Lines, 'nameplate_name_dy', '-1');
@@ -439,6 +442,13 @@ begin
     RecordEdit.Text := D;
 end;
 
+{ 段位を出さないなら、背景と文字の色は選べなくする。 }
+procedure DanChanged(Sender: TObject);
+begin
+  DanBack.Enabled := DanCombo.ItemIndex > 0;
+  DanColor.Enabled := DanCombo.ItemIndex > 0;
+end;
+
 { 最初の設定。ジャンルごとに1画面ずつ聞く(利用者 2026-12-13)。前の設定がある人には出さない。 }
 procedure CreateSettingPages;
 var
@@ -460,6 +470,15 @@ begin
   Y := Y + ScaleY(32);
   AddLabel(NamePage, Y, '段位');
   DanCombo := AddCombo(NamePage, X, Y, '(出さない),五級,四級,三級,二級,一級,初段,二段,三段,四段,五段,六段,七段,八段,九段,十段,玄人,名人,超人,達人', 0);
+  DanCombo.OnChange := @DanChanged;
+  Y := Y + ScaleY(32);
+  AddLabel(NamePage, Y, '段位の背景');
+  DanBack := AddCombo(NamePage, X, Y, '白,金,虹', 2);
+  Y := Y + ScaleY(32);
+  AddLabel(NamePage, Y, '段位の文字');
+  DanColor := AddCombo(NamePage, X, Y, '白,金', 1);
+  AddNote(NamePage, X + DanColor.Width + ScaleX(12), Y + ScaleY(3), '金合格なら「金」です。');
+  DanChanged(nil);
 
   LookPage := CreateCustomPage(NamePage.ID, 'テーマ', '');
   Y := AddNote(LookPage, 0, 0, 'エディタ全体の色です。') + ScaleY(14);
