@@ -283,6 +283,39 @@ begin
     Log('settings.json を書けませんでした');
 end;
 
+{ 前の Neo を消してから入れ直した人の設定には、もう無い System の場所が残って
+  いて、起動のたびに警告が出る。入れた先に System があるときだけ、その1行を
+  空にする。まだ使える場所の指定と、ほかの設定には触らない。 }
+procedure ForgetDeadSystem(const Path: String);
+var
+  Lines: TArrayOfString;
+  I, P, E: Integer;
+  S, V: String;
+begin
+  if not HasSystem or not FileExists(Path) then Exit;
+  if not LoadStringsFromFile(Path, Lines) then Exit;
+  for I := 0 to GetArrayLength(Lines) - 1 do begin
+    P := Pos('"system_dir": "', Lines[I]);
+    if (P = 0) or (Trim(Copy(Lines[I], 1, P - 1)) <> '') then Continue;
+    V := TextBetween(Lines[I], '"system_dir": "', '"');
+    StringChangeEx(V, '\\', '\', True);
+    StringChangeEx(V, '/', '\', True);
+    if (V = '') or ValidSystem(V) then Exit;
+    P := P + Length('"system_dir": "');
+    { 閉じる " の場所。それより後ろ(カンマ)はそのまま残す }
+    E := P;
+    while (E <= Length(Lines[I])) and (Lines[I][E] <> '"') do E := E + 1;
+    Log('system_dir ' + IntToStr(P) + '-' + IntToStr(E) + ' / ' + IntToStr(Length(Lines[I])));
+    if E > Length(Lines[I]) then Exit;
+    S := Lines[I];
+    Delete(S, P, E - P);
+    Lines[I] := S;
+    if not SaveStringsToUTF8FileWithoutBOM(Path, Lines, False) then
+      Log('system_dir を直せませんでした');
+    Exit;
+  end;
+end;
+
 { ------------------------------------------------------------ 画面 }
 
 procedure InitializeWizard;
@@ -408,6 +441,9 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if CurStep = ssPostInstall then
+  if CurStep = ssPostInstall then begin
     WriteSettings;
+    ForgetDeadSystem(ExpandConstant('{app}\settings.json'));
+    ForgetDeadSystem(ExpandConstant('{#FallbackSettings}'));
+  end;
 end;
