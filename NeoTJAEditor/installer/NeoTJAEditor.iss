@@ -458,13 +458,13 @@ begin
   Indent := ScaleX(18);
 
   NamePage := CreateCustomPage(SystemPage.ID, 'ネームプレート', '');
-  Y := AddNote(NamePage, 0, 0, '再生画面に出る、プレイヤーの名札です。') + ScaleY(12);
+  Y := ScaleY(4);
   AddLabel(NamePage, Y, '名前');
   NameEdit := AddEdit(NamePage, X, Y, MAX_NAME, ExpandConstant('{param:PLATE|どんちゃん}'));
   Y := Y + ScaleY(32);
   AddLabel(NamePage, Y, '称号');
   TitleEdit := AddEdit(NamePage, X, Y, MAX_TITLE, '');
-  Y := AddNote(NamePage, X, Y + TitleEdit.Height + ScaleY(4), '名前の上の帯に入る文字です。空欄なら帯ごと出ません。') + ScaleY(10);
+  Y := Y + ScaleY(32);
   AddLabel(NamePage, Y, '称号の色');
   TitleColor := AddCombo(NamePage, X, Y, '木,金,紫', 2);
   Y := Y + ScaleY(32);
@@ -475,17 +475,13 @@ begin
   AddLabel(NamePage, Y, '段位の背景');
   DanBack := AddCombo(NamePage, X, Y, '白,金,虹', 2);
   Y := Y + ScaleY(32);
-  AddLabel(NamePage, Y, '段位の文字');
+  AddLabel(NamePage, Y, '段位の文字色');
   DanColor := AddCombo(NamePage, X, Y, '白,金', 1);
-  AddNote(NamePage, X + DanColor.Width + ScaleX(12), Y + ScaleY(3), '金合格なら「金」です。');
   DanChanged(nil);
 
   LookPage := CreateCustomPage(NamePage.ID, 'テーマ', '');
-  Y := AddNote(LookPage, 0, 0, 'エディタ全体の色です。') + ScaleY(14);
-  DarkRadio := AddRadio(LookPage, Y, 'ダーク', True);
-  Y := AddNote(LookPage, Indent, Y + ScaleY(22), '黒い背景に明るい文字です。') + ScaleY(14);
-  LightRadio := AddRadio(LookPage, Y, 'ライト', False);
-  AddNote(LookPage, Indent, Y + ScaleY(22), '白い背景に暗い文字です。');
+  DarkRadio := AddRadio(LookPage, ScaleY(4), 'ダーク', True);
+  LightRadio := AddRadio(LookPage, ScaleY(34), 'ライト', False);
 
   EditPage := CreateCustomPage(LookPage.ID, '編集', '');
   Y := 0;
@@ -495,7 +491,7 @@ begin
   AddNote(EditPage, Indent, Y + ScaleY(22), '音符を打つたびに、ドンやカツの音が鳴ります。');
 
   RecordPage := CreateCustomPage(EditPage.ID, '動画の保存先', '');
-  Y := AddNote(RecordPage, 0, 0, '譜面を動画に書き出すときの保存先です。動画は容量が大きいので、空きの多いドライブがおすすめです。') + ScaleY(12);
+  Y := ScaleY(8);
   RecordButton := TNewButton.Create(RecordPage);
   RecordButton.Parent := RecordPage.Surface;
   RecordButton.Caption := WizardForm.DirBrowseButton.Caption;
@@ -507,7 +503,6 @@ begin
   RecordEdit := AddEdit(RecordPage, 0, Y, 0, ExpandConstant('{param:RECDIR|}'));
   RecordEdit.Width := RecordButton.Left - ScaleX(10);
   RecordEdit.TabOrder := 0;
-  AddNote(RecordPage, 0, Y + RecordEdit.Height + ScaleY(8), '空欄のままだと、最初はインストール先の「ユーザーデータ\録画」に保存します。');
 
   OnlinePage := CreateCustomPage(RecordPage.ID, 'Discord と更新', '');
   Y := 0;
