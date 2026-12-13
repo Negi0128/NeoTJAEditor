@@ -30,11 +30,11 @@ AppPublisher=Negi0128
 DefaultDirName={autopf}\{#AppTitle}
 ; 管理者権限は求めない。アプリは自分で exe を入れ替え、隣に設定を書くため。
 PrivilegesRequired=lowest
-DisableWelcomePage=yes
+DisableWelcomePage=no
 DisableDirPage=no
 DirExistsWarning=no
 DisableProgramGroupPage=yes
-DisableReadyPage=yes
+DisableReadyPage=no
 WizardStyle=modern
 SetupIconFile=..\app_icon.ico
 WizardSmallImageFile={#SmallImage}
@@ -53,6 +53,13 @@ Name: "ja"; MessagesFile: "compiler:Languages\Japanese.isl"
 SetupWindowTitle=%1 セットアップ
 WizardSelectDir=インストール先
 WizardInstalling=インストール中
+WelcomeLabel1=NeoTJAEditor をインストールします
+WelcomeLabel2=%n
+ClickNext=%n
+WizardReady=インストールを始めます
+ReadyLabel1=%n
+ReadyLabel2a=%n
+ReadyLabel2b=%n
 WizardPreparing=ダウンロード
 SelectDirDesc=%n
 InstallingLabel=%n
@@ -581,19 +588,31 @@ begin
     Result := HasSettings;
 end;
 
-{ この次がもうインストールなら、ボタンもそう書く。 }
 procedure CurPageChanged(CurPageID: Integer);
-var
-  Last: Boolean;
 begin
-  Last := (CurPageID = OnlinePage.ID)
-    or ((CurPageID = SystemPage.ID) and HasSettings)
-    or ((CurPageID = wpSelectDir) and HasSystem and HasSettings);
-  if Last then
-    WizardForm.NextButton.Caption := SetupMessage(msgButtonInstall)
-  else if (CurPageID = wpSelectDir) or (CurPageID = SystemPage.ID) or (CurPageID = NamePage.ID)
-      or (CurPageID = LookPage.ID) or (CurPageID = EditPage.ID) or (CurPageID = RecordPage.ID) then
-    WizardForm.NextButton.Caption := SetupMessage(msgButtonNext);
+  if CurPageID = wpReady then begin
+    WizardForm.ReadyLabel.Visible := False;
+    WizardForm.ReadyMemo.Top := ScaleY(8);
+  end;
+end;
+
+{ 始める前に、選んだ内容を見せる。 }
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
+  MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
+var
+  Gap: String;
+begin
+  Gap := NewLine + NewLine;
+  Result := 'インストール先' + NewLine + Space + WizardDirValue;
+  if WantSystem then
+    Result := Result + Gap + 'コピーする System' + NewLine + Space + SystemSource('')
+  else if not HasSystem then
+    Result := Result + Gap + 'System' + NewLine + Space + 'コピーしない';
+  if not HasSettings then begin
+    Result := Result + Gap + 'ネームプレート' + NewLine + Space + Trim(NameEdit.Text);
+    if Trim(RecordEdit.Text) <> '' then
+      Result := Result + Gap + '動画の保存先' + NewLine + Space + Trim(RecordEdit.Text);
+  end;
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
