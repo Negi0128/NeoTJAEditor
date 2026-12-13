@@ -350,6 +350,10 @@ NAMEPLATE_LAYOUTS = {
 NAMEPLATE_DAN_GAP = 3
 #: 名前を板の右端から離す量(px)。
 NAMEPLATE_NAME_PAD = 6
+#: 称号と名前の字を収める範囲。左は 1P の丸(段位があれば段位)の右、右は板の
+#: 右端から、それぞれこれだけ内側。右は板の角が丸いぶん多めに取る。
+NAMEPLATE_TEXT_LEFT_PAD = 1
+NAMEPLATE_TEXT_RIGHT_PAD = 10
 # 縁取りの太さは配置のほう(*_line)で持つ。画面を見ながら変えたいため。
 NAMEPLATE_NAME_COLOR = "#ffffff"        # 白文字に黒縁
 NAMEPLATE_NAME_OUTLINE = "#000000"
@@ -1379,11 +1383,15 @@ class NameplateRenderer:
         return self._title_pm
 
     def _text(self, p, key, text, box, size, fill, outline, outline_w,
-              off=(0, 0), spacing=0):
+              off=(0, 0), spacing=0, span=None):
         """枠 box の中心に text を書く。字形は曲名と同じ勘亭流。
 
         枠より横に長くなる名前・称号は、はみ出さないよう横だけ詰める
-        (縦は詰めない — 高さが揃わないと行が波打って見える)。"""
+        (縦は詰めない — 高さが揃わないと行が波打って見える)。
+
+        span (左, 右) を渡すと、枠の代わりにその範囲へ収める。枠は 1P の丸の
+        下や板の外まで広がっていて、枠の幅で詰めても見えない所へはみ出す
+        ため。範囲に入っているあいだは位置も幅も変えない。"""
         if not text:
             return
         # 大きさ・字間・縁の太さ・色を変えたら描き直す。key だけで覚えると
@@ -1405,12 +1413,15 @@ class NameplateRenderer:
             path.translate(-r.center().x(), -r.center().y())
             self._paths[ck] = path
         r = path.boundingRect()
-        avail = box[2] - outline_w * 2.0
+        avail = (box[2] if span is None else span[1] - span[0]) - outline_w * 2.0
         squeeze = 1.0 if r.width() <= avail or r.width() <= 0 else avail / r.width()
+        cx = box[0] + box[2] / 2.0 + off[0]
+        if span is not None:
+            half = r.width() * squeeze / 2.0 + outline_w
+            cx = max(span[0] + half, min(span[1] - half, cx))
         p.save()
         p.setRenderHint(QPainter.Antialiasing, True)
-        p.translate(box[0] + box[2] / 2.0 + off[0],
-                    box[1] + box[3] / 2.0 + off[1])
+        p.translate(cx, box[1] + box[3] / 2.0 + off[1])
         if squeeze != 1.0:
             p.scale(squeeze, 1.0)
         baked = (bake_text(p, self._baked, ck, path, outline, outline_w, fill)
@@ -1436,6 +1447,17 @@ class NameplateRenderer:
         off = data.get(off_key) or (0, 0)
         size = int(data.get(size_key) or 0) or size_default
         return (base[0] + off[0], base[1] + off[1]), size
+
+    @staticmethod
+    def _text_span(lay, data, off_key, left):
+        """字を収める範囲 (左, 右)。left は左で重なる部品の右端。
+
+        利用者が位置をずらしたぶんは範囲ごと動かす(ずらしが効かなく
+        ならないように)。"""
+        dx = (data.get(off_key) or (0, 0))[0]
+        right = lay["plate"][0] + lay["plate"][2]
+        return (left + NAMEPLATE_TEXT_LEFT_PAD + dx,
+                right - NAMEPLATE_TEXT_RIGHT_PAD + dx)
 
     def _draw_simple(self, p, lay):
         """部品シートが無いときの板。「1P どんちゃん」の既定の姿。
@@ -1484,6 +1506,7 @@ class NameplateRenderer:
         title = data.get("title", "")
         name = data.get("name", "")
         dan = data.get("dan", "")
+        badge_right = lay["badge"][0] + lay["badge"][2]
 
         # --- 名前の板と名前 ---
         # 段位は板の左端に重なるので、名前はその右の空きに寄せる。板の
@@ -1500,7 +1523,10 @@ class NameplateRenderer:
             data, "nameOff", "nameSize", lay["name_size"])
         self._text(p, "np_name", name, box, size,
                    NAMEPLATE_NAME_COLOR, NAMEPLATE_NAME_OUTLINE,
-                   lay["name_line"], off, lay["name_space"])
+                   lay["name_line"], off, lay["name_space"],
+                   self._text_span(lay, data, "nameOff",
+                                   lay["dan"][0] + lay["dan"][2]
+                                   if dan else badge_right))
 
         # --- 段位。黒い下地に飾りを重ねてから字を乗せる ---
         if dan:
@@ -1560,7 +1586,8 @@ class NameplateRenderer:
                                      lay["title_size"])
             self._text(p, "np_title", title, lay["title"], size,
                        NAMEPLATE_TITLE_COLOR, NAMEPLATE_TITLE_OUTLINE,
-                       lay["title_line"], off, lay["title_space"])
+                       lay["title_line"], off, lay["title_space"],
+                       self._text_span(lay, data, "titleOff", badge_right))
 
         # --- 1P の丸。いちばん手前 ---
         self._part(p, parts["badge"], lay["badge"])
