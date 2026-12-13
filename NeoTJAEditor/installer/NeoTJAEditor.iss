@@ -79,13 +79,16 @@ const
   ASSET_NAME = 'NeoTJAEditor.exe';
   WINHTTP_ENABLE_REDIRECTS = 6;
   MAX_NAME = 32;
+  MAX_TITLE = 64;
 
 var
   DownloadPage: TDownloadWizardPage;
-  SystemPage, NamePage: TWizardPage;
-  DesktopCheck, NoSystemCheck: TNewCheckBox;
-  SystemEdit, NameEdit: TNewEdit;
-  SystemButton: TNewButton;
+  SystemPage, NamePage, LookPage, EditPage, RecordPage, OnlinePage: TWizardPage;
+  DesktopCheck, NoSystemCheck, AutoSaveCheck, InputSoundCheck, DiscordCheck, UpdateCheck: TNewCheckBox;
+  SystemEdit, NameEdit, TitleEdit, RecordEdit: TNewEdit;
+  TitleColor, DanCombo: TNewComboBox;
+  DarkRadio, LightRadio: TNewRadioButton;
+  SystemButton, RecordButton: TNewButton;
   SystemStatus: TNewStaticText;
 
 { ------------------------------------------------------------ GitHub }
@@ -265,20 +268,56 @@ begin
       Result := Result + S[I];
 end;
 
+procedure AddLine(var Lines: TArrayOfString; const Key, Value: String);
+var
+  N: Integer;
+begin
+  N := GetArrayLength(Lines);
+  SetArrayLength(Lines, N + 1);
+  Lines[N] := '  "' + Key + '": ' + Value;
+end;
+
+function JsonBool(Value: Boolean): String;
+begin
+  if Value then Result := 'true' else Result := 'false';
+end;
+
 procedure WriteSettings;
 var
   Lines: TArrayOfString;
-  N, Warn: String;
+  N, Dan, Theme: String;
+  I: Integer;
 begin
   if HasSettings then Exit;
   N := Trim(NameEdit.Text);
   if N = '' then N := 'どんちゃん';
-  if NoSystemCheck.Checked then Warn := 'false' else Warn := 'true';
-  SetArrayLength(Lines, 4);
-  Lines[0] := '{';
-  Lines[1] := '  "nameplate_name": "' + JsonText(N) + '",';
-  Lines[2] := '  "warn_missing_system": ' + Warn;
-  Lines[3] := '}';
+  Dan := '';
+  if DanCombo.ItemIndex > 0 then Dan := DanCombo.Text;
+  if LightRadio.Checked then Theme := 'light' else Theme := 'dark';
+  SetArrayLength(Lines, 0);
+  AddLine(Lines, 'nameplate_name', '"' + JsonText(N) + '"');
+  AddLine(Lines, 'nameplate_title', '"' + JsonText(Trim(TitleEdit.Text)) + '"');
+  AddLine(Lines, 'nameplate_title_type', IntToStr(TitleColor.ItemIndex));
+  AddLine(Lines, 'nameplate_dan', '"' + Dan + '"');
+  { 文字の位置と大きさは利用者(Negi)の値が基準 }
+  AddLine(Lines, 'nameplate_title_size', '13');
+  AddLine(Lines, 'nameplate_name_dy', '-1');
+  AddLine(Lines, 'theme', '"' + Theme + '"');
+  AddLine(Lines, 'auto_save_enabled', JsonBool(AutoSaveCheck.Checked));
+  AddLine(Lines, 'note_input_sound', JsonBool(InputSoundCheck.Checked));
+  AddLine(Lines, 'record_output_dir', '"' + JsonText(Trim(RecordEdit.Text)) + '"');
+  AddLine(Lines, 'discord_presence', JsonBool(DiscordCheck.Checked));
+  AddLine(Lines, 'check_updates_on_startup', JsonBool(UpdateCheck.Checked));
+  AddLine(Lines, 'warn_missing_system', JsonBool(not NoSystemCheck.Checked));
+  { 聞かずに決めておく値 }
+  AddLine(Lines, 'master_volume', '0.15');
+  AddLine(Lines, 'preview_sim_fps', '120');
+  AddLine(Lines, 'roll_speed', '18');
+  for I := 0 to GetArrayLength(Lines) - 2 do
+    Lines[I] := Lines[I] + ',';
+  Lines[0] := '{' + #13#10 + Lines[0];
+  I := GetArrayLength(Lines) - 1;
+  Lines[I] := Lines[I] + #13#10 + '}';
   if not SaveStringsToUTF8FileWithoutBOM(ExpandConstant('{app}\settings.json'), Lines, False) then
     Log('settings.json を書けませんでした');
 end;
@@ -318,6 +357,147 @@ end;
 
 { ------------------------------------------------------------ 画面 }
 
+{ 解説。Top の位置に置き、その下の位置を返す。 }
+function AddNote(Page: TWizardPage; Left, Top: Integer; const Text: String): Integer;
+var
+  L: TNewStaticText;
+begin
+  L := TNewStaticText.Create(Page);
+  L.Parent := Page.Surface;
+  L.Left := Left;
+  L.Top := Top;
+  L.AutoSize := False;
+  L.WordWrap := True;
+  L.Width := Page.SurfaceWidth - Left;
+  L.Font.Color := $606060;
+  L.Caption := Text;
+  L.AdjustHeight;
+  Result := L.Top + L.Height;
+end;
+
+procedure AddLabel(Page: TWizardPage; Top: Integer; const Text: String);
+var
+  L: TNewStaticText;
+begin
+  L := TNewStaticText.Create(Page);
+  L.Parent := Page.Surface;
+  L.Top := Top + ScaleY(3);
+  L.Caption := Text;
+end;
+
+function AddCheck(Page: TWizardPage; Top: Integer; const Text: String; Value: Boolean): TNewCheckBox;
+begin
+  Result := TNewCheckBox.Create(Page);
+  Result.Parent := Page.Surface;
+  Result.Top := Top;
+  Result.Width := Page.SurfaceWidth;
+  Result.Height := ScaleY(20);
+  Result.Caption := Text;
+  Result.Checked := Value;
+end;
+
+function AddEdit(Page: TWizardPage; Left, Top, MaxLen: Integer; const Text: String): TNewEdit;
+begin
+  Result := TNewEdit.Create(Page);
+  Result.Parent := Page.Surface;
+  Result.Left := Left;
+  Result.Top := Top;
+  Result.Width := Page.SurfaceWidth - Left;
+  Result.MaxLength := MaxLen;
+  Result.Text := Text;
+end;
+
+function AddCombo(Page: TWizardPage; Left, Top: Integer; const Items: String; Index: Integer): TNewComboBox;
+begin
+  Result := TNewComboBox.Create(Page);
+  Result.Parent := Page.Surface;
+  Result.Style := csDropDownList;
+  Result.Left := Left;
+  Result.Top := Top;
+  Result.Width := ScaleX(120);
+  Result.Items.CommaText := Items;
+  Result.ItemIndex := Index;
+end;
+
+function AddRadio(Page: TWizardPage; Top: Integer; const Text: String; Value: Boolean): TNewRadioButton;
+begin
+  Result := TNewRadioButton.Create(Page);
+  Result.Parent := Page.Surface;
+  Result.Top := Top;
+  Result.Width := Page.SurfaceWidth;
+  Result.Height := ScaleY(20);
+  Result.Caption := Text;
+  Result.Checked := Value;
+end;
+
+procedure RecordBrowse(Sender: TObject);
+var
+  D: String;
+begin
+  D := RecordEdit.Text;
+  if BrowseForFolder('動画の保存先', D, True) then
+    RecordEdit.Text := D;
+end;
+
+{ 最初の設定。ジャンルごとに1画面ずつ聞く(利用者 2026-12-13)。前の設定がある人には出さない。 }
+procedure CreateSettingPages;
+var
+  X, Y, Indent: Integer;
+begin
+  X := ScaleX(90);
+  Indent := ScaleX(18);
+
+  NamePage := CreateCustomPage(SystemPage.ID, 'ネームプレート', '');
+  Y := AddNote(NamePage, 0, 0, '再生画面に出る、プレイヤーの名札です。') + ScaleY(12);
+  AddLabel(NamePage, Y, '名前');
+  NameEdit := AddEdit(NamePage, X, Y, MAX_NAME, ExpandConstant('{param:PLATE|どんちゃん}'));
+  Y := Y + ScaleY(32);
+  AddLabel(NamePage, Y, '称号');
+  TitleEdit := AddEdit(NamePage, X, Y, MAX_TITLE, '');
+  Y := AddNote(NamePage, X, Y + TitleEdit.Height + ScaleY(4), '名前の上の帯に入る文字です。空欄なら帯ごと出ません。') + ScaleY(10);
+  AddLabel(NamePage, Y, '称号の色');
+  TitleColor := AddCombo(NamePage, X, Y, '木,金,紫', 2);
+  Y := Y + ScaleY(32);
+  AddLabel(NamePage, Y, '段位');
+  DanCombo := AddCombo(NamePage, X, Y, '(出さない),五級,四級,三級,二級,一級,初段,二段,三段,四段,五段,六段,七段,八段,九段,十段,玄人,名人,超人,達人', 0);
+
+  LookPage := CreateCustomPage(NamePage.ID, 'テーマ', '');
+  Y := AddNote(LookPage, 0, 0, 'エディタ全体の色です。') + ScaleY(14);
+  DarkRadio := AddRadio(LookPage, Y, 'ダーク', True);
+  Y := AddNote(LookPage, Indent, Y + ScaleY(22), '黒い背景に明るい文字です。') + ScaleY(14);
+  LightRadio := AddRadio(LookPage, Y, 'ライト', False);
+  AddNote(LookPage, Indent, Y + ScaleY(22), '白い背景に暗い文字です。');
+
+  EditPage := CreateCustomPage(LookPage.ID, '編集', '');
+  Y := 0;
+  AutoSaveCheck := AddCheck(EditPage, Y, '自動保存', False);
+  Y := AddNote(EditPage, Indent, Y + ScaleY(22), '編集の手を止めると、開いている譜面ファイルに自動で上書き保存します。まだ一度も保存していない譜面は対象外です。') + ScaleY(18);
+  InputSoundCheck := AddCheck(EditPage, Y, '音符を入力したときに音を鳴らす', True);
+  AddNote(EditPage, Indent, Y + ScaleY(22), '音符を打つたびに、ドンやカツの音が鳴ります。');
+
+  RecordPage := CreateCustomPage(EditPage.ID, '動画の保存先', '');
+  Y := AddNote(RecordPage, 0, 0, '譜面を動画に書き出すときの保存先です。動画は容量が大きいので、空きの多いドライブがおすすめです。') + ScaleY(12);
+  RecordButton := TNewButton.Create(RecordPage);
+  RecordButton.Parent := RecordPage.Surface;
+  RecordButton.Caption := WizardForm.DirBrowseButton.Caption;
+  RecordButton.Width := WizardForm.DirBrowseButton.Width;
+  RecordButton.Height := WizardForm.DirBrowseButton.Height;
+  RecordButton.Left := RecordPage.SurfaceWidth - RecordButton.Width;
+  RecordButton.Top := Y - ScaleY(1);
+  RecordButton.OnClick := @RecordBrowse;
+  RecordEdit := AddEdit(RecordPage, 0, Y, 0, ExpandConstant('{param:RECDIR|}'));
+  RecordEdit.Width := RecordButton.Left - ScaleX(10);
+  RecordEdit.TabOrder := 0;
+  AddNote(RecordPage, 0, Y + RecordEdit.Height + ScaleY(8), '空欄のままだと、最初はインストール先の「ユーザーデータ\録画」に保存します。');
+
+  OnlinePage := CreateCustomPage(RecordPage.ID, 'Discord と更新', '');
+  Y := 0;
+  DiscordCheck := AddCheck(OnlinePage, Y, 'Discord に「NeoTJAEditor をプレイ中」と表示する', True);
+  Y := AddNote(OnlinePage, Indent, Y + ScaleY(22), 'Discord を起動しているあいだ、プロフィールに出ます。曲名や難易度は出ません。') + ScaleY(18);
+  UpdateCheck := AddCheck(OnlinePage, Y, '起動時に更新を確認する', True);
+  AddNote(OnlinePage, Indent, Y + ScaleY(22), '新しいバージョンが出ていたらお知らせします。');
+end;
+
 procedure InitializeWizard;
 var
   W: Integer;
@@ -356,6 +536,7 @@ begin
   SystemEdit.Parent := SystemPage.Surface;
   SystemEdit.Top := ScaleY(8);
   SystemEdit.Width := SystemButton.Left - ScaleX(10);
+  SystemEdit.TabOrder := 0;
   SystemStatus := TNewStaticText.Create(SystemPage);
   SystemStatus.Parent := SystemPage.Surface;
   SystemStatus.Top := SystemEdit.Top + SystemEdit.Height + ScaleY(8);
@@ -370,14 +551,7 @@ begin
   NoSystemCheck.OnClick := @SystemChanged;
   SystemEdit.Text := ExpandConstant('{param:SYSTEM|}');
 
-  { ネームプレート }
-  NamePage := CreateCustomPage(SystemPage.ID, 'ネームプレートの名前', '');
-  NameEdit := TNewEdit.Create(NamePage);
-  NameEdit.Parent := NamePage.Surface;
-  NameEdit.Top := ScaleY(8);
-  NameEdit.Width := W;
-  NameEdit.MaxLength := MAX_NAME;
-  NameEdit.Text := ExpandConstant('{param:PLATE|どんちゃん}');
+  CreateSettingPages;
 
   DownloadPage := CreateDownloadPage('ダウンロード', '', nil);
   DownloadPage.ShowBaseNameInsteadOfUrl := True;
@@ -388,7 +562,8 @@ begin
   Result := False;
   if PageID = SystemPage.ID then
     Result := HasSystem
-  else if PageID = NamePage.ID then
+  else if (PageID = NamePage.ID) or (PageID = LookPage.ID) or (PageID = EditPage.ID)
+      or (PageID = RecordPage.ID) or (PageID = OnlinePage.ID) then
     Result := HasSettings;
 end;
 
@@ -397,12 +572,13 @@ procedure CurPageChanged(CurPageID: Integer);
 var
   Last: Boolean;
 begin
-  Last := (CurPageID = NamePage.ID)
+  Last := (CurPageID = OnlinePage.ID)
     or ((CurPageID = SystemPage.ID) and HasSettings)
     or ((CurPageID = wpSelectDir) and HasSystem and HasSettings);
   if Last then
     WizardForm.NextButton.Caption := SetupMessage(msgButtonInstall)
-  else if (CurPageID = wpSelectDir) or (CurPageID = SystemPage.ID) then
+  else if (CurPageID = wpSelectDir) or (CurPageID = SystemPage.ID) or (CurPageID = NamePage.ID)
+      or (CurPageID = LookPage.ID) or (CurPageID = EditPage.ID) or (CurPageID = RecordPage.ID) then
     WizardForm.NextButton.Caption := SetupMessage(msgButtonNext);
 end;
 
@@ -412,6 +588,11 @@ begin
   if (CurPageID = SystemPage.ID) and (not NoSystemCheck.Checked)
       and (SystemSource('') = '') then begin
     SuppressibleMsgBox('TNDE-R の入った System フォルダを選んでください。', mbError, MB_OK, IDOK);
+    Result := False;
+  end;
+  if (CurPageID = RecordPage.ID) and (Trim(RecordEdit.Text) <> '')
+      and not DirExists(Trim(RecordEdit.Text)) then begin
+    SuppressibleMsgBox('そのフォルダが見つかりません。', mbError, MB_OK, IDOK);
     Result := False;
   end;
 end;
