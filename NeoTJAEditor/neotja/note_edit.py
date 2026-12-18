@@ -1347,8 +1347,32 @@ def _match_cmds(cmds, want_cmds, keep=None):
     return out
 
 
-def plan_move_items(text, course_range, items, steps, grid=16, anchor=None):
-    """選択全体を同じ時間だけずらす。本文に触る前に全行き先を検証する。"""
+#: 選んだものを動かすときの基準(作譜ペインの右クリック「移動の基準」)。
+#:   time  … 音符どうしの秒数の間隔を守る。BPM の違う区間へ移すと目盛り数が変わる
+#:   grid  … 全部を同じ目盛り数だけずらす。命令(#BPMCHANGE など)ごと動かせる
+#:   auto  … 時間の流れを変える命令(TEMPO_COMMANDS)を一緒に選んだときだけ grid、
+#:           ほかは time(今までの動きのまま)
+#: 音符と #BPMCHANGE を一緒に動かすと、time では BPM の境目も動くので間隔を守れず
+#: 中止になっていた。grid はその組み合わせを動かすためのもの(2026-12-19)。
+#: 友達の段位版は「2つ以上選べば grid」だったが、それだと BPM をまたいで音符を
+#: 動かしたときに秒数の間隔が守られなくなるので、Neo では命令の有無で決める。
+MOVE_BASES = (("auto", "自動"), ("time", "時間"), ("grid", "目盛り"))
+TEMPO_COMMANDS = ("BPMCHANGE", "MEASURE")
+
+
+def use_grid_move(basis, items):
+    """この基準と選んだもの(items)で、目盛り数でずらすか。"""
+    if basis == "grid":
+        return True
+    return basis == "auto" and any(
+        i.get("kind") == "cmd" and str(i.get("name", "")).upper() in TEMPO_COMMANDS
+        for i in items)
+
+
+def plan_move_items(text, course_range, items, steps, grid=16, anchor=None,
+                    basis="auto"):
+    """選択全体を同じ時間(または同じ目盛り数)だけずらす。本文に触る前に
+    全行き先を検証する。"""
     from .note_timing import NoteTiming, TimingError
     body = course_body_span(text, course_range)
     if body is None or not items:
@@ -1374,14 +1398,21 @@ def plan_move_items(text, course_range, items, steps, grid=16, anchor=None):
             raise TimingError('譜面の先頭より前へは移動できません。')
         return {'positions': positions, 'timing': None}
     spans = measure_spans(text, body)
-    timing = NoteTiming(text, body, spans)
-    origin = min(sources) if anchor is None else Fraction(anchor)
-    origin = min(sources, key=lambda p: abs(p - origin))
-    destination = G.shift(origin, steps, snap=True)
-    if destination is None:
-        raise TimingError('譜面の先頭より前へは移動できません。')
-    delta = timing.time_at(destination) - timing.time_at(origin)
-    positions = {p: timing.position_at(timing.time_at(p) + delta) for p in sources}
+    if use_grid_move(basis, items):
+        # 目盛り数でずらす。目盛りの間にある細かい位置も、そのまま持ち越す。
+        positions = {p: G.shift(p, steps) for p in sources}
+        if any(p is None for p in positions.values()):
+            raise TimingError('譜面の先頭より前へは移動できません。')
+        timing = delta = None
+    else:
+        timing = NoteTiming(text, body, spans)
+        origin = min(sources) if anchor is None else Fraction(anchor)
+        origin = min(sources, key=lambda p: abs(p - origin))
+        destination = G.shift(origin, steps, snap=True)
+        if destination is None:
+            raise TimingError('譜面の先頭より前へは移動できません。')
+        delta = timing.time_at(destination) - timing.time_at(origin)
+        positions = {p: timing.position_at(timing.time_at(p) + delta) for p in sources}
     # 残す音符・命令の境目と全移動先をまとめて確かめる。一部だけの書き込みは禁止。
     divisions = {}
     for m, (a, b) in enumerate(spans):
@@ -1405,19 +1436,32 @@ def plan_move_items(text, course_range, items, steps, grid=16, anchor=None):
     note_targets = [positions[_head_pos(it)] for it in selected]
     if len(set(note_targets)) != len(note_targets):
         raise TimingError('移動先で音符が重なるため、移動を中止しました。')
+    # 動かさない音符(連打・風船は終端まで)に落ちるなら中止。書き込みは
+    # 1文字ずつの上書きなので、黙って相手の音符が消えていた。
+    moving = {id(it) for it in selected}
+    fixed = sorted((_head_pos(it), _tail_pos(it) or _head_pos(it))
+                   for it in all_items if id(it) not in moving)
+    for it in selected:
+        a = positions[_head_pos(it)]
+        b = positions[_tail_pos(it)] if it['tail'] is not None else a
+        j = bisect.bisect_right(fixed, (a, a))
+        if (j and fixed[j - 1][1] >= a) or (j < len(fixed) and fixed[j][0] <= b):
+            raise TimingError('%d小節目で動かさない音符に重なるため、移動を中止しました。'
+                              % (int(a) + 1))
     return {'positions': positions, 'selected': selected, 'commands': commands,
             'delta': delta, 'timing': timing}
 
 
-def op_move_items(text, course_range, items, steps, grid=16, anchor=None):
-    """基準位置をstepsグリッド動かし、音符全体の時間間隔を保持する。"""
+def op_move_items(text, course_range, items, steps, grid=16, anchor=None,
+                  basis="auto"):
+    """基準位置をstepsグリッド動かす。間隔の守り方は basis(MOVE_BASES)。"""
     body = course_body_span(text, course_range)
     G = _as_grids(grid)
     steps = int(steps)
     if body is None or not items or steps == 0:
         return None
 
-    plan = plan_move_items(text, course_range, items, steps, G, anchor)
+    plan = plan_move_items(text, course_range, items, steps, G, anchor, basis)
     if plan is None:
         return None
     def dest(p):
@@ -1459,6 +1503,10 @@ def op_move_items(text, course_range, items, steps, grid=16, anchor=None):
             moved_txt = _move_one_command(new, rng_c, pos, name, value, dest(pos))
             if moved_txt is not None:
                 new = moved_txt
+        new = _join_vacated_lines(
+            text, body, new,
+            (course_range[0], course_range[1] + new.count(chr(10)) - text.count(chr(10))),
+            [(pos, dest(pos)) for pos, _n, _v in found])
     if new == text:
         return None
     # --- BALLOON: を残った風船に合わせて書き直す ---
@@ -1484,11 +1532,112 @@ def op_move_items(text, course_range, items, steps, grid=16, anchor=None):
     final_timing = NoteTiming(new, final_body, measure_spans(new, final_body))
     for old, target in plan['positions'].items():
         if plan['timing'] is not None and final_timing.time_at(target) != plan['timing'].time_at(old) + plan['delta']:
-            raise TimingError('移動した命令によって時間間隔が変わるため、移動を中止しました。')
+            raise TimingError('移動した命令によって時間間隔が変わるため、移動を中止しました。'
+                              '「移動の基準」を「目盛り」にすると、命令ごと動かせます。')
     result = _result(text, new, reparse=True)
     if result:
         result['moved_positions'] = plan['positions']
     return result
+
+
+# --- 命令を動かした跡の行 ---------------------------------------------------
+
+def _note_line_text(line):
+    """数字だけの行(末尾の「,」は可)。命令・コメント・空行は False。"""
+    code = line.strip()
+    if not code or "//" in code:
+        return False
+    code = code[:-1] if code.endswith(",") else code
+    return code.isdigit() and code.isascii()
+
+
+def _measure_note_lines(text, span):
+    """小節 span の中の行を (割合の始まり, 終わり, 行の文字範囲, 数字だけの行か)
+    で返す。割合は小節の中の位置(0〜1)。数字の無い行は長さ 0 で並ぶ。"""
+    a, b = span
+    raw = []
+    total = 0
+    i = a
+    while i < b:
+        j = text.find("\n", i, b)
+        j = b if j < 0 else j
+        line = text[i:j]
+        code = line.split("//", 1)[0]
+        n = 0 if code.lstrip().startswith("#") else sum(ch.isdigit() for ch in code)
+        raw.append((total, total + n, (i, j), _note_line_text(line)))
+        total += n
+        i = j + 1
+    if not total:
+        return []
+    return [(Fraction(s, total), Fraction(e, total), rng, pure)
+            for s, e, rng, pure in raw]
+
+
+def _join_vacated_lines(old, old_body, new, new_range, moves):
+    """命令を動かした跡で、意味なく割れたままの音符の行を1行につなぐ。
+
+    命令は行の途中に書けないので、命令の上下で音符の行は必ず分かれている。
+    その命令をよそへ動かすと切れ目だけが残る。動かした先が**その切れ目の
+    隣の行の途中**なら、今度はそこでも行が割れて「01」「1」のように細切れに
+    なる(友達の段位版で気付いた形 2026-12-19)。その場合だけ跡の切れ目を消す。
+
+    行き先が行の境目のときや、跡の隣の行へ命令が来ないときは、利用者が
+    自分で入れた折り返しかもしれないので残す。
+
+    moves は [(元の位置, 行き先), ...](同じ位置の命令は1つずつ並ぶ)。"""
+    spans = measure_spans(old, old_body)
+    joins = set()
+    for pos, dest in moves:
+        if dest is None or dest == pos:
+            continue
+        m = int(pos)
+        if not 0 <= m < len(spans):
+            continue
+        frac = pos - m
+        rows = _measure_note_lines(old, spans[m])
+        # 跡の上の音符の行(ここで終わる)と、下の音符の行(ここから始まる)。
+        # あいだは命令の行だけで、全部が今回動くものでなければならない。
+        above = below = None
+        for k, (s, e, _r, pure) in enumerate(rows):
+            if pure and e == frac and s < e:
+                above = k
+            if pure and s == frac and s < e and above is not None:
+                below = k
+                break
+        if above is None or below is None:
+            continue
+        between = rows[above + 1:below]
+        if any(s != e or pure for s, e, _r, pure in between):
+            continue
+        if len(between) != sum(1 for p, _d in moves if p == pos):
+            continue                # 動かさない命令が残る — 切れ目は要る
+        lo = Fraction(m) + rows[above][0]
+        hi = Fraction(m) + rows[below][1]
+        if any(d is not None and int(d) == m and lo < d < hi and d != pos
+               for _p, d in moves):
+            joins.add(pos)
+    if not joins:
+        return new
+    body = course_body_span(new, new_range)
+    if body is None:
+        return new
+    nspans = measure_spans(new, body)
+    cuts = []
+    for pos in joins:
+        m = int(pos)
+        if not 0 <= m < len(nspans):
+            continue
+        rows = _measure_note_lines(new, nspans[m])
+        for k in range(len(rows) - 1):
+            s0, e0, r0, p0 = rows[k]
+            s1, e1, r1, p1 = rows[k + 1]
+            if p0 and p1 and e0 == pos - m and s1 == e0 and s0 < e0 < e1 \
+                    and not new[r0[0]:r0[1]].rstrip().endswith(","):
+                cuts.append((r0[1], r1[0]))     # 上の行の終わり〜下の行の始まり
+                break
+    for a, b in sorted(cuts, reverse=True):
+        new = new[:a].rstrip(" \t\r") + new[b:].lstrip(" \t")
+    return new
 
 
 def _tail_pos(it):
@@ -2133,7 +2282,8 @@ def run_op(text, course_range, op):
         anchor = op.get('anchor')
         return op_move_items(text, course_range, op.get("items") or [],
                              int(op.get("steps", 0)), g,
-                             Fraction(*anchor) if anchor is not None else None)
+                             Fraction(*anchor) if anchor is not None else None,
+                             op.get("basis") or "auto")
     if kind == "tail_items":
         return op_tail_items(text, course_range, op.get("items") or [],
                              int(op.get("steps", 0)), g)

@@ -365,6 +365,9 @@ class ChartEditWaveform(WaveformWidget):
         #: するため、窓(preview_dock)がレーンの step_speed_key をつなぐ。
         self._step_speed_cb = step_speed_cb
         self._grid = 16
+        #: 選んだものを動かすときの基準(note_edit.MOVE_BASES)。右クリックで
+        #: 選ぶ。覚えておかず、起動のたびに「自動」から始める。
+        self._move_basis = "auto"
         self._cur_measure = 0
         self._cur_slot = 0
         self._bar_times_raw = []   # 小節の開始時刻(譜面時間。権威データ)
@@ -2668,6 +2671,8 @@ class ChartEditWaveform(WaveformWidget):
         a = op.get("a")
         m0 = int(a[0]) if a is not None else self._cur_measure
         op.setdefault("grid", self._measure_grid(m0))
+        if op.get("kind") == "move_items":
+            op.setdefault("basis", self._move_basis)
         # 範囲が拍子の変わる所をまたぐと、小節ごとに入る数が違う。ひとつの
         # 数で通すと連打の終端が別の小節へ飛び、風船の打数もずれていた
         # (利用者の報告 2026-10-03)。関わる小節の数をまとめて渡す。
@@ -2923,6 +2928,7 @@ class ChartEditWaveform(WaveformWidget):
         fill.triggered.connect(
             lambda _c=False, _t=t_end: self.fill_measures_to_time(_t))
         menu.addSeparator()
+        self._move_basis_menu(menu)
         # 波形の縦の倍率(見るためのものなので、譜面は1文字も変わらない)。
         self._wave_gain_menu(menu)
         chara = menu.addAction("どんちゃんを表示")
@@ -3113,6 +3119,17 @@ class ChartEditWaveform(WaveformWidget):
         except Exception:  # noqa: BLE001
             pass
         return True
+
+    def _move_basis_menu(self, menu):
+        """「移動の基準」の小メニュー。いまの基準に印を付ける。"""
+        sub = menu.addMenu("移動の基準")
+        for value, label in note_edit.MOVE_BASES:
+            act = sub.addAction(label)
+            act.setCheckable(True)
+            act.setChecked(value == self._move_basis)
+            act.triggered.connect(
+                lambda _c=False, v=value: setattr(self, "_move_basis", v))
+        return sub
 
     def _wave_gain_menu(self, menu):
         """「波形の高さ」の小メニュー。いまの倍率に印を付ける。"""
@@ -4112,7 +4129,7 @@ class ChartEditWaveform(WaveformWidget):
             return None
         steps = self._drag_delta_slots(self._drag_dx(dr), dr.get('anchor'))
         keys = self._drag_keys()
-        cache_key = (steps, tuple(sorted(keys)), dr.get('anchor'))
+        cache_key = (steps, tuple(sorted(keys)), dr.get('anchor'), self._move_basis)
         if dr.get('time_plan_key') != cache_key:
             items = [{'kind': k[0] if k[0] in ('cmd', 'tail') else 'note',
                       'name': k[1] if k[0] == 'cmd' else None,
@@ -4120,6 +4137,7 @@ class ChartEditWaveform(WaveformWidget):
             anchor = dr.get('anchor')
             result = self._op_cb({'kind': 'peek_move_items', 'items': items,
                                  'steps': steps, 'grid': self._grid,
+                                 'basis': self._move_basis,
                                  'grids': self._grids_for({'items': items, 'steps': steps}),
                                  'anchor': (anchor.numerator, anchor.denominator)
                                  if anchor is not None else None}) or {}

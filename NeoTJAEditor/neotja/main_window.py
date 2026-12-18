@@ -4105,7 +4105,8 @@ class MainWindow(QMainWindow):
                 plan = note_edit.plan_move_items(
                     text, rng, op.get('items') or [], int(op.get('steps', 0)),
                     note_edit._Grids(int(op.get('grid', 16)), op.get('grids')),
-                    note_edit.Fraction(*anchor) if anchor is not None else None)
+                    note_edit.Fraction(*anchor) if anchor is not None else None,
+                    op.get('basis') or 'auto')
                 return {'positions': plan['positions']} if plan else {}
             except (TimingError, ValueError, ZeroDivisionError):
                 return {}
