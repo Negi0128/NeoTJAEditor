@@ -17,6 +17,9 @@ class NoteTiming:
         self.bpm = Fraction(120)
         self.meter = Fraction(1)
         self.time = Fraction(0)
+        # 小節ごとの文字数(音符の行の長さ)。音の時刻から位置へ戻すとき、
+        # その小節のマスに合わせるのに使う。音符の行が無い小節は 0。
+        self.divisions = [0] * len(spans)
         for line in text[:body[0]].splitlines():
             if line.strip().upper().startswith('BPM:'):
                 self.bpm = Fraction(line.split(':', 1)[1].split('//', 1)[0].strip())
@@ -33,7 +36,8 @@ class NoteTiming:
                 if p['type'] == 'keep':
                     leading.append(p['text'])
             cuts = [(Fraction(0), line) for line in leading]
-            size = len(measure['notes']) or 1
+            self.divisions[m] = len(measure['notes'])
+            size = self.divisions[m] or 1
             cuts += [(Fraction(i, size), line) for i, line in measure['breaks']]
             pos = Fraction(m)
             self.points[pos] = self.time
@@ -107,6 +111,22 @@ class NoteTiming:
             if at <= time < at + (end - start) * duration:
                 return start + (time - at) / duration
         raise TimingError('DELAYの待ち時間には音符を配置できません。')
+
+    def snap(self, pos, limit):
+        """音の時刻から出した位置を、その小節のマスへ戻す。
+
+        時刻(秒)には小さな誤差が乗る。1小節が 262,144 文字まで書けるので、
+        その分母で丸めると、同じ音符の位置が別の分数になって選択が外れる。
+        マスに十分近いときはマスへ戻し、そうでなければ分母 limit で丸める。
+        """
+        m = int(pos)
+        if 0 <= m < len(self.divisions) and self.divisions[m]:
+            size = self.divisions[m]
+            slot = (pos - m) * size
+            k = round(slot)
+            if abs(slot - k) <= Fraction(1, 1000):
+                return m + Fraction(k, size)
+        return pos.limit_denominator(limit)
 
 
 # ---------------------------------------------------------------------------

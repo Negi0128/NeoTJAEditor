@@ -63,11 +63,28 @@ class MoveTimingTests(unittest.TestCase):
         new = analyzer.build_preview_timeline(result['text'], 4)['rolls'][0]
         self.assertAlmostEqual(old[1] - old[0], new[1] - new[0])
 
-    def test_unrepresentable_move_is_rejected_before_writing(self):
+    def test_move_needing_more_than_1920_is_written(self):
+        # 上限 262,144 (2026-12-19)。1920 のころは止めていた移動。
         text = chart('222100000000000000000000,\n#BPMCHANGE 997\n0,\n0,')
+        self.moved(text, [Fraction(i, 24) for i in range(4)], 16)
+
+    def test_unrepresentable_move_is_rejected_before_writing(self):
+        text = chart('222100000000000000000000,\n#BPMCHANGE 997.13\n0,\n0,')
         with self.assertRaises(TimingError):
             edit.op_move_items(text, bounds(text),
                                [{'kind': 'note', 'pos': (i, 24)} for i in range(4)], 16)
+
+    def test_time_back_to_position_lands_on_the_measure_slot(self):
+        # 2881 文字の小節。時刻(float)から戻しても、同じマスの分数になる。
+        text = chart('0,\n#BPMCHANGE 997\n' + '0' * 37 + '1' + '0' * 2843 + ',\n0,')
+        t = timeline(text)
+        pos = 1 + Fraction(37, 2881)
+        back = t.position_at(Fraction(str(float(t.time_at(pos)))))
+        self.assertNotEqual(back, pos)  # 誤差が乗る
+        self.assertEqual(t.snap(back, edit.GRID_LCM), pos)
+        # マスから外れた所は、エディタの分割で丸める。
+        self.assertEqual(t.snap(Fraction(1, 3) + Fraction(1, 10 ** 9), edit.GRID_LCM),
+                         Fraction(1, 3))
 
     def test_delay_gap_is_not_a_note_position(self):
         text = chart('11\n#DELAY 0.5\n11,')

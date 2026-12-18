@@ -2165,7 +2165,11 @@ class ChartEditWaveform(WaveformWidget):
         """音源時刻 → 位置(分数)。"""
         if getattr(self, 'note_timing', None) is not None:
             try:
-                return self.note_timing.position_at(Fraction(str(t + self.offset))).limit_denominator(note_edit.MAX_DIVISION)
+                # 小節のマスへ戻す(1小節 262,144 文字まであるので、上限の
+                # 分母で丸めると時刻の誤差で選択が外れる)。
+                return self.note_timing.snap(
+                    self.note_timing.position_at(Fraction(str(t + self.offset))),
+                    note_edit.GRID_LCM)
             except ValueError:
                 pass
         n = self._measure_count()
