@@ -23,8 +23,8 @@ from neotja.measure_value import fmt_meter, parse_meter
 import bisect
 import math
 
-from neotja.measure_math import (convert_notes, min_len, parse_measure_lines,
-                                 render_converted)
+from neotja.measure_math import (DEFAULT_WRAPS, convert_notes, min_len, parse_measure_lines,
+                                 render_converted, wrap_width)
 
 # 音符として置ける文字。0 は「消す」。
 NOTE_CHARS = "0123456789"
@@ -1645,6 +1645,64 @@ def _join_vacated_lines(old, old_body, new, new_range, moves):
     return new
 
 
+def _join_deleted_breaks(old, new, course_range, wraps=DEFAULT_WRAPS):
+    """命令を消した跡で、割れたままの音符の行を1行につなぐ(2026-12-19)。
+
+    命令を挟むために割れていた行だけをつなぐ。もともと命令を挟まずに
+    分かれていた所は、利用者が入れた折り返しなので触らない。命令がちょうど
+    折り返しの位置にあったときも残す。折り返しの文字数は、その小節に自分で
+    入れた折り返しがあればそれに合わせ、無ければ環境設定の値(wraps)。"""
+    if new is None or new == old:
+        return new
+    body0 = course_body_span(old, course_range)
+    rng1 = _shift_range(course_range, old, new)
+    body1 = course_body_span(new, rng1)
+    if body0 is None or body1 is None:
+        return new
+    spans0 = list(measure_spans(old, body0))
+    spans1 = list(measure_spans(new, body1))
+    if len(spans0) != len(spans1):
+        return new
+    cuts = []
+    for (a0, b0), (a1, b1) in zip(spans0, spans1):
+        if b1 - a1 == b0 - a0 or old[a0:b0] == new[a1:b1]:
+            continue                # 行は減っていない
+        rows0 = _measure_note_lines(old, (a0, b0))
+        rows1 = _measure_note_lines(new, (a1, b1))
+        n0 = [k for k, r in enumerate(rows0) if r[0] < r[1]]
+        n1 = [k for k, r in enumerate(rows1) if r[0] < r[1]]
+        if len(n0) < 2 or [rows0[k][:2] for k in n0] != [rows1[k][:2] for k in n1]:
+            continue                # 小節を組み直した(拍子など)。対応が取れない
+        total = len(_measure_notes(old, (a0, b0)))
+        at = [int(rows0[k][0] * total) for k in n0]         # 行の頭は何文字目か
+        size = [int(rows0[k][1] * total) - p for k, p in zip(n0, at)]
+        # 命令を挟まずに分かれていた所 = 自分で入れた折り返し。
+        own = [at[i + 1] for i in range(len(n0) - 1) if n0[i + 1] == n0[i] + 1]
+        width = wrap_width(total, wraps)
+        if own:
+            g = total
+            for p in own:
+                g = math.gcd(g, p)
+            if g >= max(size):
+                width = g
+        if width and max(size) > width:
+            width = 0               # 折り返さずに書いている小節
+        length = size[0]            # つないだあとの、いまの行の長さ
+        for i in range(len(n0) - 1):
+            up, low = rows1[n1[i]], rows1[n1[i + 1]]
+            vacated = n0[i + 1] > n0[i] + 1 and n1[i + 1] == n1[i] + 1
+            joined = length + size[i + 1]
+            if (vacated and up[3] and low[3]
+                    and (not width or (at[i + 1] % width and joined <= width))):
+                cuts.append((up[2][1], low[2][0]))
+                length = joined
+            else:
+                length = size[i + 1]
+    for a, b in reversed(cuts):
+        new = new[:a].rstrip(" \t\r") + new[b:].lstrip(" \t")
+    return new
+
+
 def _tail_pos(it):
     """連打・風船の終端(8)の位置。終端が無ければ None。"""
     if it["tail"] is None:
@@ -1697,8 +1755,10 @@ def op_tail_items(text, course_range, items, steps, grid=16):
     return _result(text, new, reparse=True)
 
 
-def op_delete_items(text, course_range, items):
-    """選んだオブジェクトを消す(音符は長い音符なら終端ごと、命令は行ごと)。"""
+def op_delete_items(text, course_range, items, wraps=DEFAULT_WRAPS):
+    """選んだオブジェクトを消す(音符は長い音符なら終端ごと、命令は行ごと)。
+
+    命令を消したら、そのために割れていた音符の行もつなぐ。"""
     body = course_body_span(text, course_range)
     if body is None or not items:
         return None
@@ -1751,6 +1811,7 @@ def op_delete_items(text, course_range, items):
                 t2 = None
             if t2 is not None:
                 new = t2
+        new = _join_deleted_breaks(text, new, course_range, wraps)
     if new == text:
         return None
     return _result(text, new, reparse=True)
@@ -2297,7 +2358,8 @@ def run_op(text, course_range, op):
                               int(op.get("grid", 16)))
         return None if new is None else {"text": new, "reparse": True}
     if kind == "delete_items":
-        return op_delete_items(text, course_range, op.get("items") or [])
+        return op_delete_items(text, course_range, op.get("items") or [],
+                               op.get("wraps") or DEFAULT_WRAPS)
     if kind == "transform_items":
         return op_transform_items(text, course_range, op.get("items") or [],
                                   str(op.get("mode") or "flip"))
@@ -2343,7 +2405,7 @@ def run_op(text, course_range, op):
         return op_move(text, course_range, a, b, g, int(op.get("delta", 0)))
     if kind == "command":
         return op_command(text, course_range, a[0], a[1], ga, op.get("name", ""),
-                          op.get("value"))
+                          op.get("value"), op.get("wraps") or DEFAULT_WRAPS)
     if kind == "measure_insert":
         return op_measure_insert(text, course_range, a[0], op.get("value"))
     if kind == "meter_split":
@@ -2351,7 +2413,8 @@ def run_op(text, course_range, op):
     if kind == "marker":
         return op_marker(text, course_range, a[0], a[1], ga,
                          str(op.get("region", "")).upper(),
-                         str(op.get("which", "on")), bool(op.get("present", True)))
+                         str(op.get("which", "on")), bool(op.get("present", True)),
+                         op.get("wraps") or DEFAULT_WRAPS)
     if kind == "marker_move" and b is not None:
         return op_marker_move(text, course_range, a, b, g,
                               str(op.get("region", "")).upper(),
@@ -2624,7 +2687,8 @@ def op_lyric_end(text, course_range, head, dest):
     return None if new is None else _result(text, new, reparse=True)
 
 
-def op_command(text, course_range, m, slot, grid, name, value):
+def op_command(text, course_range, m, slot, grid, name, value,
+               wraps=DEFAULT_WRAPS):
     # 拍子は音符の間隔を変えてしまうので、置くだけでなく後ろを組み直す
     # (op_measure の説明を参照)。**カーソルが小節の途中なら、その位置から**
     # 変える(そこで小節を切る)。
@@ -2634,6 +2698,8 @@ def op_command(text, course_range, m, slot, grid, name, value):
     new = set_command(text, course_range, m, slot, grid, name, value)
     if new is None:
         return None
+    if value is None:
+        new = _join_deleted_breaks(text, new, course_range, wraps)
     return _result(text, new, reparse=True)
 
 
@@ -3324,10 +3390,13 @@ def set_marker(text, course_range, m, slot, grid, kind, which, present):
     return text[:start] + text[end:]
 
 
-def op_marker(text, course_range, m, slot, grid, kind, which, present):
+def op_marker(text, course_range, m, slot, grid, kind, which, present,
+              wraps=DEFAULT_WRAPS):
     new = set_marker(text, course_range, m, slot, grid, kind, which, present)
     if new is None:
         return None
+    if not present:
+        new = _join_deleted_breaks(text, new, course_range, wraps)
     return _result(text, new, reparse=True)
 
 

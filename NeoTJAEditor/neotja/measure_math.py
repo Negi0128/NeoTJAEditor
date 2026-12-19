@@ -119,6 +119,26 @@ def wrap_options(target: int) -> list:
     return ["改行なし"]
 
 
+#: 折り返しの既定 (16の倍数の小節, 12の倍数の小節)。環境設定の初期値と同じ。
+DEFAULT_WRAPS = (16, 24)
+
+
+def wraps_from_config(cfg) -> tuple:
+    """環境設定「リサイズ」の折り返しを (16の倍数, 12の倍数) で返す。
+    「改行なし」は 0。"""
+    out = []
+    for key, default in zip(("resize_wrap_16", "resize_wrap_12"), DEFAULT_WRAPS):
+        v = str(cfg.get(key, default))
+        out.append(int(v) if v.isdigit() else 0)
+    return tuple(out)
+
+
+def wrap_width(length: int, wraps=DEFAULT_WRAPS) -> int:
+    """length 文字の小節を何文字で折り返すか(0 は折り返さない)。
+    12の倍数を先に見るのは wrap_options と同じ(48分は 24 文字)。"""
+    return wraps[1] if length % 12 == 0 else wraps[0]
+
+
 def convert_notes(notes: str, target: int) -> str:
     if not notes:
         return ""

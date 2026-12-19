@@ -31,7 +31,8 @@ from neotja.measure_value import parse_meter
 import math
 import re
 
-from neotja.measure_math import convert_notes, min_len
+from neotja.measure_math import (DEFAULT_WRAPS, convert_notes, min_len,
+                                 wrap_width)
 
 #: 値を持つ命令。直前と同じ値なら落とす。
 _VALUE_CMDS = ("BPMCHANGE", "SCROLL", "MEASURE")
@@ -546,3 +547,100 @@ def tidy_text(text):
     if new == text:
         return text, report
     return new, report
+
+
+# ---------------------------------------------------------------------------
+# 選んだ小節だけ、音符の行を整える(左の本文の右クリック。2026-12-19)
+# ---------------------------------------------------------------------------
+#: 数字だけの音符の行(字下げ可)。「,」で小節が閉じる。
+_PLAIN_ROW = re.compile(r"[ \t]*([0-9]*)(,?)[ \t]*")
+
+
+def _tidy_chunk(chunk, meter, wraps):
+    """小節1つ(「,」と直後の改行まで)の行を整える。
+
+    命令・コメント・空行は、順番も位置もそのまま残す。数字以外が混ざる行が
+    あるなど、判断できない小節は元のまま返す。"""
+    nl = "\n" if chunk.endswith("\n") else ""
+    m = _Measure()
+    closed = False
+    for line in chunk[:len(chunk) - len(nl)].split("\n"):
+        s = line.strip()
+        if not s or s.startswith("#") or s.startswith("//"):
+            m.cmds.append((len(m.notes), line))
+            continue
+        row = _PLAIN_ROW.fullmatch(line)
+        if row is None or closed:
+            return chunk
+        m.notes += row.group(1)
+        closed = bool(row.group(2))
+    if not closed or not m.notes:
+        return chunk
+    # 目盛りは TJA校正 と同じ決め方。ただし 0 を減らすだけで、増やさない。
+    L = len(m.notes)
+    got = _grid_target(m, meter)
+    if got is None or got[0] < L:
+        _regrid(m, meter)
+    out = []
+    at = 0
+    n = len(m.notes)
+    width = wrap_width(n, wraps)
+    for pos, line in m.cmds:
+        if pos > at:
+            out.extend(_wrapped(m.notes[at:pos], at, width))
+            at = pos
+        out.append(line)
+    rest = _wrapped(m.notes[at:], at, width) or [""]
+    rest[-1] += ","
+    return "\n".join(out + rest) + nl
+
+
+def tidy_rows(text, first, last, wraps=DEFAULT_WRAPS):
+    """first〜last 行目(0始まり)にかかる小節の、音符の行を整えた全文を返す。
+
+    命令は1本も落とさない(それは TJA校正 の仕事)。改行は "\n" だけの本文。"""
+    from neotja.note_edit import measure_spans
+    lines = text.split("\n")
+    starts = [0]
+    for l in lines:
+        starts.append(starts[-1] + len(l) + 1)
+    last = min(last, len(lines) - 1)
+    if not 0 <= first <= last:
+        return text
+    lo, hi = starts[first], starts[last + 1]
+    out = []
+    at = 0
+    for s, e in _course_bodies(lines):
+        body = (starts[s + 1], starts[e])
+        if body[1] <= lo or body[0] >= hi:
+            continue
+        meter = (4, 4)
+        for a, b in measure_spans(text, body, level=None):
+            if a >= hi:
+                break
+            # 前の小節の「,」のうしろに付いたコメントは、その行ごと飛ばす。
+            if a and text[a - 1] != "\n":
+                eol = text.find("\n", a, b)
+                head = text[a:eol].strip() if eol >= 0 else "?"
+                skip = bool(head) and not head.startswith("//")
+                a = eol + 1 if not skip else a
+            else:
+                skip = False
+            chunk = text[a:b]
+            seen = False            # 音符より前の #MEASURE はこの小節から効く
+            after = None
+            for line in chunk.split("\n"):
+                got = _meter_of(line)
+                if got and not seen:
+                    meter = got
+                elif got:
+                    after = got
+                elif line.strip()[:1].isdigit():
+                    seen = True
+            if b > lo and not skip:
+                out.append(text[at:a])
+                out.append(_tidy_chunk(chunk, meter, wraps))
+                at = b
+            meter = after or meter
+    out.append(text[at:])
+    return "".join(out)

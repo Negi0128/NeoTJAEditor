@@ -38,6 +38,7 @@ from neotja.start_screen import StartScreen, GlassCard, dropped_tja_path
 from neotja.theme import apply_theme
 from neotja.tja_analyzer import TJACourseAnalyzer
 from neotja.lyric_jacket import LyricJackets
+from neotja.measure_math import wraps_from_config
 
 
 def find_non_cp932_chars(content: str):
@@ -582,6 +583,7 @@ class MainWindow(QMainWindow):
         # エディタが正。Alt+P で付け外ししたぶんを譜面プレビューへ流す。
         self.editor.checkpointsChanged.connect(self._push_checkpoints_to_preview)
         self.editor.set_note_typed_cb(self._on_note_typed)
+        self.editor.tidyRowsRequested.connect(self.tidy_note_rows)
 
         self._rebuild_recent_menu()
         self._restore_window_state()
@@ -4138,6 +4140,8 @@ class MainWindow(QMainWindow):
             return {"value": note_edit.region_state(
                 text, rng, tuple(op["a"]), tuple(op["b"]), int(op.get("grid", 16)),
                 str(op.get("region", "")).upper())}
+        # 命令を消した跡の行をつなぐときの折り返し(環境設定「リサイズ」)。
+        op = dict(op, wraps=wraps_from_config(self.config_data))
         try:
             res = note_edit.run_op(text, rng, op)
         except TimingError as exc:
@@ -5803,6 +5807,42 @@ class MainWindow(QMainWindow):
                 -rep["chars"])
         self.statusBar().showMessage(msg.replace("\n", " "), 6000)
         QMessageBox.information(self, "TJA校正", msg)
+
+    def tidy_note_rows(self, first, last):
+        """本文の右クリック「音符の行を整理」。first〜last 行目(0始まり)に
+        かかる小節だけを整える。Ctrl+Z 1回で戻る。"""
+        from neotja import tja_tidy
+        if self.editor.isReadOnly():
+            return
+        old = self.editor.toPlainText()
+        new = tja_tidy.tidy_rows(old, first, last,
+                                 wraps_from_config(self.config_data))
+        if new == old:
+            self.statusBar().showMessage("整える音符の行はありませんでした。", 4000)
+            return
+        ok, why = tja_tidy.same_sound(old, new)
+        if not ok:
+            self.statusBar().showMessage(
+                "整えると譜面が変わってしまうので、そのままにしました（%s）。" % why, 8000)
+            return
+        # 変わった行だけを入れ替える(行で数えるので、絵文字があってもずれない)。
+        a, b = old.split("\n"), new.split("\n")
+        p = 0
+        while p < min(len(a), len(b)) and a[p] == b[p]:
+            p += 1
+        q = 0
+        while q < min(len(a), len(b)) - p and a[-1 - q] == b[-1 - q]:
+            q += 1
+        doc = self.editor.document()
+        cur = QTextCursor(doc.findBlockByNumber(p))
+        # #END の行は必ず残るので、後ろに同じ行が1行はある(q >= 1)。
+        cur.setPosition(doc.findBlockByNumber(len(a) - q).position(),
+                        QTextCursor.KeepAnchor)
+        start = cur.selectionStart()
+        cur.insertText("".join(l + "\n" for l in b[p:len(b) - q]))
+        self.editor.mark_edited(start, cur.position())
+        self.setWindowModified(True)
+        self._force_update()
 
     def open_measure_converter(self):
         cursor, txt = self._get_selection()

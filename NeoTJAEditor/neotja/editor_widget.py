@@ -23,6 +23,8 @@ class LineNumberArea(QWidget):
 class TJAEditor(QPlainTextEdit):
     fontSizeChanged = Signal(int)
     checkpointsChanged = Signal()
+    #: 右クリック「音符の行を整理」。整える行の範囲(0始まり, 両端を含む)。
+    tidyRowsRequested = Signal(int, int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -256,6 +258,29 @@ class TJAEditor(QPlainTextEdit):
     # ------------------------------------------------------------------
     def insert_at_cursor(self, text: str):
         self.textCursor().insertText(text)
+
+    def _tidy_row_range(self, pos):
+        """整理する行の範囲。選択があればその行、無ければ pos の行。"""
+        cur = self.textCursor()
+        doc = self.document()
+        if not cur.hasSelection():
+            li = self.cursorForPosition(pos).blockNumber()
+            return li, li
+        first = doc.findBlock(cur.selectionStart())
+        # 行末まで選ぶと次の行の頭で終わる。その行は選んだうちに入れない。
+        last = doc.findBlock(max(cur.selectionStart(), cur.selectionEnd() - 1))
+        return first.blockNumber(), last.blockNumber()
+
+    def contextMenuEvent(self, event):
+        menu = self.createStandardContextMenu(event.pos())
+        if not self.isReadOnly():
+            first, last = self._tidy_row_range(event.pos())
+            menu.addSeparator()
+            act = menu.addAction("音符の行を整理")
+            act.triggered.connect(
+                lambda *_: self.tidyRowsRequested.emit(first, last))
+        menu.exec(event.globalPos())
+        menu.deleteLater()
 
     def set_note_typed_cb(self, cb):
         """cb(char, line_no) は、ユーザーが単一のノーツ文字(1〜9)を実際に
