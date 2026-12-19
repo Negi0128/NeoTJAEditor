@@ -322,7 +322,7 @@ class CommandPanel(QFrame):
         " min-height: %(h)dpx; font-size: %(sp)dpx; }"
         "#commandPanel QPushButton { color: #cdd6f4; background: #232b3b;"
         " border: 1px solid #3a4763; border-radius: 3px;"
-        " padding: 2px 6px; min-height: %(h)dpx; font-size: %(bt)dpx; }"
+        " padding: %(bp)dpx 0px; min-height: %(h)dpx; font-size: %(bt)dpx; }"
         "#commandPanel QPushButton:hover { background: #2d3750; }"
         "#commandPanel QPushButton#undoBtn { min-height: %(uh)dpx;"
         " padding: 0px; font-size: %(ub)dpx; }"
@@ -339,6 +339,14 @@ class CommandPanel(QFrame):
                   " { width: %(ar)dpx; }"
                   "#commandPanel QComboBox::drop-down { width: %(ar)dpx; }")
 
+    @staticmethod
+    def _button_pad(s):
+        """ボタンの字の上下の余白。左右は 0(字は真ん中に出る)。
+
+        以前は 2px 6px の決め打ちで、画面を縮めてもそこだけ原寸で残り、
+        「追加」などの字が削れていた(利用者の報告 2026-12-20)。"""
+        return 0 if s < 0.7 else int(round(2 * s))
+
     def _style_for(self, s):
         def px(v):
             return max(1, int(round(v * s)))
@@ -347,7 +355,7 @@ class CommandPanel(QFrame):
         # 99999 が「999」までしか見えなかった(利用者の報告 2026-12-02)。
         qss = self._QSS + self._QSS_ARROW
         qss = qss % {"h": px(24), "sp": px(14), "bt": px(13),
-                     "ar": px(16), "mk": px(20),
+                     "ar": px(16), "mk": px(20), "bp": self._button_pad(s),
                      "uh": px(self.UNDO_H - 2), "ub": px(12)}
         # 字は FOT-Seurat Pro(利用者の System から。無ければ今まで)。
         try:
@@ -661,7 +669,8 @@ class CommandPanel(QFrame):
     #: 選ばれている側だけ色を付ける。板ごとに当てるので、選び手は自分自身。
     _BRANCH_ON_CSS = ("QComboBox, QPushButton { color: #ffffff; background: %s;"
                       " border: 1px solid #cdd6f4; border-radius: 3px;"
-                      " padding: 2px 4px; min-height: %dpx; font-size: %dpx; }")
+                      " padding: %dpx 0px; min-height: %dpx; font-size: %dpx; }"
+                      "QComboBox { padding-left: 3px; }")
 
     def _branch_css(self, color):
         """分岐の枠に当てる CSS。色が None なら「選ばれていない」。
@@ -672,9 +681,12 @@ class CommandPanel(QFrame):
 
         def px(v):
             return max(1, int(round(v * s)))
-        css = ""
+        # 見出しの下に残る高さに収める(枠の線と余白を引いた中身の高さ)。
+        pad = self._button_pad(s)
+        h = max(1, px(26) - 2 * pad - 2)
+        css = "QComboBox, QPushButton { min-height: %dpx; }" % h
         if color:
-            css = self._BRANCH_ON_CSS % (color, px(24), px(13))
+            css += self._BRANCH_ON_CSS % (color, pad, h, px(13))
         if s < 0.999:
             # プルダウンの▼は OS が原寸で描く。縮めると枠を食い尽くして
             # 文字が見えなくなるので、ここも細くする(実機で確認)。
@@ -684,8 +696,8 @@ class CommandPanel(QFrame):
             if not color:
                 css += ("QComboBox { color: #cdd6f4; background: #232b3b;"
                         " border: 1px solid #3a4763; border-radius: 3px;"
-                        " padding: 1px 3px; min-height: %dpx;"
-                        " font-size: %dpx; }" % (px(24), px(13)))
+                        " padding: %dpx 3px; min-height: %dpx;"
+                        " font-size: %dpx; }" % (pad, h, px(13)))
             css += ("QComboBox::drop-down { width: %dpx; border: 0; }"
                     "QComboBox::down-arrow { width: %dpx; height: %dpx; }"
                     % (px(16), px(10), px(7)))
