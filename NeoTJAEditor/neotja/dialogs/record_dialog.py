@@ -973,6 +973,25 @@ class RecordDialog(QDialog):
         return (self._prep_task is not None or self._rec is not None
                 or self._fin_task is not None)
 
+    def _space_ok(self, out):
+        """空き容量が足りなさそうなら聞く。始めてよければ True。"""
+        q = self.cb_quality.currentData()
+        # 頭から録るときは助走のぶんだけ長い。
+        short = recorder.space_shortage(
+            out, self._range_span() + recorder.RECORD_LEAD_SEC, q["fps"],
+            q["canvas"], self._bg_used())
+        if not short:
+            return True
+        gb = 1024.0 ** 3
+        lines = ["%s  空き %.1f GB / 必要な目安 %.1f GB"
+                 % (d, free / gb, need / gb) for d, need, free in short]
+        return QMessageBox.question(
+            self, "動画を書き出す",
+            "空き容量が足りないかもしれません。\n" + "\n".join(lines)
+            + "\n\nこのまま書き出しますか？",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No) == QMessageBox.Yes
+
     def _start(self):
         if self.is_busy():
             # 二重起動よけの最後の砦。ふつうはボタンが「中止」に化けているので
@@ -1002,6 +1021,8 @@ class RecordDialog(QDialog):
         if os.path.exists(out) and QMessageBox.question(
                 self, "動画を書き出す",
                 f"{os.path.basename(out)} は既にあります。上書きしますか？") != QMessageBox.Yes:
+            return
+        if not self._space_ok(out):
             return
 
         # 見積もりの捨て描きが残っていたら止める。同じウィジェットを本番の描画と
@@ -1231,9 +1252,14 @@ class RecordDialog(QDialog):
         el = time.perf_counter() - self._t0
         self._finish()
         self.lbl_status.setText(f"書き出しました({el:.0f} 秒): {path}")
+        note = ""
+        if os.path.normcase(path) != os.path.normcase(
+                self.ed_path.text().strip()):
+            note = ("元の動画が開かれていて上書きできなかったので、"
+                    "別の名前で保存しました。\n")
         if QMessageBox.question(
                 self, "動画を書き出す",
-                f"書き出しました。({el:.0f} 秒)\n{path}\n\n"
+                f"書き出しました。({el:.0f} 秒)\n{note}{path}\n\n"
                 "保存先のフォルダを開きますか？") == QMessageBox.Yes:
             import subprocess
             subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])

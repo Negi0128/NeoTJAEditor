@@ -22,11 +22,14 @@
 
 import math
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import uuid
 
 import numpy as np
 from PySide6.QtGui import QImage
@@ -70,6 +73,115 @@ def safe_file_stem(text, fallback="video"):
     if s.split(".")[0].upper() in _RESERVED_NAMES:
         s += "_"
     return s
+
+
+def part_path(out_path):
+    """書き出している最中だけ使う名前。保存先と同じフォルダに作る。
+
+    最初から保存先の名前へ書くと、上書きのときに元の動画が始めた瞬間に
+    壊れ、中止や失敗で丸ごと消えていた(2026-12-20)。同じフォルダなのは、
+    仕上げの入れ替えを名前の付け替えだけで済ませるため。"""
+    ext = os.path.splitext(out_path)[1] or ".mp4"
+    return os.path.join(os.path.dirname(out_path),
+                        "書き出し中_" + uuid.uuid4().hex[:8] + ext)
+
+
+def _free_name(path):
+    """「名前 (2).mp4」のように、まだ無い名前を返す。"""
+    root, ext = os.path.splitext(path)
+    n = 2
+    while os.path.exists("%s (%d)%s" % (root, n, ext)):
+        n += 1
+    return "%s (%d)%s" % (root, n, ext)
+
+
+def _put_in_place(part, out_path):
+    """出来上がった part を保存先の名前にする。戻りは実際の道。
+
+    元の動画を再生ソフトで開いていると Windows では入れ替えられない。
+    長い書き出しを捨てるわけにはいかないので、少し待ってもだめなら
+    「名前 (2).mp4」で残す。"""
+    for wait in (0.0, 0.2, 0.5, 1.0):
+        time.sleep(wait)
+        try:
+            os.replace(part, out_path)
+            return out_path
+        except OSError:
+            pass
+    other = _free_name(out_path)
+    try:
+        os.replace(part, other)
+    except OSError as e:
+        raise RecordingError(
+            "保存先の名前にできませんでした。動画は次の名前で残っています:\n"
+            "%s\n%s" % (part, e)) from e
+    return other
+
+
+def check_video(path, want_sec):
+    """出来上がった動画を確かめる。おかしければ理由、よければ ""。
+
+    映像と音声が入っていて、長さが足りているか。頭の情報だけ見るので
+    一瞬で終わる。"""
+    try:
+        if os.path.getsize(path) <= 0:
+            return "動画の中身が空です"
+    except OSError:
+        return "動画のファイルができていません"
+    try:
+        p = subprocess.run([_ffmpeg_exe(), "-nostdin", "-i", path],
+                           capture_output=True, **_no_window())
+    except OSError:
+        return ""                  # 調べられないだけ。動画は捨てない
+    text = (p.stderr or b"").decode("utf-8", "replace")
+    if not re.search(r"Stream #.*Video:", text):
+        return "映像が入っていません"
+    if not re.search(r"Stream #.*Audio:", text):
+        return "音声が入っていません"
+    m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", text)
+    if not m:
+        return "動画の長さが読めません"
+    sec = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+    if sec < want_sec - 1.0:
+        return "動画が途中で切れています(%.1f 秒 / %.1f 秒)" % (sec, want_sec)
+    return ""
+
+
+#: 動画の大きさの見積もり(1画素1コマあたりのビット数)。実測は背景なしで
+#: 0.07、動画の背景で 0.13(crf 18・veryfast、2026-12-20)。動きの激しい
+#: 背景でも足りるよう、倍ほどに取ってある。
+_SIZE_BPP = 0.14
+_SIZE_BPP_BG = 0.30
+#: これだけは必ず空けておく(バイト)。
+_SPACE_MARGIN = 100 * 1024 * 1024
+
+
+def space_shortage(out_path, seconds, fps, canvas="720p", background=None):
+    """空き容量が足りなさそうなら [(ドライブ, 要る量, 空き)]。足りれば []。
+
+    動画の保存先と、音声の一時ファイルを置く場所を見る。同じドライブなら
+    足して比べる。上書きでも、元の動画は終わるまで残るので引かない。"""
+    w, h = CANVAS_PRESETS.get(canvas) or (1280, 720)
+    bg = as_background(background)
+    bpp = _SIZE_BPP_BG if (bg and not bg.is_image) else _SIZE_BPP
+    seconds = max(0.0, float(seconds))
+    video = w * h * fps * seconds * bpp / 8.0
+    audio = SAMPLE_RATE * 8.0 * seconds
+    need = {}
+    for folder, size in ((os.path.dirname(os.path.abspath(out_path)), video),
+                         (tempfile.gettempdir(), audio)):
+        drive = os.path.splitdrive(folder)[0] or folder
+        old = need.get(drive.upper())
+        need[drive.upper()] = (folder, size + (old[1] if old else 0.0))
+    out = []
+    for drive, (folder, size) in need.items():
+        try:
+            free = shutil.disk_usage(folder).free
+        except OSError:
+            continue               # 調べられない場所は止めない
+        if free < size + _SPACE_MARGIN:
+            out.append((drive, int(size + _SPACE_MARGIN), free))
+    return out
 
 
 def probe_song_seconds(path: str) -> float:
@@ -2014,6 +2126,8 @@ class VideoRecording:
 
         self.widget = widget
         self.out_path = out_path
+        # 終わるまでは別の名前へ書く(part_path の説明)。
+        self._part = part_path(out_path)
         self.start_sec = plan.start_sec
         self.fps = plan.fps
         self.total_frames = plan.total_frames
@@ -2059,7 +2173,7 @@ class VideoRecording:
         title = " ".join(str(title or "").split())
         if title:
             cmd += ["-metadata", f"title={title}"]
-        cmd.append(out_path)
+        cmd.append(self._part)
         try:
             self._proc = subprocess.Popen(
                 cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
@@ -2098,16 +2212,27 @@ class VideoRecording:
         return True
 
     def finish(self) -> str:
-        """書き出しを閉じる。失敗していれば RecordingError。"""
+        """書き出しを閉じ、確かめてから保存先の名前にする。
+
+        失敗していれば RecordingError(元の動画はそのまま)。戻りは実際に
+        保存した道で、元の動画が開かれていたときは別の名前になる。"""
         err, code = self._teardown()
         if code != 0:
-            _unlink(self.out_path)
-            msg = (err or b"").decode("utf-8", "replace").strip().splitlines()
+            _unlink(self._part)
+            text = (err or b"").decode("utf-8", "replace").strip()
+            if "No space left" in text:
+                raise RecordingError("保存先の空き容量が足りなくなりました。")
+            msg = text.splitlines()
             raise RecordingError("動画の書き出しに失敗しました: " + (msg[-1] if msg else "原因不明"))
+        bad = check_video(self._part, self.total_frames / float(self.fps))
+        if bad:
+            _unlink(self._part)
+            raise RecordingError("動画の書き出しに失敗しました: " + bad)
+        self.out_path = _put_in_place(self._part, self.out_path)
         return self.out_path
 
     def abort(self):
-        """中止する。書きかけの出力は残さない。
+        """中止する。書きかけの出力は残さない(上書き前の動画はそのまま)。
 
         ffmpeg は**待たずに殺す**。出来上がりは捨てるので吐き切らせる意味が
         なく、しかも背景なし+ジャケットの経路は1コマも描かずに止めると
@@ -2116,7 +2241,7 @@ class VideoRecording:
         ここで終わりを待っていたので、書き出しの直後に中止すると後始末が
         返らず「中止しています...」のまま固まった(2026-11-13 に見つけた)。"""
         self._teardown(kill=True)
-        _unlink(self.out_path)
+        _unlink(self._part)
 
     def detach_widget(self):
         """描画用ウィジェットを offline モードから戻す。**GUI スレッド専用**。
