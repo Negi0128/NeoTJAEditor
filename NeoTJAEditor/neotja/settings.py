@@ -13,7 +13,7 @@ _SETTINGS_KEYS = (
     "master_volume", "audio_output_device",
     "wireless_offset_enabled", "wireless_offset_ms",
     "waveform_stereo", "se_text_enabled", "note_input_sound",
-    "recent_files", "window_geometry", "splitter_state", "preview_max_fps",
+    "recent_files", "window_geometry", "popout_geometry", "splitter_state", "preview_max_fps",
     "gpu_render", "gpu_vsync", "gpu_screen_window", "preview_strobe_snap", "preview_sim_fps",
     "preview_show_fps", "preview_modes_legacy", "command_panel_follow",
     "play_flush_before_play",
@@ -377,6 +377,8 @@ def default_settings() -> dict:
         # base64 文字列(QMainWindow.saveGeometry / QSplitter.saveState)。空文字
         # なら既定サイズで開く。
         "window_geometry": "",
+        # 切り離したプレビューの窓の位置と大きさ(preview_popout)。
+        "popout_geometry": "",
         "splitter_state": "",
         # 実験的機能: 譜面プレビュー下部パネルの「作譜」モード(波形の上に
         # グリッドとカーソルを出し、キーで音符を直接置ける)を出すかどうか。

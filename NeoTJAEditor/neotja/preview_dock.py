@@ -3672,6 +3672,15 @@ class PreviewDock(QDockWidget):
         self.lbl_mm_all = QLabel("0:00.000")
         self.lbl_mm_all.setFocusPolicy(Qt.NoFocus)
         h.addWidget(self.lbl_mm_all)
+        if self._embedded:
+            # プレビューを別の窓へ出す(利用者の希望 2026-12-20)。
+            self.btn_popout = QPushButton()
+            self.btn_popout.setFocusPolicy(Qt.NoFocus)
+            self.btn_popout.setFixedWidth(36)
+            self.btn_popout.clicked.connect(
+                lambda: self.popout_cb and self.popout_cb())
+            self.sync_popout_button(False)
+            h.addWidget(self.btn_popout)
         # 速度は**値の持ち主をスライダーのまま**にして、見た目だけボタンへ
         # 差し替える。キーからの set_playback_speed や設定の復元が、今まで
         # どおりスライダー1つを動かすだけで済む。
@@ -3719,6 +3728,27 @@ class PreviewDock(QDockWidget):
             for b in (self.btn_speed, self.btn_header, self.btn_keys):
                 b.hide()
         return row
+
+    #: 「別の窓へ出す / 戻す」を押したときの行き先(MainWindow が差す)。
+    popout_cb = None
+    btn_popout = None
+
+    def sync_popout_button(self, popped):
+        b = self.btn_popout
+        if b is None:
+            return
+        # 字の矢印は書体によって潰れて読めないので、絵で描く。
+        from neotja.preview_popout import popout_icon
+        b.setIcon(popout_icon(popped, theme.THEMES["dark"]["fg"]))
+        b.setToolTip("プレビューを元の場所へ戻す" if popped else
+                     "プレビューを別の窓に出す\n"
+                     "(出した窓で F11 を押すと、ゲーム画面だけになります)")
+
+    #: モード切替を止めているか(切り離した窓の「絵だけ」のあいだ)。
+    _mode_locked = False
+
+    def set_mode_locked(self, on):
+        self._mode_locked = bool(on)
 
     def demostart_here(self):
         """「現在位置を DEMOSTART に」(統合画面)。
@@ -4652,6 +4682,8 @@ class PreviewDock(QDockWidget):
         しないが、そこで通常再生へ落としていたころは輪が
         通常再生↔軽量 で閉じてしまい、**その先の作譜へ永久に届かなかった**
         (利用者の報告 2026-10-04: 同時再生と作譜が出てこない)。"""
+        if self._mode_locked:
+            return
         n = self.bottom_stack.count()
         cur = self.bottom_stack.currentIndex()
         for step in range(1, n + 1):

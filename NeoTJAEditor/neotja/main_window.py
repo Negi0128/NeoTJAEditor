@@ -919,6 +919,7 @@ class MainWindow(QMainWindow):
         元に戻すは開くものが無い間は押しても意味が無い。メニューバーは
         残す。キー(Ctrl+S など)は窓に張った QShortcut なので、ツール
         バーを隠しても効き方は変わらない(_bind_shortcuts)。"""
+        self._close_preview_popout()
         self.start_screen.set_recent(self.config_data.get("recent_files", []))
         self.toolbar_top.hide()
         self.central_stack.setCurrentIndex(0)
@@ -962,6 +963,7 @@ class MainWindow(QMainWindow):
         is_player_visible() を見て何もしない。"""
         if not self.player_unlocked():
             return          # 鍵が掛かっている(環境設定「Player（実験的）」で開ける)
+        self._close_preview_popout()
         host = self.player_page
         if host is None:
             from neotja.player.host import PlayerHost
@@ -1162,6 +1164,55 @@ class MainWindow(QMainWindow):
         if self.editor_collapsed() and self.editor.hasFocus():
             self.right_pane.setFocus(Qt.OtherFocusReason)
 
+    # ------------------------------------------------------------------
+    # プレビューの切り離し(preview_popout.PreviewPopout)
+    # ------------------------------------------------------------------
+    _popout = None
+
+    def is_preview_popped(self):
+        return self._popout is not None and self._popout.is_active()
+
+    def toggle_preview_popout(self):
+        """プレビューを別の窓へ出す / 元へ戻す。"""
+        if self.central_stack.currentIndex() != 1:
+            return          # 起動画面・Player のあいだは出すものが無い
+        if self.is_preview_popped():
+            self._popout.pop_in()
+            return
+        if self._popout is None:
+            from neotja.preview_popout import PreviewPopout
+            self._popout = PreviewPopout(self)
+        self._popout.pop_out()
+
+    def unminimize(self):
+        if self.isMinimized():
+            self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+
+    def _close_preview_popout(self):
+        """出してあれば戻す(起動画面・Player・終了の前)。"""
+        if self.is_preview_popped():
+            self._popout.pop_in()
+
+    def enter_popout_layout(self):
+        """プレビューが抜けたあとの並び。TJA を横いっぱいに広げ、設定欄は
+        その下へ置く(左右のままだと右に大きな空きが残る)。"""
+        h = self._bottom_min_h()
+        self.player_host.setFixedHeight(0)
+        self.splitter.setOrientation(Qt.Vertical)
+        self.right_pane.setFixedHeight(h)
+        self.splitter.setCollapsible(0, False)
+        self.splitter.setSizes([max(1, self.splitter.height() - h), h])
+
+    def leave_popout_layout(self, state):
+        self.right_pane.setMinimumHeight(0)
+        self.right_pane.setMaximumHeight(16777215)
+        self.splitter.setOrientation(Qt.Horizontal)
+        self.splitter.restoreState(state)
+        self._apply_splitter_rules()
+        self.preview_dock.game_preview_window.set_embed_resized_cb(
+            self._on_player_refit)
+        self._on_player_refit()
+
     def _fit_player_to_pane(self):
         """右ペインの幅と高さに合わせて再生画面の倍率を決める(原寸が上限)。
 
@@ -1177,6 +1228,8 @@ class MainWindow(QMainWindow):
         dock = getattr(self, "preview_dock", None)
         if dock is None or getattr(self, "_fitting_player", False):
             return
+        if self.is_preview_popped():
+            return          # 別の窓に居る。倍率はあちらが決める
         gpw = dock.game_preview_window
         if gpw.is_fullscreen():
             return
@@ -1254,6 +1307,7 @@ class MainWindow(QMainWindow):
         self.preview_dock.widget().hide()
         self._build_bottom_controls()
         self.preview_dock.course_label_cb = self._on_lane_course_label
+        self.preview_dock.popout_cb = self.toggle_preview_popout
         gpw = self.preview_dock.game_preview_window
         gpw.setParent(self.player_host)
         gpw.move(0, 0)
@@ -2283,6 +2337,8 @@ class MainWindow(QMainWindow):
         mm.addAction("空の小節を挿入  Ctrl+Shift+N", lambda: self._measure_op("ins"))
         mm.addAction("小節を上へ移動  Ctrl+Shift+↑", lambda: self._measure_op("move", "up"))
         mm.addAction("小節を下へ移動  Ctrl+Shift+↓", lambda: self._measure_op("move", "down"))
+        tm.addSeparator()
+        tm.addAction("プレビューを別の窓に出す / 戻す", self.toggle_preview_popout)
         tm.addSeparator()
         tm.addAction("難易度を追加", self.open_add_course)
         tm.addAction("TJA校正", self.open_tja_tidy)
@@ -3707,7 +3763,9 @@ class MainWindow(QMainWindow):
         if event.modifiers() != Qt.NoModifier or event.isAutoRepeat():
             return False
         fw = QApplication.focusWidget()
-        if fw is None or obj is not fw or fw.window() is not self:
+        if fw is None or obj is not fw or (
+                fw.window() is not self
+                and not (self.is_preview_popped() and fw.window() is self._popout)):
             return False
         if QApplication.activeModalWidget() is not None or self.is_player_visible():
             return False
@@ -3776,6 +3834,7 @@ class MainWindow(QMainWindow):
             # 終了が確定したこの時点で音声デバイスを確定的に閉じる。以前は
             # MixerAudioEngine.close() を誰も呼んでおらず、PortAudio の
             # ストリームがプロセス終了任せになっていた。
+            self._close_preview_popout()    # 並びを戻してから保存する
             self._save_window_state()
             try:
                 self.preview_dock.shutdown_audio()
@@ -4771,6 +4830,9 @@ class MainWindow(QMainWindow):
         ダイアログはモーダルにしない(exec() ではなく show())。書き出しは
         始めた時点の譜面の写しに対して行われるので、走らせたまま編集や再生を
         続けられる。"""
+        # 切り離したプレビューから押されたとき、本体が最小化されていると
+        # 設定の窓が画面の隅に小さく出てしまう。
+        self.unminimize()
         if self._is_recording():
             # 2本同時には走らせない。同じ描画用ウィジェットと ffmpeg を
             # 取り合って、どちらの動画も壊れるため。
