@@ -385,6 +385,14 @@ class RecordDialog(QDialog):
         self.chk_hit.setChecked(True)
         form.addRow("", self.chk_hit)
 
+        self.cb_loud = QComboBox()
+        self.cb_loud.addItem("自動（-14 LUFS）", "auto")
+        self.cb_loud.addItem("そのまま", "keep")
+        self.cb_loud.setCurrentIndex(max(0, self.cb_loud.findData(
+            main_window.config_data.get("record_loudness", "auto"))))
+        self.cb_loud.setToolTip("自動は、大きすぎる音を下げるだけです。小さい曲は上げません。")
+        form.addRow("音量", self.cb_loud)
+
         # ---- 背景(動画・画像) ----
         # 画面を描いてから合成するのではなく、ffmpeg が「背景の上に
         # 画面を重ねる」。画面側は背景を描かず透明のまま残す。
@@ -1040,6 +1048,7 @@ class RecordDialog(QDialog):
         # 履歴キーへ書く — 同じキーだと、一度よそへ書き出しただけで環境設定の
         # 指定が黙って上書きされ、戻す手立てが無くなるため。
         cfg["record_last_dir"] = os.path.dirname(out)
+        cfg["record_loudness"] = self.cb_loud.currentData()
         # 背景の設定は Player と共有する。**自分のキーだけ**書き戻す。
         bg = self._bg_now()
         if self._chart_path:
@@ -1106,6 +1115,7 @@ class RecordDialog(QDialog):
             song_volume=float(cfg.get("preview_volume", 0.8)),
             sfx_volume=float(cfg.get("sfx_volume", 0.9)),
             hit_sounds=self.chk_hit.isChecked(),
+            auto_loudness=self.cb_loud.currentData() == "auto",
             want_mips=(self._layout == "wave"),
             # 同時再生なら、並べた難易度ぶんの打音を画面と同じに合流させる。
             multi_previews=(self._multi_previews
@@ -1267,7 +1277,7 @@ class RecordDialog(QDialog):
     def _set_running(self, running):
         # 画質も止めておく。始めた時点の値で走っているので、途中で変えられると
         # 表示と中身が食い違って見える。
-        for wdg in (self.chk_hit, self.ed_title, self.ed_path,
+        for wdg in (self.chk_hit, self.cb_loud, self.ed_title, self.ed_path,
                     self.sp_start, self.sp_end,
                     self.cb_quality):
             if wdg is not None:            # 小節が無いときは範囲の入力欄も無い

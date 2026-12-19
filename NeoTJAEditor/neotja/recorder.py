@@ -637,6 +637,47 @@ def render_audio(song_pcm, hit_times, hit_kinds, *, start_sec, end_sec,
     return out
 
 
+#: 録画の音量「自動」の目安。平均の音量(LUFS)と、音のピークの上限(dBTP)。
+LOUDNESS_TARGET = -14.0
+PEAK_LIMIT = -1.0
+
+
+def loudness_gain_db(integrated, peak):
+    """「自動」で掛ける音量(dB)。**下げるだけ**で、小さい曲は上げない。"""
+    return min(0.0, LOUDNESS_TARGET - integrated, PEAK_LIMIT - peak)
+
+
+def measure_loudness(path, sample_rate=SAMPLE_RATE, cancel=None):
+    """f32 の音声ファイルの (平均の音量 LUFS, ピーク dBTP)。測れなければ None。"""
+    cmd = [_ffmpeg_exe(), "-hide_banner", "-nostats", "-nostdin",
+           "-f", "f32le", "-ar", str(sample_rate), "-ac", "2", "-i", path,
+           "-af", "ebur128=peak=true:framelog=quiet", "-f", "null", "-"]
+    try:
+        p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.PIPE, **_no_window())
+    except OSError:
+        return None
+    if cancel is not None and not cancel.attach(p):
+        try:
+            p.kill()
+        except OSError:
+            pass
+    try:
+        _out, err = p.communicate()
+    finally:
+        if cancel is not None:
+            cancel.detach()
+    if cancel is not None:
+        cancel.raise_if_cancelled()
+    text = (err or b"").decode("utf-8", "replace")
+    text = text[text.rfind("Summary:"):]
+    i = re.search(r"\bI:\s+(-?[\d.]+) LUFS", text)
+    k = re.search(r"Peak:\s+(-?[\d.]+) dBFS", text)   # 無音なら -inf で当たらない
+    if p.returncode != 0 or not i or not k:
+        return None
+    return float(i.group(1)), float(k.group(1))
+
+
 def _load_pop_pcm(sample_rate):
     """風船の割れる音(skin/balloon.wav)。無ければ None。
 
@@ -2007,9 +2048,12 @@ def prepare_recording(*, preview_data, offset, song_path, start_sec=0.0,
                       song_volume=0.8, sfx_volume=0.9, hit_sounds=True,
                       cancel=None, want_mips=False,
                       lead_sec=RECORD_LEAD_SEC, multi_previews=None,
-                      multi_muted=()):
+                      multi_muted=(), auto_loudness=False):
     """曲を読み、音声を作り、RecordingPlan を返す。**Qt には触らない**ので
     ワーカースレッドから呼んでよい(GUI スレッドから呼んでも同じ結果)。
+
+    auto_loudness なら、出来上がった音(曲 + 打音)を丸ごと測り、大きすぎる
+    ぶんだけ全体を同じだけ下げる(loudness_gain_db)。途中で音量は変わらない。
 
     cancel(CancelToken)を渡すと途中で降りられる。降りるときは
     RecordingCancelled を投げ、**作りかけの一時ファイルは自分で片付ける**
@@ -2080,6 +2124,18 @@ def prepare_recording(*, preview_data, offset, song_path, start_sec=0.0,
     audio_path = os.path.join(tmp_dir, "audio.f32")
     with open(audio_path, "wb") as f:
         f.write(np.ascontiguousarray(audio, dtype=np.float32).tobytes())
+    if auto_loudness:
+        try:
+            found = measure_loudness(audio_path, cancel=cancel)
+        except RecordingCancelled:
+            _cleanup(tmp_dir)
+            raise
+        # 測れなかった・無音のときは、そのままの音量で録る。
+        gain = loudness_gain_db(*found) if found else 0.0
+        if gain < -0.05:
+            audio *= np.float32(10.0 ** (gain / 20.0))
+            with open(audio_path, "wb") as f:
+                f.write(np.ascontiguousarray(audio, dtype=np.float32).tobytes())
     # 波形は曲の PCM からしか作れないので、捨てる前にここで作る。
     mips = None
     if want_mips:
