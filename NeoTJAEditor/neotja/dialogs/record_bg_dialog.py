@@ -374,6 +374,16 @@ class RecordBackgroundDialog(QDialog):
         self.sp_dim.valueChanged.connect(self._schedule)
         form.addRow("暗さ", _tight(self.sp_dim))
 
+        self.cb_motion = QComboBox()
+        self.cb_motion.addItem("元の動き", "keep")
+        self.cb_motion.addItem("なめらか", "blend")
+        self.cb_motion.setCurrentIndex(max(0, self.cb_motion.findData(
+            getattr(bg, "motion", "keep"))))
+        self.cb_motion.setToolTip(
+            "録画より fps の低い動画を、前後のコマを混ぜてなめらかにします。\n"
+            "速い動きは二重に見えることがあります。")
+        form.addRow("動き", _tight(self.cb_motion))
+
         self.sp_lane = QSpinBox()
         self.sp_lane.setRange(0, 100)
         self.sp_lane.setSuffix(" %")
@@ -685,6 +695,7 @@ class RecordBackgroundDialog(QDialog):
             wave_pct=15.0,
             wave_color=self._wave_color,
             wave_alpha=70,
+            motion=self.cb_motion.currentData(),
             art_track=(self._art_track(self.ed_art.text().strip())
                        if self._art_track else None))
 
@@ -694,6 +705,8 @@ class RecordBackgroundDialog(QDialog):
                     self.chk_out, self.cb_target,
                     ):
             wdg.setEnabled(on)
+        self.cb_motion.setEnabled(on and not recorder.RecordBackground(
+            self.ed_path.text().strip()).is_image)
         # ジャケットは**背景が無くても**付けられる(利用者の指定 2026-11-13
         # 「背景なしでデフォルト背景でもジャケットつけられるようにしてほしい」)。
         # いつもの画面の上へ重ねる(recorder._art_only_filter_complex)。

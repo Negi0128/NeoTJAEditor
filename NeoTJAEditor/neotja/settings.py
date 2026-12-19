@@ -57,6 +57,7 @@ _SETTINGS_KEYS = (
     "rec_bg_art", "rec_bg_art_pct", "rec_bg_art_pad",
     "rec_bg_art_x", "rec_bg_art_y", "rec_bg_art_edge", "rec_bg_art_edge_color",
     "rec_bg_wave", "rec_bg_wave_pct", "rec_bg_wave_color", "rec_bg_wave_alpha",
+    "rec_bg_motion",
     # ジャケットの位置の決まりの印。"lower_center" なら rec_bg_art_x / y は
     # 「ゲーム画面の下背景の真ん中が 0、1080p の画素」(2026-11-14 から)。
     # 違えば古い決まり("center" = 画面の真ん中が 0、無し = 左上が 0)の
@@ -132,6 +133,7 @@ def default_settings() -> dict:
         "rec_bg_wave_pct": 15.0,
         "rec_bg_wave_color": "#ffb300",
         "rec_bg_wave_alpha": 70,
+        "rec_bg_motion": "keep",
         # 録画の背景の窓で PNG を最後に置いたフォルダ。空なら覚えていない。
         "rec_bg_png_dir": "",
         # 動画書き出しで最後に実際に使った場所。録画のたびに書き換わる履歴で、

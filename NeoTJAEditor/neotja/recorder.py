@@ -778,7 +778,8 @@ class RecordBackground:
     DEFAULT_KEYS = ("dim", "lane", "fade_in", "fade_out", "fade_target",
                     "art_pct", "art_pad", "art_x", "art_y",
                     "art_edge", "art_edge_color",
-                    "wave", "wave_pct", "wave_color", "wave_alpha")
+                    "wave", "wave_pct", "wave_color", "wave_alpha",
+                    "motion")
 
     def __init__(self, path="", offset=0.0, dim=0.0, lane=1.0,
                  fade_in=0.0, fade_out=0.0, fade_target="all",
@@ -786,7 +787,7 @@ class RecordBackground:
                  art_x=ART_POS_DEFAULT[0], art_y=ART_POS_DEFAULT[1],
                  art_edge=6, art_edge_color="#ffffff",
                  wave=False, wave_pct=15.0, wave_color="#ffb300",
-                 wave_alpha=70, art_track=None):
+                 wave_alpha=70, art_track=None, motion="keep"):
         self.path = str(path or "")
         try:
             self.offset = float(offset or 0.0)
@@ -796,6 +797,9 @@ class RecordBackground:
             self.dim = max(0.0, min(0.8, float(dim or 0.0)))
         except (TypeError, ValueError):
             self.dim = 0.0
+        #: 録画より fps の低い背景動画の動き(利用者の承認 2026-12-20)。
+        #: "keep" は同じコマを続けて出す、"blend" は前後のコマを混ぜる。
+        self.motion = "blend" if str(motion) == "blend" else "keep"
         # 背景が先に終わったら**最後のコマで止める**。ループはしない
         # (利用者の決定 2026-10-24「短いときのループはいらない」)。
         #: 譜面レーンの地の濃さ(1.0 = 今までどおり、0 = 地なし)。
@@ -911,8 +915,45 @@ def as_background(bg):
             wave=bg.get("wave", False), wave_pct=bg.get("wave_pct", 15.0),
             wave_color=bg.get("wave_color", "#ffb300"),
             wave_alpha=bg.get("wave_alpha", 70),
-            art_track=bg.get("art_track"))
+            art_track=bg.get("art_track"), motion=bg.get("motion", "keep"))
     return RecordBackground(str(bg))
+
+
+_FPS_CACHE = {}
+
+
+def video_fps(path):
+    """動画の fps。分からなければ 0.0。同じファイルは一度だけ調べる。"""
+    try:
+        st = os.stat(path)
+        key = (path, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return 0.0
+    if key not in _FPS_CACHE:
+        fps = 0.0
+        try:
+            p = subprocess.run([_ffmpeg_exe(), "-nostdin", "-i", path],
+                               capture_output=True, **_no_window())
+            m = re.search(r"Stream #.*Video:.*?([\d.]+) fps",
+                          (p.stderr or b"").decode("utf-8", "replace"))
+            fps = float(m.group(1)) if m else 0.0
+        except (OSError, ValueError):
+            pass
+        _FPS_CACHE[key] = fps
+    return _FPS_CACHE[key]
+
+
+def _bg_fps_filter(bg, fps):
+    """背景のコマ数を録画に合わせるフィルタ。
+
+    混ぜるのは背景の fps が録画より低いときだけ。ほぼ同じ(59.94 と 60 など)
+    ものまで混ぜると、ぼけるだけで動きは変わらない。"""
+    if bg.motion == "blend" and not bg.is_image:
+        src = video_fps(bg.path)
+        if 0.0 < src < float(fps) * 0.95:
+            # 後ろの fps は時刻の刻みをそろえるため。無いと終わりに1コマ余る。
+            return "framerate=fps=%s,fps=%s" % (fps, fps)
+    return "fps=%s" % fps
 
 
 def _bg_input_args(bg, start_sec):
@@ -926,6 +967,11 @@ def _bg_input_args(bg, start_sec):
     ss = bg.offset + float(start_sec)
     args = []
     if ss > 0.0:
+        # 背景の終わりより後ろから録ると1コマも出ず、動画が空になっていた
+        # (2026-12-20)。最後のコマで止める決まりなので、終わりの手前から読む。
+        dur = probe_song_seconds(bg.path)
+        if dur > 0.0:
+            ss = min(ss, max(0.0, dur - 0.5))
         args += ["-ss", "%.3f" % ss]
     args += ["-i", bg.path]
     return args, max(0.0, -ss)
@@ -1303,7 +1349,7 @@ def _bg_filter_complex(canvas, src_w, src_h, fps, bg, pre_black, dur_sec,
     # 次の crop で左右を切る(pad は縮められないので max で逃がす)。
     parts = ["scale=-2:%d" % h,
              "pad=max(iw\\,%d):%d:(ow-iw)/2:0:color=black" % (w, h),
-             "crop=%d:%d" % (w, h), "setsar=1", "fps=%s" % fps]
+             "crop=%d:%d" % (w, h), "setsar=1", _bg_fps_filter(bg, fps)]
     if pre_black > 0.001:
         parts.append("tpad=start_duration=%.3f:color=black" % pre_black)
     if not bg.is_image:
@@ -1654,6 +1700,7 @@ def cost_key(bg):
         round(float(bg.lane), 3) if bg else None,
         (bg.fade_in, bg.fade_out, bg.fade_target) if bg else None,
         (bool(bg.wave), bg.wave_pct) if bg else None,
+        bg.motion if bg else None,
         len(fades), tuple(len(r) for _p, _w, r in fades),
         (round(float(bg.art_pct), 3), int(bg.art_edge)) if fades else None))
 
