@@ -56,6 +56,23 @@ class Basis(unittest.TestCase):
         self.assertEqual(body(new), "0000\n#BPMCHANGE 180\n1100,\n0,")
 
 
+class GridSnap(unittest.TestCase):
+    def test_grabbed_note_lands_on_the_grid(self):
+        # 24分の2つ目(1/24)をつかんで 1/16 のグリッドで動かす。つかんだ音符は
+        # 目盛りへ、もう1つは 1/24 の間隔のまま付いていく。
+        text = chart("110000000000000000000000,\n0,")
+        res = ed.op_move_items(text, bounds(text), [label(F(0)), label(F(1, 24))],
+                               4, 16, F(1, 24), "grid")
+        self.assertEqual(sorted(res["moved_positions"].values()),
+                         [F(13, 48), F(5, 16)])
+
+    def test_24th_stays_24th_across_tempo(self):
+        text = chart("110000000000000000000000,\n#BPMCHANGE 230\n0,", 222)
+        items = [label(F(0)), label(F(1, 24))]
+        res = ed.op_move_items(text, bounds(text), items, 16, 16, F(0), "grid")
+        self.assertIn("#BPMCHANGE 230\n110000000000000000000000,", res["text"])
+
+
 class Overlap(unittest.TestCase):
     def test_landing_on_a_fixed_note_stops(self):
         text = chart(DEMO.replace("0000100010001000", "1000100010001000"))

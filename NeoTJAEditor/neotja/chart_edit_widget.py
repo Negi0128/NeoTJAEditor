@@ -366,8 +366,9 @@ class ChartEditWaveform(WaveformWidget):
         self._step_speed_cb = step_speed_cb
         self._grid = 16
         #: 選んだものを動かすときの基準(note_edit.MOVE_BASES)。右クリックで
-        #: 選ぶ。覚えておかず、起動のたびに「自動」から始める。
-        self._move_basis = "auto"
+        #: 選び、設定に覚える。初期値は「目盛り」(利用者の決定 2026-12-20)
+        #: — BPM の違う所へ動かしても 24分音符は 24分音符のまま。
+        self._move_basis = "grid"
         self._cur_measure = 0
         self._cur_slot = 0
         self._bar_times_raw = []   # 小節の開始時刻(譜面時間。権威データ)
@@ -402,8 +403,10 @@ class ChartEditWaveform(WaveformWidget):
         # という報告への対応(利用者の要望 2026-10-08)。
         try:
             from neotja import settings as settings_mod
-            self._wave_gain = float(settings_mod.load_settings().get(
-                "chart_edit_wave_gain", 1.0) or 1.0)
+            cfg = settings_mod.load_settings()
+            if cfg.get("chart_edit_move_basis") in dict(note_edit.MOVE_BASES):
+                self._move_basis = cfg["chart_edit_move_basis"]
+            self._wave_gain = float(cfg.get("chart_edit_wave_gain", 1.0) or 1.0)
         except Exception:  # noqa: BLE001
             self._wave_gain = 1.0
         self._wave_gain = max(0.25, min(8.0, self._wave_gain))
@@ -3120,13 +3123,7 @@ class ChartEditWaveform(WaveformWidget):
         self._wave_gain = g
         self._bump_strip()               # 帯に焼いた波形を描き直す
         self.update()
-        try:
-            from neotja import settings as settings_mod
-            cfg = settings_mod.load_settings()
-            cfg["chart_edit_wave_gain"] = g
-            settings_mod.save_settings(cfg)
-        except Exception:  # noqa: BLE001
-            pass
+        self._remember("chart_edit_wave_gain", g)
         return True
 
     def _move_basis_menu(self, menu):
@@ -3137,8 +3134,32 @@ class ChartEditWaveform(WaveformWidget):
             act.setCheckable(True)
             act.setChecked(value == self._move_basis)
             act.triggered.connect(
-                lambda _c=False, v=value: setattr(self, "_move_basis", v))
+                lambda _c=False, v=value: self.set_move_basis(v))
         return sub
+
+    def set_move_basis(self, value):
+        """移動の基準を変えて、次の起動でも使えるように覚える。"""
+        self._move_basis = value
+        self._remember("chart_edit_move_basis", value)
+
+    #: 設定に覚える相手 (名前, 値)。窓(preview_dock)がつなぐ。
+    _remember_cb = None
+
+    def _remember(self, key, value):
+        """設定に覚える。**本体が持っている設定に書いてもらう。**
+
+        ここで直にファイルへ書くと、本体の手元は古い値のままなので、本体が
+        次に何かを保存したときに元へ戻っていた(2026-12-20)。"""
+        if self._remember_cb is not None:
+            self._remember_cb(key, value)
+            return
+        try:
+            from neotja import settings as settings_mod
+            cfg = settings_mod.load_settings()
+            cfg[key] = value
+            settings_mod.save_settings(cfg)
+        except Exception:  # noqa: BLE001
+            pass
 
     def _wave_gain_menu(self, menu):
         """「波形の高さ」の小メニュー。いまの倍率に印を付ける。"""

@@ -3423,6 +3423,7 @@ class PreviewDock(QDockWidget):
             bool(self.config_data.get("chart_edit_legend", True)))
         self.chart_edit.noteEdited.connect(self._on_note_edited)
         self.chart_edit.set_op_cb(self._on_chart_op)
+        self.chart_edit._remember_cb = self._remember_setting
         # 編集カーソルと再生位置は同じもの。カーソルを動かしたら再生位置も
         # そこへ移す(再生位置が動いたときにカーソルが付いていくのは
         # 編集ペインの set_position 側)。
@@ -3540,6 +3541,12 @@ class PreviewDock(QDockWidget):
             return
         if self.note_edit_cb is not None:
             self.note_edit_cb(m_index, slot, grid, char)
+
+    def _remember_setting(self, key, value):
+        """作譜ペインで変えた設定を、本体の設定に書いて保存する。"""
+        self.config_data[key] = value
+        if self.save_settings_cb is not None:
+            self.save_settings_cb()
 
     def _on_chart_op(self, op):
         """編集ペインの操作を MainWindow へ渡し、結果(暫定表示用)を返す。"""

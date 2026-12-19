@@ -742,7 +742,8 @@ class _Grids:
         (利用者の指定 2026-10-05)。いちばん近い目盛へ寄せ、ちょうど真ん中なら
         大きいほうへ。既定は False のまま: 命令行の位置や貼り付けなど、端数を
         割合のまま運ぶ今までの経路の挙動を変えないため。"""
-        steps = int(steps)
+        if not isinstance(steps, Fraction):
+            steps = int(steps)
         if steps == 0:
             return Fraction(pos)
         m = int(pos)
@@ -1410,10 +1411,10 @@ class MovePlanner:
         if not selected:
             return
         self._spans = measure_spans(text, body)
+        origin = min(sources) if anchor is None else Fraction(anchor)
+        self._origin = min(sources, key=lambda p: abs(p - origin))
         if not use_grid_move(basis, items):
             self._timing = NoteTiming(text, body, self._spans)
-            origin = min(sources) if anchor is None else Fraction(anchor)
-            self._origin = min(sources, key=lambda p: abs(p - origin))
             self._times = {p: self._timing.time_at(p) for p in sources}
         # 動かさない音符(連打・風船は終端まで)。
         moving = {id(it) for it in selected}
@@ -1444,8 +1445,14 @@ class MovePlanner:
             return None
         sources, timing, delta = self._sources, self._timing, None
         if timing is None:
-            # 目盛り数でずらす(命令だけのときも)。目盛りの間にある細かい
-            # 位置も、そのまま持ち越す。
+            # 目盛り数でずらす(命令だけのときも)。音符は、つかんだものが
+            # 今のグリッドに乗るように(利用者の指定 2026-10-05)端数を足し、
+            # ほかは同じだけずらす = 選んだものどうしの拍の間隔は変わらない。
+            if self.selected and steps:
+                raw = G.shift(self._origin, steps)
+                if raw is not None:
+                    slot = (raw - int(raw)) * G.at(int(raw))
+                    steps += math.floor(slot + Fraction(1, 2)) - slot
             positions = {p: G.shift(p, steps) for p in sources}
             if any(p is None for p in positions.values()):
                 raise TimingError('譜面の先頭より前へは移動できません。')

@@ -55,6 +55,9 @@ class MoveGuiTests(unittest.TestCase):
                 QTest.qWait(250)
                 ce = pd.chart_edit
                 ce.set_grid(16)
+                self.assertEqual(ce._move_basis, 'grid')     # 初期値
+                ce.set_move_basis('time')       # ここで見るのは「時間」の動き
+                self.assertEqual(settings.load_settings()['chart_edit_move_basis'], 'time')
                 ce.set_follow_window(6.0)
                 ce.set_selection({('note', Fraction(i, 24)) for i in range(20, 24)})
                 ce.view_start = 3.0

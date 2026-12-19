@@ -18,6 +18,7 @@ _SETTINGS_KEYS = (
     "preview_show_fps", "preview_modes_legacy", "command_panel_follow",
     "play_flush_before_play",
     "chart_edit_tail_measure", "chart_edit_wave_gain",
+    "chart_edit_move_basis",
     "collab_name",
     "preview_bottom_mode",
     "peepo_edit_redraw_fps",
@@ -405,6 +406,8 @@ def default_settings() -> dict:
         # 右クリック →「波形の高さ」で変える。音が小さい曲だと
         # アタックが見えない、という報告への対応(2026-10-08)。
         "chart_edit_wave_gain": 1.0,
+        # 選んだ音符を動かすときの基準(note_edit.MOVE_BASES)。
+        "chart_edit_move_basis": "grid",
         # 合作モードで相手に見せる名前。ルームを作る/入るときに
         # 入れたものを覚えておき、次から初期値にする。
         "collab_name": "",
