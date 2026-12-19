@@ -135,25 +135,20 @@ class CommandPanel(QFrame):
     selectionRegion = Signal(str, object)
     #: 元に戻す / やり直す(利用者の要望 2026-10-08)。キー(Ctrl+Z / Ctrl+Y)と
     #: 同じ所へ繋ぐ。
-    undoRequested = Signal()
-    redoRequested = Signal()
 
     #: 命令の行の種類 → その枠を持っている欄の名前(set_values の editing 用)。
     KINDS = ("bpm", "measure", "hs")
 
     #: 欄ごとの「!」ボタンの幅。
     MARK_W = 26
-    #: 元に戻す / やり直すの高さ(譜面分岐の下に横長で置く)。レーンの枠まで
-    #: 残りが少ないので、ほかのボタン(24px)より薄い**細長い**形にする
-    #: (利用者の指定 2026-10-08)。枠(cmdBox)も付けない。
-    UNDO_H = 16
     #: 3つの枠 + 間 6x2 + 左右の余白 6x2 + 6。822 まで広げたら左端が連打数の
     #: 扇(game_screen の ROLL_FAN_*、5桁の数字ぶんまで)に掛かったので、
     #: 掛からない所まで戻して 720(枠 230)。扇の右端 x=542 から 6px 空けて
     #: 1280 - 10 - 720 = 550(利用者の指定 2026-12-02)。
     WIDTH = 720
-    #: 4 + 52 + 3 + 52 + 3 + 16 + 2。ます目を詰めたので外の大きさは据え置き。
-    HEIGHT = 132
+    #: 4 + 52 + 3 + 52 + 2。下の空きには曲名とサブタイトルが入る
+    #: (利用者の指定 2026-12-20)。
+    HEIGHT = 113
     #: 命令1つぶんの枠の大きさ。
     BOX_W = 230
     #: 拍子記号の欄と「追加」の幅。
@@ -163,9 +158,6 @@ class CommandPanel(QFrame):
     #: 5桁は打てるが、欄の中で横に送って見る(2026-12-02)。
     MEASURE_SPIN_W = 69
     MEASURE_BTN_W = 38
-    #: 58 -> 52。「戻す / 進む」の行を下に足したぶん、ます目の背を詰めた
-    #: (利用者の指定 2026-10-08)。パネルの外の大きさは 672x132 のまま
-    #: — ゲージの箱(y=141 から)に掛からない高さがここまでしかない。
     #: 中身(見出し16 + 間1 + ボタン30 + 余白2+2)でちょうど 52。50 にしたら
     #: ボタンの下が 4px 欠けていた(利用者の報告 2026-10-08)。
     BOX_H = 52
@@ -202,7 +194,7 @@ class CommandPanel(QFrame):
         self.setStyleSheet(self._style_for(1.0))
 
         grid = QGridLayout(self)
-        # 上下の余白は詰める(細長い「戻す / 進む」の行をここに足したので、
+        # 上下の余白は詰める(下に曲名とサブタイトルが入るので、
         # レーンの枠までの残りが惜しい)。
         grid.setContentsMargins(6, 4, 6, 2)
         grid.setHorizontalSpacing(6)
@@ -319,9 +311,8 @@ class CommandPanel(QFrame):
         # --- 譜面分岐: どの系統を見て(編集して)いるか ---
         grid.addWidget(self._branch_box(), 1, 2)
 
-        # --- 元に戻す / やり直す: 譜面分岐の下に横長で ---
-        grid.addWidget(self._undo_box(), 2, 2)
-
+        # 元に戻す / やり直すは、画面の左上のボタンの並びへ移した
+        # (PreviewDock.undo_button。利用者の指定 2026-12-20)。
 
         # 縮めるときに戻れるよう、原寸の寸法をここで覚えておく。
         self._capture_base()
@@ -354,8 +345,6 @@ class CommandPanel(QFrame):
         " border: 1px solid #3a4763; border-radius: 3px;"
         " padding: %(bp)dpx 0px; min-height: %(h)dpx; font-size: %(bt)dpx; }"
         "#commandPanel QPushButton:hover { background: #2d3750; }"
-        "#commandPanel QPushButton#undoBtn { min-height: %(uh)dpx;"
-        " padding: 0px; font-size: %(ub)dpx; }"
         "#commandPanel QPushButton#cmdMark { font-size: %(mk)dpx;"
         " font-weight: bold; padding: 0px; }"
         "#commandPanel QPushButton#cmdMark:disabled { color: #4b5569;"
@@ -385,8 +374,7 @@ class CommandPanel(QFrame):
         # 99999 が「999」までしか見えなかった(利用者の報告 2026-12-02)。
         qss = self._QSS + self._QSS_ARROW
         qss = qss % {"h": px(24), "sp": px(14), "bt": px(13),
-                     "ar": px(16), "mk": px(20), "bp": self._button_pad(s),
-                     "uh": px(self.UNDO_H - 2), "ub": px(12)}
+                     "ar": px(16), "mk": px(20), "bp": self._button_pad(s)}
         # 字は FOT-Seurat Pro(利用者の System から。無ければ今まで)。
         try:
             from neotja.player.difficulty import ui_family
@@ -648,37 +636,6 @@ class CommandPanel(QFrame):
         row.addWidget(self._branch_combo, 1)
         self._branch_box_w = box
         self.set_branch(None, False)
-        return box
-
-    def _undo_box(self):
-        """[← 戻す / 進む →] の枠(利用者の要望 2026-10-08)。
-
-        キー(Ctrl+Z / Ctrl+Y)と同じものを目に見えるボタンでも。ゲーム画面の
-        上に居るあいだはテキストのエディタが見えないので、押せる所が無いと
-        1手戻すだけで下のパネルへ切り替える必要があった。
-
-        置き場所は**譜面分岐の下に横長**(利用者の指定 2026-10-08)。見出しも
-        枠も付けず、ほかのボタンより薄い**細長い**2つを並べるだけ — 高さは
-        レーンの枠までの残りぶんしかないので、1px も惜しい。"""
-        box = QFrame(self)
-        box.setFixedSize(self.BOX_W, self.UNDO_H)
-        row = QHBoxLayout(box)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(4)
-        for attr, text, tip in (
-                ("btn_undo", "← 戻す", "元に戻す (Ctrl+Z)"),
-                ("btn_redo", "進む →", "やり直す (Ctrl+Y / Ctrl+Shift+Z)")):
-            btn = QPushButton(text)
-            btn.setObjectName("undoBtn")
-            btn.setToolTip(tip)
-            btn.setFixedHeight(self.UNDO_H)
-            setattr(self, attr, btn)
-            row.addWidget(btn, 1)
-        self.btn_undo.clicked.connect(
-            lambda _c=False: self.undoRequested.emit())
-        self.btn_redo.clicked.connect(
-            lambda _c=False: self.redoRequested.emit())
-        self._undo_box_w = box
         return box
 
     def _on_branch_combo(self, _idx):

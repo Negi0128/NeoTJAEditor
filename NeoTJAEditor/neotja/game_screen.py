@@ -929,6 +929,16 @@ TITLE_WIDE_FRAC = 0.6
 #: 枠の手前の空きへ右詰めで出す(利用者の指定 2026-10-17)。
 TITLE_RECT_COMPACT = (603, 142, 660, 44)
 TITLE_SIZE_COMPACT = 30
+#: 作譜モードで、曲名の下にサブタイトルも出すとき(利用者の指定 2026-12-20)。
+#: 曲名を少し大きく、サブタイトルは小さく暗くして、主従をはっきりさせる。
+#: サブタイトルの無い譜面は上の TITLE_RECT_COMPACT のまま。
+TITLE_RECT_WITH_SUB = (603, 124, 660, 38)
+TITLE_SIZE_WITH_SUB = 33
+SUBTITLE_RECT = (603, 162, 660, 22)
+SUBTITLE_SIZE = 18
+SUBTITLE_MIN_SIZE = 13
+SUBTITLE_OUTLINE_W = 5.0
+SUBTITLE_COLOR = "#9aa0ab"
 TITLE_COLOR = "#ffffff"
 # 上背景を敷いてから白1色だと柄に埋もれるので、黒で縁取る。落ち影ではなく
 # 文字の輪郭をなぞる線なので、下が何色でも読める。太さは線の幅で、外へ
@@ -1760,6 +1770,7 @@ class _GameScreenBase:
         self._dancer_cum = None
         self._chara = None
         self._title = ""
+        self._subtitle = ""
         self._title_family = None
         # ネームプレートを描くもの。環境設定の見本と同じ実装を使う。
         self._np_renderer = NameplateRenderer()
@@ -2323,6 +2334,17 @@ class _GameScreenBase:
     #: 再生画面だけ大きくする(PreviewDock.set_view_only → set_title_scale)。
     _title_scale = 1.0
 
+    #: 曲名の下にサブタイトルも出すか(作譜モードのときだけ)。
+    _subtitle_on = False
+
+    def set_subtitle_visible(self, on):
+        on = bool(on)
+        if on == self._subtitle_on:
+            return
+        self._subtitle_on = on
+        self._static_layer = None       # 曲名は静的キャッシュに焼いてある
+        self.update()
+
     def set_title_scale(self, s):
         s = float(s or 1.0)
         if abs(s - self._title_scale) < 1e-6:
@@ -2341,6 +2363,16 @@ class _GameScreenBase:
         """
         if not self._title:
             return
+        if self._subtitle_on and self._subtitle and self._compact:
+            s = self._title_scale
+            self._draw_title_line(p, self._title, TITLE_RECT_WITH_SUB,
+                                  max(1, int(round(TITLE_SIZE_WITH_SUB * s))),
+                                  TITLE_MIN_SIZE, TITLE_OUTLINE_W, TITLE_COLOR)
+            self._draw_title_line(p, self._subtitle, SUBTITLE_RECT,
+                                  max(1, int(round(SUBTITLE_SIZE * s))),
+                                  SUBTITLE_MIN_SIZE, SUBTITLE_OUTLINE_W,
+                                  SUBTITLE_COLOR)
+            return
         if self._compact:
             x, y, w, h = TITLE_RECT_COMPACT
             size = TITLE_SIZE_COMPACT
@@ -2349,6 +2381,12 @@ class _GameScreenBase:
             size = TITLE_SIZE
         if self._title_scale != 1.0:
             size = max(1, int(round(size * self._title_scale)))
+        self._draw_title_line(p, self._title, (x, y, w, h), size,
+                              TITLE_MIN_SIZE, TITLE_OUTLINE_W, TITLE_COLOR)
+
+    def _draw_title_line(self, p, text, rect, size, min_size, outline_w, color):
+        """右詰めの1行(曲名・サブタイトル)。入りきらなければ字を小さくする。"""
+        x, y, w, h = rect
         base_size = size            # 縮める前の大きさ(縁取りの割り出しに使う)
         f = QFont(self._title_family) if self._title_family else QFont()
         f.setPixelSize(size)
@@ -2363,14 +2401,13 @@ class _GameScreenBase:
         # 右詰めなので、文字幅を測って右端から逆算して置く。
         right = float(x + w)
         avail = right - float(left)
-        text = self._title
         fm = QFontMetricsF(f)
         if fm.horizontalAdvance(text) > avail:
             # 入る大きさまで下げる。幅は大きさにほぼ比例するので、まず
             # 比で当たりを付けてから、1px ずつ詰めて確かめる。
             guess = int(size * avail / max(1.0, fm.horizontalAdvance(text)))
-            size = max(TITLE_MIN_SIZE, min(size, guess + 1))
-            while size > TITLE_MIN_SIZE:
+            size = max(min_size, min(size, guess + 1))
+            while size > min_size:
                 f.setPixelSize(size)
                 fm = QFontMetricsF(f)
                 if fm.horizontalAdvance(text) <= avail:
@@ -2389,22 +2426,22 @@ class _GameScreenBase:
         # 「文字の輪郭は維持されている　倍率に合わせて輪郭も細くしてほしい」)。
         # 縮めていないときは今までとまったく同じ太さになる。
         ow = max(TITLE_OUTLINE_W_MIN,
-                 TITLE_OUTLINE_W * float(size) / float(base_size))
+                 outline_w * float(size) / float(base_size))
         path = QPainterPath()
         path.addText(QPointF(bx, by), f, text)
         # 先に黒でなぞってから白で塗る絵を1枚焼いて、次からはそれを貼る
         # (塗りと線を同時に出すと線が内側へも太って、勘亭流の細い所が
         # 黒く埋まってしまうので、なぞってから塗る順は変えない)。
         baked = bake_text(p, self._text_cache,
-                          ("title", text, bx, by, size, round(ow, 2)),
+                          ("title", text, bx, by, size, round(ow, 2), color),
                                  path, TITLE_OUTLINE, ow,
-                                 TITLE_COLOR)
+                                 color)
         if baked is None:
             p.save()
             p.setRenderHint(QPainter.Antialiasing, True)
             p.strokePath(path, QPen(QColor(TITLE_OUTLINE), ow,
                                     Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            p.fillPath(path, QColor(TITLE_COLOR))
+            p.fillPath(path, QColor(color))
             p.restore()
             return
         pm, at = baked
@@ -2780,6 +2817,7 @@ class _GameScreenBase:
         # 魂ゲージの伸び方(おに基準)。譜面が決まればランクが決まる。
         self._gauge = gauge_mod.GaugeModel(preview_data or {})
         self._title = (preview_data or {}).get("title") or ""
+        self._subtitle = (preview_data or {}).get("subtitle") or ""
         # クリア(ノルマ)に届く音符の時刻。魂の弾けは着弾ごとに出すので
         # ここでは使っていないが、クリアの瞬間そのものを使う演出を足すとき
         # のために求めておく。

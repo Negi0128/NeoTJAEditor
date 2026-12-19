@@ -2156,12 +2156,18 @@ class PreviewDock(QDockWidget):
             # 拍子の「!」は、選んだ音符ごとに小節線を付ける。
             self.command_panel.meterSplitRequested.connect(
                 self._on_panel_meter_split)
-            # 「戻す / 進む」はキー(Ctrl+Z / Ctrl+Y)と同じ所へ。
-            self.command_panel.undoRequested.connect(
-                lambda: self._do_undo(False))
-            self.command_panel.redoRequested.connect(
-                lambda: self._do_undo(True))
             self.command_panel.hide()
+            # 「戻す / 進む」。左上のボタンの並びの右、命令パネルの手前に置く
+            # (利用者の指定 2026-12-20。前は命令パネルの中の細い行だった)。
+            # キー(Ctrl+Z / Ctrl+Y)と同じ所へ。
+            self.undo_button = self._lane_button(
+                "← 戻す", self.UNDO_BUTTON_W, "元に戻す (Ctrl+Z)")
+            self.redo_button = self._lane_button(
+                "進む →", self.UNDO_BUTTON_W, "やり直す (Ctrl+Y / Ctrl+Shift+Z)")
+            self.undo_button.clicked.connect(lambda: self._do_undo(False))
+            self.redo_button.clicked.connect(lambda: self._do_undo(True))
+            self.undo_button.hide()
+            self.redo_button.hide()
         self._fps_timer.timeout.connect(self._update_fps_label)
         self._fps_timer.start(500)
 
@@ -2495,6 +2501,7 @@ class PreviewDock(QDockWidget):
                 w.setStyleSheet(css)
             w.move(x, y)
             x += bw + px(gap, s)
+        self._place_undo_buttons()
         # 合作の帯(モード切替のすぐ下に置いていた)は無い(2026-11-12)。
 
     def _apply_bottom_height(self):
@@ -2546,7 +2553,7 @@ class PreviewDock(QDockWidget):
     # アプリ全体に1組だけ**張っている(2026-11-05)。以前はこの窓にも
     # 別に張っていたが、同じキーが2本同時に当てはまると Qt は
     # 「どちらか分からない」として両方止めるため、こちらは外した。
-    # ここに残るのは命令パネルの「戻す / 進む」ボタンの行き先。
+    # ここに残るのは左上の「戻す / 進む」ボタンの行き先。
     def _do_undo(self, redo):
         cb = self.redo_cb if redo else self.undo_cb
         if cb is None:
@@ -4268,7 +4275,7 @@ class PreviewDock(QDockWidget):
             if b is not None:
                 b.setVisible(not on and not self._embedded)
         if on and self.command_panel is not None:
-            self.command_panel.hide()
+            self._place_command_panel(False)
         elif self.MODE_EDIT is not None and self.bottom_stack.currentIndex() == self.MODE_EDIT:
             self._place_command_panel(True)
 
@@ -4283,6 +4290,51 @@ class PreviewDock(QDockWidget):
         self._apply_bottom_height()
         self.game_preview_window.refit()
 
+    #: 「戻す / 進む」ボタン(作譜モードだけ)。原寸の幅と、詰められる下限。
+    undo_button = redo_button = None
+    UNDO_BUTTON_W = 78
+    UNDO_BUTTON_MIN_W = 56
+
+    def _place_undo_buttons(self):
+        """「戻す / 進む」を、録画ボタンと命令パネルの間へ並べる。
+
+        コース名が長くて場所が足りないときは幅を詰め、それでも入らなければ
+        1段下の左端へ置く(ボタンどうしを重ねない)。"""
+        if self.undo_button is None:
+            return
+        from neotja.ui_scale import px
+        s = self._lane_scale
+        gap = px(6, s)
+        x = px(self.LANE_OVERLAY_X0, s)
+        y = px(6, s)
+        for w, _bw, _g in self._lane_overlays:
+            if not w.isHidden():
+                x = max(x, w.x() + w.width() + gap)
+        right = (self.command_panel.x() if not self.command_panel.isHidden()
+                 else self.game_preview_window.scaled_host.width())
+        bw = min(px(self.UNDO_BUTTON_W, s), (right - x) // 2 - gap)
+        if bw < px(self.UNDO_BUTTON_MIN_W, s):
+            bw = px(self.UNDO_BUTTON_W, s)
+            x = px(self.LANE_OVERLAY_X0, s)
+            y += px(LANE_BUTTON_H, s) + gap
+        for b in (self.undo_button, self.redo_button):
+            b.setFixedSize(bw, px(LANE_BUTTON_H, s))
+            f = b.font()
+            f.setPixelSize(max(7, int(round(LANE_BUTTON_FONT_PX * s))))
+            b.setFont(f)
+            b.setStyleSheet("QPushButton { padding: 0px; }")
+            b.move(x, y)
+            x += bw + gap
+
+    def _show_undo_buttons(self, show):
+        for b in (self.undo_button, self.redo_button):
+            if b is not None:
+                b.setVisible(show)
+        if show:
+            self._place_undo_buttons()
+            for b in (self.undo_button, self.redo_button):
+                b.raise_()
+
     def _place_command_panel(self, show):
         """命令パネルをゲーム画面の右上へ置く(作譜モードのときだけ)。"""
         panel = self.command_panel
@@ -4292,11 +4344,10 @@ class PreviewDock(QDockWidget):
             show = False         # 読むだけのときは命令を足す道を出さない
         if not show:
             panel.hide()
+            self._show_undo_buttons(False)
             return
         # ゲーム画面の右上は、譜面も絵も出ていない空き。窓を広げず、
         # レーンにも触らずに、そこへ置く(利用者の指定 2026-09-25)。
-        # 置き場所はレーンの枠(game_screen の LANE_Y - 56)より上の空き。
-        from neotja import game_screen as _gs
         host = self.game_preview_window.scaled_host
         scale = host.scale() if hasattr(host, "scale") else 1.0
         # パネルは画面の縮小(ScaledHost)の倍率がかからないふつうのウィジェット
@@ -4309,13 +4360,13 @@ class PreviewDock(QDockWidget):
             # ので、ここだけ原寸で残すとパネルだけ小さく浮く
             # (利用者の指定 2026-10-05)。
             panel.set_ui_scale(scale)
-        lane_top = int((_gs.LANE_Y - 56) * scale)
-        # 上の端(6px)からレーンの枠の手前までが使える場所。
-        y = max(6, lane_top - panel.height() - int(round(4 * scale)))
-        y = max(0, min(y, max(0, host.height() - panel.height())))
+        # 上の端へ寄せる。下の空き(レーンの枠まで)は曲名とサブタイトルの場所。
+        y = max(0, min(int(round(8 * scale)),
+                       max(0, host.height() - panel.height())))
         panel.move(max(0, host.width() - panel.width() - int(round(10 * scale))), y)
         panel.show()
         panel.raise_()
+        self._show_undo_buttons(True)
         # ゲーム画面が native な窓のときは、OS 側の前後も並べ直す。
         host.raise_overlays()
         self._sync_command_panel()
@@ -4685,6 +4736,9 @@ class PreviewDock(QDockWidget):
         # 揃えたほうが、モードを行き来しても見え方が変わらず、そのぶん軽い。
         self.game_screen.set_lite(idx != self.MODE_TITLE)
         self._apply_edit_chara()
+        # サブタイトルは作譜モードだけ(利用者の指定 2026-12-20)。
+        self.game_screen.set_subtitle_visible(
+            self.MODE_EDIT is not None and idx == self.MODE_EDIT)
         # 火花(大きい放射)は通常再生と作譜のとき。ほかのモードは判定円の金色
         # だけにする(利用者の指定 2026-09-26。作譜は 2026-11-14「作譜モードの
         # 時も判定の火花欲しい」で足した)。

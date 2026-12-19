@@ -17,6 +17,12 @@ def _header_value(content, key):
     return ""
 
 
+def _subtitle(content):
+    """SUBTITLE: の中身。先頭の "--" "++" は出し方の印なので外す。"""
+    s = _header_value(content, "SUBTITLE")
+    return s[2:].strip() if s.startswith(("--", "++")) else s
+
+
 #: 譜面分岐の系統。本家の呼び名は 普通 / 玄人 / 達人。
 BRANCH_LEVELS = ("N", "E", "M")
 #: 「自動」= 本家と同じく #BRANCHSTART の条件で区間ごとに決める。
@@ -1184,6 +1190,7 @@ class TJACourseAnalyzer:
             "roll_hit_speed": float(self.config_data.get("roll_speed", 45)),
             "balloon_hit_speed": balloon_hit_speed(self.config_data.get("roll_speed", 45)),
             "title": _header_value(content, "TITLE"),
+            "subtitle": _subtitle(content),
             "bpm_changes": [], "measure_changes": [], "scroll_changes": [],
             "score_init": (), "score_mode": None,
             "course_key": None, "course_label": "", "course_color": COLORS["fg_bright"],
@@ -1681,6 +1688,7 @@ class TJACourseAnalyzer:
             "balloon_hit_speed": balloon_hit_speed(self.config_data.get("roll_speed", 45)),
             # 曲名(録画画面の右上に出す)。ヘッダは曲に1つなので素直に拾う。
             "title": _header_value(content, "TITLE"),
+            "subtitle": _subtitle(content),
             # ヘッダの BPM:(基本BPM)。無ければ None。
             "header_bpm": header_bpm if header_bpm and header_bpm > 0 else None,
             "bar_times": [(float(t), float(bpm_), float(sc), bool(vis)) for t, bpm_, sc, vis in bar_times],
