@@ -18,7 +18,7 @@ LANE_Y=196、枠はその 56px 上から)。窓は広げない・レーンには
 
 from neotja.measure_value import fmt_meter, fmt_part, parse_meter
 from PySide6.QtCore import Qt, QTimer, Signal, QEvent
-from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFrame, QGridLayout,
+from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QPushButton, QSpinBox,
                                QVBoxLayout)
 
@@ -38,6 +38,26 @@ class _SelectAllOnClick:
 
 class _CommandDoubleSpinBox(_SelectAllOnClick, QDoubleSpinBox):
     pass
+
+
+class _BpmSpinBox(_CommandDoubleSpinBox):
+    """BPM の欄。矢印・ホイールは 1 ずつ、Shift を押しながらなら 0.1 ずつ
+    (αテストの要望 2026-12-16)。"""
+
+    FINE_STEP = 0.1
+
+    def stepBy(self, steps):
+        if QApplication.keyboardModifiers() & Qt.ShiftModifier:
+            self.setValue(round(self.value() + steps * self.FINE_STEP,
+                                self.decimals()))
+            return
+        super().stepBy(steps)
+
+    def scale_by(self, k):
+        """いまの値を k 倍にする。入る範囲を超えるなら何もしない。"""
+        v = self.value() * k
+        if self.minimum() <= v <= self.maximum():
+            self.setValue(v)
 
 
 class _ScrollSpinBox(_CommandDoubleSpinBox):
@@ -192,18 +212,28 @@ class CommandPanel(QFrame):
         self._ui_scale = 1.0
 
         # --- BPM ---
-        self.sp_bpm = _CommandDoubleSpinBox()
+        self.sp_bpm = _BpmSpinBox()
         self.sp_bpm.setDecimals(3)
         self.sp_bpm.setRange(1.0, 9999.0)
         self.sp_bpm.setValue(120.0)
-        self.sp_bpm.setFixedWidth(174)
+        self.sp_bpm.setFixedWidth(106)
+        self.sp_bpm.setToolTip("Shift を押しながら矢印・ホイールで 0.1 ずつ動きます。")
+        # 半分・倍(αテストの要望 2026-12-16)。矢印と同じで、すぐ譜面に入る。
+        self._bpm_scale_buttons = []
+        for text, k in (("÷2", 0.5), ("×2", 2.0)):
+            b = QPushButton(text)
+            b.setFixedWidth(30)
+            b.clicked.connect(lambda _c=False, _k=k: self.sp_bpm.scale_by(_k))
+            self._bpm_scale_buttons.append(b)
         # BPM の「!」は使い道が無いので出さない(利用者の指定 2026-10-31)。
         # 「追加」ボタンは戻す(利用者の報告 2026-11-13「BPM追加ボタンが右上の
         # パネルから消えちゃった」)。13.0.9 で欄をいじれば入る形にしたとき
         # ボタンごと外したが、それだと**いまと同じ BPM をもう一か所へ置く**
         # 手が無い。スクロールと同じく auto のままボタンも出す。
-        # 枠の中 216px を 174 + 4 + 38 で埋める。
-        grid.addWidget(self._box("bpm", "BPM", [self.sp_bpm], "BPMCHANGE",
+        # 枠の中 216px を 106 + 4 + 30 + 4 + 30 + 4 + 38 で埋める。
+        grid.addWidget(self._box("bpm", "BPM",
+                                 [self.sp_bpm] + self._bpm_scale_buttons,
+                                 "BPMCHANGE",
                                  lambda: self.sp_bpm.value(), auto=True,
                                  mark=None, button=True,
                                  btn_w=self.MEASURE_BTN_W),
