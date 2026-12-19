@@ -39,6 +39,7 @@ from neotja.theme import apply_theme
 from neotja.tja_analyzer import TJACourseAnalyzer
 from neotja.lyric_jacket import LyricJackets
 from neotja.measure_math import wraps_from_config
+from neotja.text_pos import from_qt, to_qt
 
 
 def find_non_cp932_chars(content: str):
@@ -813,7 +814,7 @@ class MainWindow(QMainWindow):
         cursor.movePosition(QTextCursor.MoveOperation.End)
         # 末尾に改行がいくつあっても、本文の最後の字の直後から書き直す。
         if len(tail) < len(text):
-            cursor.setPosition(len(tail), QTextCursor.MoveMode.KeepAnchor)
+            cursor.setPosition(to_qt(text, len(tail)), QTextCursor.MoveMode.KeepAnchor)
         start = cursor.selectionStart()
         cursor.insertText(lead + block)
         cursor.endEditBlock()
@@ -3921,7 +3922,7 @@ class MainWindow(QMainWindow):
         消して」は、こちらのカーソルとは関係ない所を指すので明に渡す。"""
         text = self.editor.toPlainText()
         if pos is None:
-            pos = self.editor.textCursor().position()
+            pos = from_qt(text, self.editor.textCursor().position())
         if op == "move":
             result = measure_edit.op_move(text, pos, arg)
         else:
@@ -3932,13 +3933,13 @@ class MainWindow(QMainWindow):
         start, end, replacement, cursor = result
         tc = self.editor.textCursor()
         tc.beginEditBlock()
-        tc.setPosition(start)
-        tc.setPosition(end, QTextCursor.KeepAnchor)
+        tc.setPosition(to_qt(text, start))
+        tc.setPosition(to_qt(text, end), QTextCursor.KeepAnchor)
         tc.insertText(replacement)
         tc.endEditBlock()
         # カーソルを移動先へ。プログラム編集なので dirty を明示的に立てる。
         nc = self.editor.textCursor()
-        nc.setPosition(max(0, min(cursor, len(self.editor.toPlainText()))))
+        nc.setPosition(to_qt(self.editor.toPlainText(), cursor))
         self.editor.setTextCursor(nc)
         self.editor.modified_lines.add(nc.blockNumber() + 1)
         self.setWindowModified(True)
@@ -4012,13 +4013,13 @@ class MainWindow(QMainWindow):
         start, end, replacement, cursor = result
         tc = self.editor.textCursor()
         tc.beginEditBlock()
-        tc.setPosition(start)
-        tc.setPosition(end, QTextCursor.KeepAnchor)
+        tc.setPosition(to_qt(text, start))
+        tc.setPosition(to_qt(text, end), QTextCursor.KeepAnchor)
         tc.insertText(replacement)
         tc.endEditBlock()
         # プログラム編集なので dirty と自動保存の対象を明示的に立てる。
         # エディタのカーソルは動かさない — 打ち込み中に本文が飛ぶと使いづらい。
-        block = self.editor.document().findBlock(min(start, len(text)))
+        block = self.editor.document().findBlock(to_qt(text, start))
         self.editor.modified_lines.add(block.blockNumber() + 1)
         self.setWindowModified(True)
         # 置いた音の打音を鳴らす(エディタで数字を打ったときと同じ音)。
@@ -4184,11 +4185,11 @@ class MainWindow(QMainWindow):
                 tc.beginEditBlock()
             else:
                 tc.joinPreviousEditBlock()
-            tc.setPosition(p)
-            tc.setPosition(old_end, QTextCursor.KeepAnchor)
+            tc.setPosition(to_qt(before, p))
+            tc.setPosition(to_qt(before, old_end), QTextCursor.KeepAnchor)
             tc.insertText(after[p:new_end])
             tc.endEditBlock()
-        block = self.editor.document().findBlock(min(first, len(new)))
+        block = self.editor.document().findBlock(to_qt(new, first))
         self.editor.modified_lines.add(block.blockNumber() + 1)
         self.setWindowModified(True)
         if self.config_data.get("note_input_sound", True) and res.get("sound"):
@@ -4343,10 +4344,10 @@ class MainWindow(QMainWindow):
             # 一緒に選ぶと空行が1つずつ増えていく。
             while end > start and text[end - 1] in ("\n", "\r"):
                 end -= 1
-            tc.setPosition(start)
-            tc.setPosition(end, QTextCursor.KeepAnchor)
+            tc.setPosition(to_qt(text, start))
+            tc.setPosition(to_qt(text, end), QTextCursor.KeepAnchor)
         else:
-            tc.setPosition(start)
+            tc.setPosition(to_qt(text, start))
         self.editor.setTextCursor(tc)
         self.editor.ensureCursorVisible()
         return (m0, m1)
@@ -4836,12 +4837,13 @@ class MainWindow(QMainWindow):
     _HDR_BPM = "BPM:"
 
     def _state_before(self, pos):
-        """本文の pos 文字目の手前で効いている (BPM, 拍子, スクロール)。
+        """カーソル位置 pos の手前で効いている (BPM, 拍子, スクロール)。
 
         #START より前のヘッダ BPM から始めて、そこまでの命令行を順に当てる。
         見つからなければ (120.0, (4,4), None)。"""
         import re as _re
-        text = self.editor.toPlainText()[:max(0, int(pos))]
+        text = self.editor.toPlainText()
+        text = text[:from_qt(text, int(pos))]
         bpm, meter, scroll = 120.0, (4, 4), None
         for line in text.replace("\r\n", "\n").split("\n"):
             s = line.strip()
@@ -5910,7 +5912,8 @@ class MainWindow(QMainWindow):
     def open_strobe_tool(self):
         cursor = self.editor.textCursor()
         pos = cursor.position()
-        text_before_cursor = self.editor.toPlainText()[:pos]
+        text = self.editor.toPlainText()
+        text_before_cursor = text[:from_qt(text, pos)]
         lines = text_before_cursor.split("\n")
         current_bpm = "120"
         full_text = self.editor.toPlainText().split("\n")
