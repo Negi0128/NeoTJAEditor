@@ -929,16 +929,18 @@ TITLE_WIDE_FRAC = 0.6
 #: 枠の手前の空きへ右詰めで出す(利用者の指定 2026-10-17)。
 TITLE_RECT_COMPACT = (603, 142, 660, 44)
 TITLE_SIZE_COMPACT = 30
-#: 作譜モードで、曲名の下にサブタイトルも出すとき(利用者の指定 2026-12-20)。
-#: 曲名を少し大きく、サブタイトルは小さく暗くして、主従をはっきりさせる。
-#: サブタイトルの無い譜面は上の TITLE_RECT_COMPACT のまま。
-TITLE_RECT_WITH_SUB = (603, 124, 660, 38)
-TITLE_SIZE_WITH_SUB = 33
-SUBTITLE_RECT = (603, 162, 660, 22)
+#: 作譜モードの曲名の置き場(利用者の指定 2026-12-20)。命令パネルの下端から
+#: レーンの上端までの縦の空き。サブタイトルがあれば下に小さく暗く添え、
+#: パネル・曲名・サブタイトル・レーンの間の隙間を3つとも同じにする。
+#: 無い譜面は曲名だけを大きくして、空きの真ん中に置く。
+EDIT_TITLE_TOP, EDIT_TITLE_BOTTOM = 121, 196
+EDIT_TITLE_SIZE = 33
+EDIT_TITLE_SIZE_ALONE = 38
 SUBTITLE_SIZE = 18
 SUBTITLE_MIN_SIZE = 13
 SUBTITLE_OUTLINE_W = 5.0
-SUBTITLE_COLOR = "#9aa0ab"
+SUBTITLE_COLOR = "#737985"
+TITLE_COLOR = "#9aa0ab"
 TITLE_COLOR = "#ffffff"
 # 上背景を敷いてから白1色だと柄に埋もれるので、黒で縁取る。落ち影ではなく
 # 文字の輪郭をなぞる線なので、下が何色でも読める。太さは線の幅で、外へ
@@ -2363,15 +2365,8 @@ class _GameScreenBase:
         """
         if not self._title:
             return
-        if self._subtitle_on and self._subtitle and self._compact:
-            s = self._title_scale
-            self._draw_title_line(p, self._title, TITLE_RECT_WITH_SUB,
-                                  max(1, int(round(TITLE_SIZE_WITH_SUB * s))),
-                                  TITLE_MIN_SIZE, TITLE_OUTLINE_W, TITLE_COLOR)
-            self._draw_title_line(p, self._subtitle, SUBTITLE_RECT,
-                                  max(1, int(round(SUBTITLE_SIZE * s))),
-                                  SUBTITLE_MIN_SIZE, SUBTITLE_OUTLINE_W,
-                                  SUBTITLE_COLOR)
+        if self._subtitle_on and self._compact:
+            self._draw_edit_title(p)
             return
         if self._compact:
             x, y, w, h = TITLE_RECT_COMPACT
@@ -2384,22 +2379,45 @@ class _GameScreenBase:
         self._draw_title_line(p, self._title, (x, y, w, h), size,
                               TITLE_MIN_SIZE, TITLE_OUTLINE_W, TITLE_COLOR)
 
-    def _draw_title_line(self, p, text, rect, size, min_size, outline_w, color):
-        """右詰めの1行(曲名・サブタイトル)。入りきらなければ字を小さくする。"""
-        x, y, w, h = rect
-        base_size = size            # 縮める前の大きさ(縁取りの割り出しに使う)
+    def _draw_edit_title(self, p):
+        """作譜モードの曲名(とサブタイトル)。行の間の隙間を均等に割り振る。
+
+        字の背は、中身によらず決まった字(漢字と y)で測る。曲ごとに測ると、
+        y や括弧の有無で行の高さが動いてしまう。"""
+        s = self._title_scale
+        lines = [(self._title,
+                  EDIT_TITLE_SIZE if self._subtitle else EDIT_TITLE_SIZE_ALONE,
+                  TITLE_MIN_SIZE, TITLE_OUTLINE_W, TITLE_COLOR)]
+        if self._subtitle:
+            lines.append((self._subtitle, SUBTITLE_SIZE, SUBTITLE_MIN_SIZE,
+                          SUBTITLE_OUTLINE_W, SUBTITLE_COLOR))
+        x, _y, w, _h = TITLE_RECT_COMPACT
+        fitted = []
+        for text, size, min_size, outline_w, color in lines:
+            size = max(1, int(round(size * s)))
+            got = self._fit_title_line(text, x + w, size, min_size)
+            ink = QFontMetricsF(got[0]).tightBoundingRect("国y")
+            fitted.append((text, size, min_size, outline_w, color, ink))
+        gap = ((EDIT_TITLE_BOTTOM - EDIT_TITLE_TOP
+                - sum(f[-1].height() for f in fitted)) / (len(fitted) + 1.0))
+        top = EDIT_TITLE_TOP + gap
+        for text, size, min_size, outline_w, color, ink in fitted:
+            self._draw_title_line(p, text, TITLE_RECT_COMPACT, size, min_size,
+                                  outline_w, color, baseline=top - ink.top())
+            top += ink.height() + gap
+
+    def _fit_title_line(self, text, right, size, min_size):
+        """1行を枠へ収める。戻り値は (フォント, 文字, 大きさ, 左の限り)。"""
         f = QFont(self._title_family) if self._title_family else QFont()
         f.setPixelSize(size)
-        p.setFont(f)
         # 右端は固定。左へ伸ばせるのは**画面の幅の TITLE_WIDE_FRAC まで**。
         # 以前は画面の左端(TITLE_LEFT_LIMIT)まで伸ばしてから縮めていたので、
         # 画面をほぼ横断するまで大きいままだった(利用者の意見 2026-11-05)。
         left = max(float(TITLE_LEFT_LIMIT),
-                   float(x + w) - SCREEN_W * TITLE_WIDE_FRAC)
+                   right - SCREEN_W * TITLE_WIDE_FRAC)
         # 縁取りは文字の輪郭を線でなぞる。drawText では出せないので、
         # 文字を図形(パス)にしてから「線=黒 / 塗り=白」で1回で描く。
         # 右詰めなので、文字幅を測って右端から逆算して置く。
-        right = float(x + w)
         avail = right - float(left)
         fm = QFontMetricsF(f)
         if fm.horizontalAdvance(text) > avail:
@@ -2414,14 +2432,26 @@ class _GameScreenBase:
                     break
                 size -= 1
             f.setPixelSize(size)
-            p.setFont(f)
             fm = QFontMetricsF(f)
             if fm.horizontalAdvance(text) > avail:
                 # いちばん小さくしても入らない。末尾を「…」にする。
                 text = fm.elidedText(text, Qt.ElideRight, avail)
+        return f, text, size, left
+
+    def _draw_title_line(self, p, text, rect, size, min_size, outline_w, color,
+                         baseline=None):
+        """右詰めの1行(曲名・サブタイトル)。入りきらなければ字を小さくする。
+        baseline を渡さなければ rect の縦の真ん中に置く。"""
+        x, y, w, h = rect
+        right = float(x + w)
+        base_size = size            # 縮める前の大きさ(縁取りの割り出しに使う)
+        f, text, size, left = self._fit_title_line(text, right, size, min_size)
+        fm = QFontMetricsF(f)
+        p.setFont(f)
         tw = fm.horizontalAdvance(text)
         bx = max(float(left), right - tw)
-        by = y + (h + fm.ascent() - fm.descent()) / 2.0
+        by = (y + (h + fm.ascent() - fm.descent()) / 2.0 if baseline is None
+              else baseline)
         # 縁取りの太さも字の大きさに付いてくる(利用者の指定 2026-11-05
         # 「文字の輪郭は維持されている　倍率に合わせて輪郭も細くしてほしい」)。
         # 縮めていないときは今までとまったく同じ太さになる。
