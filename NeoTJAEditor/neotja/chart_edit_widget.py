@@ -1813,13 +1813,17 @@ class ChartEditWaveform(WaveformWidget):
             if obj is not None:
                 # オブジェクトを押した = 選ぶ(Ctrl なら足し引き)。そのまま
                 # 横へ引っぱると、選んだものをまとめて動かせる。
+                # 音符は**押す前から選んであったものだけ**動かせる(利用者の
+                # 承認 2026-12-20)。押したその手で動かせると、再生位置を
+                # 変えるつもりの手の揺れで音符がずれていた。命令の札は別。
+                grab = obj in self._sel or obj[0] == "cmd"
                 if ctrl:
                     sel = set(self._sel)
                     sel.symmetric_difference_update({obj})
                     self.set_selection(sel)
                 elif obj not in self._sel:
                     self.set_selection({obj})
-                if obj in self._sel:
+                if grab and obj in self._sel:
                     # 既に選ばれているものを押したときは、選択をそのままにして
                     # つかむ(まとめて動かせる)。動かさずに離したら、その1つ
                     # だけにする — エクスプローラーと同じ。
@@ -1896,7 +1900,8 @@ class ChartEditWaveform(WaveformWidget):
         if not (event.buttons() & (Qt.LeftButton | Qt.RightButton)):
             hx, hy = event.position().x(), event.position().y()
             hit = self._object_at(hx, hy)
-            grab = hit is not None or self.near_playhead(hx, hy) or self._lyric_handle_at(hx, hy)
+            grab = ((hit is not None and (hit[0] == "cmd" or hit in self._sel))
+                    or self.near_playhead(hx, hy) or self._lyric_handle_at(hx, hy))
             self.setCursor(Qt.SizeHorCursor if grab else Qt.ArrowCursor)
         # 目盛りの帯を擦っているあいだ、編集カーソルも一緒に付いていく
         # (シークはカーソルがグリッドの位置で出す)。

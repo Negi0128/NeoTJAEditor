@@ -4056,6 +4056,10 @@ class MainWindow(QMainWindow):
                 "合作: いまはプレビューモードです"
                 "(編集するにはメニューの「編集モードに切り替え」)", 4000)
             return None
+        if op.get("kind") == "peek_move_items":
+            done, res = self._peek_move_again(op, course_key)
+            if done:
+                return res
         text = self.editor.toPlainText()
         course_key = (course_key
                       or self._preview_course_override
@@ -4070,6 +4074,42 @@ class MainWindow(QMainWindow):
         with note_edit.editing_branch(self._preview_branch_level,
                                       self._preview_branch_path):
             return self._chart_op_in_branch(text, rng, op)
+
+    #: 引っぱっているあいだ使い回す計算 (鍵, MovePlanner)。
+    _move_planner = (None, None)
+
+    def _move_planner_key(self, op, course_key):
+        """同じ計算を使い回してよいかの鍵。本文が変われば版番号が変わる。"""
+        doc = self.editor.document()
+        return (id(doc), doc.revision(), course_key,
+                self._preview_course_override,
+                self.editor.textCursor().blockNumber(),
+                self._preview_branch_level, repr(self._preview_branch_path),
+                op.get("anchor"), op.get("basis"),
+                tuple((i.get("kind"), i.get("name"), i.get("pos"))
+                      for i in op.get("items") or []))
+
+    def _peek_move_again(self, op, course_key):
+        """引っぱっている途中なら、本文を読み直さずに行き先だけを出す。
+
+        戻りは (済んだか, 結果)。つかんで最初の1回は済んでいないので、
+        ふつうの道(_chart_op_in_branch)で計算を作る。"""
+        key, planner = self._move_planner
+        self._move_key_now = self._move_planner_key(op, course_key)
+        if planner is None or key != self._move_key_now:
+            return False, None
+        return True, self._planned_positions(planner, op)
+
+    @staticmethod
+    def _planned_positions(planner, op):
+        from .note_timing import TimingError
+        try:
+            plan = planner.plan(
+                int(op.get("steps", 0)),
+                note_edit._Grids(int(op.get("grid", 16)), op.get("grids")))
+        except (TimingError, ValueError, ZeroDivisionError):
+            return {}
+        return {"positions": plan["positions"]} if plan else {}
 
     #: 音符を置く操作(置けなかった理由を出す相手)。
     _PLACING_OPS = ("key", "place", "long", "fill")
@@ -4105,14 +4145,14 @@ class MainWindow(QMainWindow):
         if op.get('kind') == 'peek_move_items':
             try:
                 anchor = op.get('anchor')
-                plan = note_edit.plan_move_items(
-                    text, rng, op.get('items') or [], int(op.get('steps', 0)),
-                    note_edit._Grids(int(op.get('grid', 16)), op.get('grids')),
+                planner = note_edit.MovePlanner(
+                    text, rng, op.get('items') or [],
                     note_edit.Fraction(*anchor) if anchor is not None else None,
                     op.get('basis') or 'auto')
-                return {'positions': plan['positions']} if plan else {}
             except (TimingError, ValueError, ZeroDivisionError):
                 return {}
+            self._move_planner = (self._move_key_now, planner)
+            return self._planned_positions(planner, op)
         if op.get("kind") == "peek_command":
             # 入力欄に出す今の値を読むだけ。テキストは変えない。
             a = op.get("a") or (0, 0)

@@ -1374,87 +1374,123 @@ def use_grid_move(basis, items):
         for i in items)
 
 
+class MovePlanner:
+    """選択を動かす計算のうち、動かす数(steps)によらない所を先に済ませたもの。
+
+    引っぱっているあいだは同じ譜面・同じ選択のまま steps だけが変わる。以前は
+    1マス動くたびに譜面全体を読み直していて、音符の多い譜面では1回 0.2〜0.6 秒
+    かかっていた(2026-12-20)。つかんだときに1つ作り、plan() だけを呼ぶ。
+
+    **見ている分岐の系統(editing_branch)は作るときに決まる。**"""
+
+    def __init__(self, text, course_range, items, anchor=None, basis="auto"):
+        from .note_timing import NoteTiming
+        self.empty = True
+        self._need = {}
+        body = course_body_span(text, course_range)
+        if body is None or not items:
+            return
+        self._text = text
+        all_items = chart_items(text, body)
+        wanted = _snap_wants(all_items, {_item_pos(i) for i in items
+                                         if i.get('kind') == 'note'})
+        selected = [it for it in all_items if _head_pos(it) in wanted]
+        sources = {_head_pos(it) for it in selected}
+        sources.update(_tail_pos(it) for it in selected if it['tail'] is not None)
+        commands = _match_cmds(command_items(text, body),
+                               {(str(i.get('name', '')).upper(), _item_pos(i))
+                                for i in items if i.get('kind') == 'cmd'},
+                               lambda n: n in COMMAND_NAMES or n in _MARKER_BY_NAME)
+        sources.update(p for p, _n, _v in commands)
+        if not sources:
+            return
+        self.empty = False
+        self.selected, self.commands, self._sources = selected, commands, sources
+        self._timing = None
+        if not selected:
+            return
+        self._spans = measure_spans(text, body)
+        if not use_grid_move(basis, items):
+            self._timing = NoteTiming(text, body, self._spans)
+            origin = min(sources) if anchor is None else Fraction(anchor)
+            self._origin = min(sources, key=lambda p: abs(p - origin))
+            self._times = {p: self._timing.time_at(p) for p in sources}
+        # 動かさない音符(連打・風船は終端まで)。
+        moving = {id(it) for it in selected}
+        self._fixed = sorted((_head_pos(it), _tail_pos(it) or _head_pos(it))
+                             for it in all_items if id(it) not in moving)
+
+    def _division_of(self, m):
+        """その小節の今の中身に要る分割数。行き先になった小節だけを調べる。"""
+        if m not in self._need:
+            need = 1
+            if 0 <= m < len(self._spans):
+                a, b = self._spans[m]
+                measure = next((p for p in parse_measure_lines(self._text[a:b])
+                                if p['type'] == 'measure'), None)
+                if measure is not None:
+                    size = len(measure['notes'])
+                    need = min_len(measure['notes']) or 1
+                    for cut, _line in measure['breaks']:
+                        den = Fraction(cut, size or 1).denominator
+                        need = need * den // math.gcd(need, den)
+            self._need[m] = need
+        return self._need[m]
+
+    def plan(self, steps, G):
+        """全行き先を出して確かめる。動かせないときは TimingError。"""
+        from .note_timing import TimingError
+        if self.empty:
+            return None
+        sources, timing, delta = self._sources, self._timing, None
+        if timing is None:
+            # 目盛り数でずらす(命令だけのときも)。目盛りの間にある細かい
+            # 位置も、そのまま持ち越す。
+            positions = {p: G.shift(p, steps) for p in sources}
+            if any(p is None for p in positions.values()):
+                raise TimingError('譜面の先頭より前へは移動できません。')
+            if not self.selected:
+                return {'positions': positions, 'timing': None}
+        else:
+            destination = G.shift(self._origin, steps, snap=True)
+            if destination is None:
+                raise TimingError('譜面の先頭より前へは移動できません。')
+            delta = timing.time_at(destination) - self._times[self._origin]
+            positions = {p: timing.position_at(t + delta)
+                         for p, t in self._times.items()}
+        # 残す音符・命令の境目と全移動先をまとめて確かめる。一部だけの書き込みは
+        # 禁止。見るのは行き先の小節だけ(ほかの小節は書き換えない)。
+        divisions = {}
+        for p in positions.values():
+            m = int(p)
+            den = (p - m).denominator
+            old = divisions[m] if m in divisions else self._division_of(m)
+            divisions[m] = old * den // math.gcd(old, den)
+        if any(n > MAX_DIVISION for n in divisions.values()):
+            raise TimingError('時間間隔を保つには上限の%d分割を超えるため、移動を中止しました。' % MAX_DIVISION)
+        note_targets = [positions[_head_pos(it)] for it in self.selected]
+        if len(set(note_targets)) != len(note_targets):
+            raise TimingError('移動先で音符が重なるため、移動を中止しました。')
+        # 動かさない音符(連打・風船は終端まで)に落ちるなら中止。書き込みは
+        # 1文字ずつの上書きなので、黙って相手の音符が消えていた。
+        fixed = self._fixed
+        for it in self.selected:
+            a = positions[_head_pos(it)]
+            b = positions[_tail_pos(it)] if it['tail'] is not None else a
+            j = bisect.bisect_right(fixed, (a, a))
+            if (j and fixed[j - 1][1] >= a) or (j < len(fixed) and fixed[j][0] <= b):
+                raise TimingError('%d小節目で動かさない音符に重なるため、移動を中止しました。'
+                                  % (int(a) + 1))
+        return {'positions': positions, 'selected': self.selected,
+                'commands': self.commands, 'delta': delta, 'timing': timing}
+
+
 def plan_move_items(text, course_range, items, steps, grid=16, anchor=None,
                     basis="auto"):
     """選択全体を同じ時間(または同じ目盛り数)だけずらす。本文に触る前に
     全行き先を検証する。"""
-    from .note_timing import NoteTiming, TimingError
-    body = course_body_span(text, course_range)
-    if body is None or not items:
-        return None
-    G = _as_grids(grid)
-    all_items = chart_items(text, body)
-    wanted = _snap_wants(all_items, {_item_pos(i) for i in items
-                                   if i.get('kind') == 'note'})
-    selected = [it for it in all_items if _head_pos(it) in wanted]
-    sources = {_head_pos(it) for it in selected}
-    sources.update(_tail_pos(it) for it in selected if it['tail'] is not None)
-    commands = _match_cmds(command_items(text, body),
-                           {(str(i.get('name', '')).upper(), _item_pos(i))
-                            for i in items if i.get('kind') == 'cmd'},
-                           lambda n: n in COMMAND_NAMES or n in _MARKER_BY_NAME)
-    sources.update(p for p, _n, _v in commands)
-    if not sources:
-        return None
-    if not selected:
-        # 命令だけを動かす従来操作は維持する。時間保持の対象は音符の配置。
-        positions = {p: G.shift(p, steps) for p in sources}
-        if any(p is None for p in positions.values()):
-            raise TimingError('譜面の先頭より前へは移動できません。')
-        return {'positions': positions, 'timing': None}
-    spans = measure_spans(text, body)
-    if use_grid_move(basis, items):
-        # 目盛り数でずらす。目盛りの間にある細かい位置も、そのまま持ち越す。
-        positions = {p: G.shift(p, steps) for p in sources}
-        if any(p is None for p in positions.values()):
-            raise TimingError('譜面の先頭より前へは移動できません。')
-        timing = delta = None
-    else:
-        timing = NoteTiming(text, body, spans)
-        origin = min(sources) if anchor is None else Fraction(anchor)
-        origin = min(sources, key=lambda p: abs(p - origin))
-        destination = G.shift(origin, steps, snap=True)
-        if destination is None:
-            raise TimingError('譜面の先頭より前へは移動できません。')
-        delta = timing.time_at(destination) - timing.time_at(origin)
-        positions = {p: timing.position_at(timing.time_at(p) + delta) for p in sources}
-    # 残す音符・命令の境目と全移動先をまとめて確かめる。一部だけの書き込みは禁止。
-    divisions = {}
-    for m, (a, b) in enumerate(spans):
-        parsed = parse_measure_lines(text[a:b])
-        measure = next((p for p in parsed if p['type'] == 'measure'), None)
-        if measure is None:
-            continue
-        size = len(measure['notes'])
-        need = min_len(measure['notes']) or 1
-        for cut, _line in measure['breaks']:
-            den = Fraction(cut, size or 1).denominator
-            need = need * den // math.gcd(need, den)
-        divisions[m] = need
-    for p in positions.values():
-        m = int(p)
-        den = (p - m).denominator
-        old = divisions.get(m, 1)
-        divisions[m] = old * den // math.gcd(old, den)
-    if any(n > MAX_DIVISION for n in divisions.values()):
-        raise TimingError('時間間隔を保つには上限の%d分割を超えるため、移動を中止しました。' % MAX_DIVISION)
-    note_targets = [positions[_head_pos(it)] for it in selected]
-    if len(set(note_targets)) != len(note_targets):
-        raise TimingError('移動先で音符が重なるため、移動を中止しました。')
-    # 動かさない音符(連打・風船は終端まで)に落ちるなら中止。書き込みは
-    # 1文字ずつの上書きなので、黙って相手の音符が消えていた。
-    moving = {id(it) for it in selected}
-    fixed = sorted((_head_pos(it), _tail_pos(it) or _head_pos(it))
-                   for it in all_items if id(it) not in moving)
-    for it in selected:
-        a = positions[_head_pos(it)]
-        b = positions[_tail_pos(it)] if it['tail'] is not None else a
-        j = bisect.bisect_right(fixed, (a, a))
-        if (j and fixed[j - 1][1] >= a) or (j < len(fixed) and fixed[j][0] <= b):
-            raise TimingError('%d小節目で動かさない音符に重なるため、移動を中止しました。'
-                              % (int(a) + 1))
-    return {'positions': positions, 'selected': selected, 'commands': commands,
-            'delta': delta, 'timing': timing}
+    return MovePlanner(text, course_range, items, anchor, basis).plan(
+        steps, _as_grids(grid))
 
 
 def op_move_items(text, course_range, items, steps, grid=16, anchor=None,
