@@ -55,6 +55,8 @@ PLAYER_ICON_SIZE = 168
 RECENT_CARD_HEIGHT = 92
 #: 新規作成 / TJA を開く のカードの高さ。
 ACTION_CARD_HEIGHT = 132
+#: Player / Dani の起動の板の高さ(右の列に3段積むので低め)。
+LAUNCH_PANEL_HEIGHT = 92
 #: ヘッダを読むのに頭から何バイトまで見るか。TITLE: は先頭にあり、COURSE:
 #: は本文の途中にも出るので、譜面全体を読む。ただし異常に大きいファイルで
 #: 起動が遅くならないよう上限を置く。
@@ -485,6 +487,13 @@ class StartScreen(QWidget):
     #: 「Player を起動」
     player_requested = Signal()
     settings_requested = Signal()
+    #: NeoTJA MultiEditor(合作)の「ルームを作る」「招待コードで入る」
+    #: 新規作成でルームを作る / 手元の TJA を写してルームを作る / 入る
+    multi_new_requested = Signal()
+    multi_copy_requested = Signal()
+    multi_join_requested = Signal()
+    #: NeoTJA Dani Player(段位道場)
+    dani_requested = Signal()
     #: TJA が落とされた(パス)。開く処理は MainWindow が窓へのドロップと
     #: 同じ道(未保存の確認 → _open_path)で行う。
     file_dropped = Signal(str)
@@ -560,11 +569,14 @@ class StartScreen(QWidget):
         v.addLayout(head)
         v.addSpacing(34)
 
+        # 配置(利用者の指定 2026-12-22 B案): 左は作業の列、右は起動の列。
+        #   左:  EDITOR(新規作成 / TJA を開く) → 最近使った項目
+        #   右:  PLAYER → DANI → MULTI(ルームを作る / 入る)
         body = QHBoxLayout()
         body.setSpacing(28)
         v.addLayout(body, 1)
 
-        # --- 左: Editor ---------------------------------------------------
+        # --- 左: Editor と最近使った項目 ------------------------------------
         left = QVBoxLayout()
         left.setSpacing(0)
         left.addLayout(self._side_head("EDITOR", icon_path(False)))
@@ -584,9 +596,6 @@ class StartScreen(QWidget):
         acts.addWidget(self._card("TJA を開く", [self.btn_open]), 2)
         left.addLayout(acts)
         left.addSpacing(26)
-
-        # 見出しの行。隠している間は「N 件あります」と「表示する」だけ、
-        # 1 件も無ければ「まだありません」だけを出す。
         rh = QHBoxLayout()
         rh.setSpacing(8)
         rh.addWidget(self._label("最近使った項目", "h2"), 0, Qt.AlignVCenter)
@@ -605,7 +614,6 @@ class StartScreen(QWidget):
         rule.setObjectName("rule")
         rule.setFixedHeight(1)
         left.addWidget(rule)
-
         self.list_frame = QWidget()
         self.list_frame.setObjectName("recentGrid")
         self.list_layout = QGridLayout(self.list_frame)
@@ -618,37 +626,39 @@ class StartScreen(QWidget):
         left.addStretch(1)
         body.addLayout(left, 3)
 
-        # --- 右: Player ---------------------------------------------------
+        # --- 右: Player / Dani / Multi ---------------------------------------
         right = QVBoxLayout()
         right.setSpacing(0)
         right.addLayout(self._side_head("PLAYER", icon_path(True)))
         right.addSpacing(18)
-        holder = SquareHolder()
-        panel = PlayerPanel(holder)
-        holder.set_child(panel)
-        panel.setObjectName("playerPanel")
-        pv = QVBoxLayout(panel)
-        pv.setContentsMargins(36, 36, 36, 36)
-        pv.setSpacing(0)
-        pv.addStretch(2)
-        self.player_icon = QLabel()
-        self.player_icon.setObjectName("playerIcon")
-        self.player_icon.setAlignment(Qt.AlignCenter)
-        pix = _icon_pixmap(icon_path(True), PLAYER_ICON_SIZE)
-        if pix is not None:
-            self.player_icon.setPixmap(pix)
-        pv.addWidget(self.player_icon, 0, Qt.AlignHCenter)
-        pv.addStretch(3)
         self.btn_player = QPushButton("Player を起動")
-        self.btn_player.setObjectName("playerLaunch")
-        self.btn_player.setMinimumHeight(64)
-        self.btn_player.setCursor(Qt.PointingHandCursor)
-        self.btn_player.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.btn_player.clicked.connect(self._on_player_clicked)
-        pv.addWidget(self.btn_player)
         #: 鍵が掛かっているか(v15.5.0 は掛けて配る。環境設定で開ける)。
         self.player_locked = False
-        right.addWidget(holder, 1)
+        right.addWidget(self._launch_panel(self.btn_player))
+        right.addSpacing(22)
+        right.addLayout(self._side_head("DANI", icon_path(True)))
+        right.addSpacing(18)
+        self.btn_dani = QPushButton("Dani Player を起動")
+        self.btn_dani.clicked.connect(self._on_dani_clicked)
+        right.addWidget(self._launch_panel(self.btn_dani))
+        #: Dani Player はまだ中身が無いので鍵を掛けておく(利用者の指定 2026-12-22)。
+        self.dani_locked = False
+        self.set_dani_locked(True)
+        right.addSpacing(22)
+        # 合作はルームの中だけで完結させる(利用者の指定 2026-12-22): 新しく
+        # 作るか、手元の TJA を写して持ち込む。最近使った項目とは混ぜない。
+        right.addLayout(self._side_head("MULTI", icon_path(False)))
+        right.addSpacing(18)
+        self.btn_multi_new = QPushButton("新規作成")
+        self.btn_multi_new.clicked.connect(self.multi_new_requested)
+        self.btn_multi_copy = QPushButton("TJA を持ち込む…")
+        self.btn_multi_copy.clicked.connect(self.multi_copy_requested)
+        self.btn_multi_join = QPushButton("招待コードを貼る…")
+        self.btn_multi_join.clicked.connect(self.multi_join_requested)
+        right.addWidget(self._card(
+            "ルーム", [self.btn_multi_new, self.btn_multi_copy, self.btn_multi_join]))
+        right.addStretch(1)
         body.addLayout(right, 2)
 
         self.set_recent([])
@@ -677,6 +687,22 @@ class StartScreen(QWidget):
         h.addStretch(1)
         cv.addLayout(h)
         return f
+
+    def _launch_panel(self, button):
+        """Player / Dani の起動の板。左のカードと同じ高さにそろえる。"""
+        panel = PlayerPanel(self)
+        panel.setObjectName("playerPanel")
+        panel.setFixedHeight(LAUNCH_PANEL_HEIGHT)
+        lay = QVBoxLayout(panel)
+        lay.setContentsMargins(18, 14, 18, 14)
+        lay.addStretch(1)
+        button.setObjectName("playerLaunch")
+        button.setMinimumHeight(56)
+        button.setCursor(Qt.PointingHandCursor)
+        button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        lay.addWidget(button)
+        lay.addStretch(1)
+        return panel
 
     def _side_head(self, text, icon):
         """左右それぞれの見出し。小さなアイコン + 英字の小見出し。"""
@@ -796,14 +822,25 @@ class StartScreen(QWidget):
         if not self.player_locked:
             self.player_requested.emit()
 
+    def _on_dani_clicked(self):
+        if not self.dani_locked:
+            self.dani_requested.emit()
+
     def set_player_locked(self, locked):
         """鍵を掛ける・外す。掛かっているあいだは錠前の印を出し、押しても何もしない。"""
-        from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
         self.player_locked = bool(locked)
-        b = self.btn_player
-        b.setProperty("locked", self.player_locked)
-        b.setCursor(Qt.ArrowCursor if self.player_locked else Qt.PointingHandCursor)
-        if self.player_locked:
+        self._show_lock(self.btn_player, self.player_locked)
+
+    def set_dani_locked(self, locked):
+        self.dani_locked = bool(locked)
+        self._show_lock(self.btn_dani, self.dani_locked)
+
+    @staticmethod
+    def _show_lock(b, locked):
+        from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+        b.setProperty("locked", locked)
+        b.setCursor(Qt.ArrowCursor if locked else Qt.PointingHandCursor)
+        if locked:
             pm = QPixmap(48, 48)
             pm.fill(Qt.transparent)
             p = QPainter(pm)
