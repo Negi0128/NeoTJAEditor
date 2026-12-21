@@ -101,7 +101,7 @@ class PluginDialog(QDialog):
         if info.description:
             lines += ["", info.description]
         if info.loaded:
-            lines += ["", "動いています。"]
+            lines += ["", "正常に動作中"]
         if info.error:
             lines += ["", "エラー:", info.error]
         self.detail.setPlainText("\n".join(lines))
