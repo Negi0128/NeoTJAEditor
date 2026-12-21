@@ -138,6 +138,8 @@ def prepare(art):
     演出の頭で引っかからないよう、ゲーム画面が手すきのうちに呼ぶ。"""
     if "clear_text" in art and "clear_letters" not in art:
         art["clear_letters"] = split_letters(art["clear_text"])
+    if "text" in art and "donda_letters" not in art:
+        art["donda_letters"] = split_donda_letters(art["text"], art.get("text_fx"))
 
 
 def ready(art, kind="donda"):
@@ -375,77 +377,171 @@ _BOB_PERIOD = 21.0                       # バチの揺れの周期(コマ。約
 _BOB_PX = 3.0
 
 
+def _qimage_rgba(img):
+    """QImage(ARGB32) を (h, w, 4) の uint8 [B, G, R, A] へ写す。"""
+    import numpy as np
+    img = img.convertToFormat(QImage.Format_ARGB32)
+    w, h, bpl = img.width(), img.height(), img.bytesPerLine()
+    buf = np.frombuffer(img.constBits(), np.uint8, bpl * h).reshape(h, bpl)
+    return buf[:, :w * 4].reshape(h, w, 4).copy()
+
+
+def _qimage_from(arr):
+    h, w = arr.shape[:2]
+    import numpy as np
+    arr = np.ascontiguousarray(arr)
+    return QImage(arr.data, w, h, w * 4, QImage.Format_ARGB32).copy()
+
+
+def letter_labels(top, fill, cuts, split_at=(), erode=0, pins=()):
+    """文字ごとの番号の地図((h, w)、見えない画素は -1)。
+
+    fill は「縁取りの内側の塗り」の (h, w) の真偽。塗りを色のかたまりごとに
+    拾い、かたまりの中心の x を cuts で切って文字を決める(クの払いがリの下へ
+    入り込むような形でも、かたまりごと持っていけば崩れない)。そのあと縁取り
+    など残りの見える画素を「いちばん近い塗りの文字」へ配る。
+
+    - erode: 塗りを先に何画素か削る(隣の文字と細くつながっているのを切る)。
+    - split_at: 削ってもつながったままの2文字のかたまり用。かたまりがこの x を
+      またいでいたら、そこだけ1画素ずつ x で切り分ける。
+    - pins: (x0, y0, x1, y1, 元の番号, 正しい番号)。濁点や小さな点のように
+      隣の文字の塗りとつながっていて取られてしまうものを、矩形の中の
+      「元の番号」の塗りだけ正しい文字へ戻す。"""
+    import numpy as np
+    h, w = fill.shape
+    fill = fill.copy()
+    for _ in range(int(erode)):
+        n = fill.copy()
+        n[1:] &= fill[:-1]
+        n[:-1] &= fill[1:]
+        n[:, 1:] &= fill[:, :-1]
+        n[:, :-1] &= fill[:, 1:]
+        fill = n
+    lab = np.full((h, w), -1, np.int32)
+    f = fill.tolist()                      # 1画素ずつ触るのはリストのほうが速い
+    seen = [[False] * w for _ in range(h)]
+    cuts = [float(c) for c in cuts]
+    for y0, x0 in zip(*np.nonzero(fill)):
+        y0, x0 = int(y0), int(x0)
+        if seen[y0][x0]:
+            continue
+        seen[y0][x0] = True
+        comp, i, sx = [(y0, x0)], 0, 0
+        while i < len(comp):
+            cy, cx = comp[i]
+            i += 1
+            sx += cx
+            for ny, nx in ((cy + 1, cx), (cy - 1, cx), (cy, cx + 1), (cy, cx - 1)):
+                if 0 <= ny < h and 0 <= nx < w and f[ny][nx] and not seen[ny][nx]:
+                    seen[ny][nx] = True
+                    comp.append((ny, nx))
+        cys, cxs = (np.array(v) for v in zip(*comp))
+        lo, hi = int(cxs.min()), int(cxs.max())
+        if any(lo < c <= hi for c in split_at):
+            lab[cys, cxs] = np.searchsorted(cuts, cxs, side="right")
+        else:
+            lab[cys, cxs] = bisect_right(cuts, sx / len(comp))
+    for x0, y0, x1, y1, was, k in pins:
+        box = lab[y0:y1, x0:x1]
+        box[box == was] = k
+    # 縁取りなど残りの見える画素は、近い塗りの文字へ(1画素ずつ広げる)。
+    return _grow_labels(lab, top[:, :, 3] > 0)
+
+
+def cut_letters(lab, layers):
+    """lab で layers(同じ大きさの (h, w, 4) の並び)を1文字ずつに切る。
+
+    返り値は文字ごとの ([各 layer の QPixmap], 足元の中心 x, 足元 y)。"""
+    import numpy as np
+    out = []
+    for k in range(int(lab.max()) + 1 if lab.size else 0):
+        mask = lab == k
+        if not mask.any():
+            continue
+        ys, xs = np.nonzero(mask)
+        pms = []
+        for arr in layers:
+            one = np.zeros_like(arr)
+            one[mask] = arr[mask]
+            pms.append(QPixmap.fromImage(_qimage_from(one)))
+        out.append((pms, (int(xs.min()) + int(xs.max()) + 1) / 2.0, int(ys.max()) + 1.0))
+    return out
+
+
 def split_letters(pm):
-    """Clear_Text_End.png を1文字ずつの絵に分ける。
+    """Clear_Text_End.png(上段が文字、下段が白)を1文字ずつの絵に分ける。
 
     文字どうしは縁取りでつながっていて縦にまっすぐは切れない(クの払いが
-    リの下へ入り込む)。そこで、縁取りの内側の橙の塗りを色のかたまりごとに
-    拾って文字を決め、残りの縁取りは「いちばん近い塗りの文字」へ配る。
+    リの下へ入り込む)ので、橙の塗りのかたまりで文字を決める(letter_labels)。
     返り値は文字ごとの (上段の絵, 下段の白の絵, 足元の中心 x, 足元 y)。"""
-    img = pm.toImage().convertToFormat(QImage.Format_ARGB32)
-    w, h = min(img.width(), CLEAR_W), min(img.height() // 2, CLEAR_H)
+    whole = _qimage_rgba(pm.toImage())
+    w, h = min(whole.shape[1], CLEAR_W), min(whole.shape[0] // 2, CLEAR_H)
     if w <= 0 or h <= 0:
         return []
-    px = [[img.pixel(x, y) for x in range(w)] for y in range(h)]
-    lab = [[-1] * w for _ in range(h)]
-    q = deque()
-    for y in range(h):
-        row = px[y]
-        for x in range(w):
-            c = row[x]
-            a, r, b = (c >> 24) & 255, (c >> 16) & 255, c & 255
-            if a > 200 and r > 170 and b < 140 and r - b > 80:
-                lab[y][x] = -2            # 塗り(どの文字かは後で決める)
-    # 塗りのかたまりごとに中心の x で文字を決める。
-    for y in range(h):
-        for x in range(w):
-            if lab[y][x] != -2:
-                continue
-            comp, sx = [(y, x)], 0
-            lab[y][x] = -3
-            i = 0
-            while i < len(comp):
-                cy, cx = comp[i]
-                i += 1
-                sx += cx
-                for ny, nx in ((cy + 1, cx), (cy - 1, cx), (cy, cx + 1), (cy, cx - 1)):
-                    if 0 <= ny < h and 0 <= nx < w and lab[ny][nx] == -2:
-                        lab[ny][nx] = -3
-                        comp.append((ny, nx))
-            k = bisect_right(_LETTER_CUTS, sx / len(comp))
-            for cy, cx in comp:
-                lab[cy][cx] = k
-                q.append((cy, cx))
-    # 縁取りなど残りの見える画素は、近い塗りの文字へ(広がり探索)。
-    while q:
-        cy, cx = q.popleft()
-        k = lab[cy][cx]
+    top, white = whole[:h, :w], whole[h:2 * h, :w]
+    b, r, a = (top[:, :, i].astype(int) for i in (0, 2, 3))
+    fill = (a > 200) & (r > 170) & (b < 140) & (r - b > 80)
+    lab = letter_labels(top, fill, _LETTER_CUTS)
+    return [(pms[0], pms[1], cx, bottom)
+            for pms, cx, bottom in cut_letters(lab, [top, white])]
+
+
+#: 「ドンダフルコンボ!!」(Donda_Text.png 655x150)を10文字に分ける決め事。
+#: 斜体で塗りどうしがつながっているので、塗りを2画素削ってから色のかたまりで
+#: 分け、削ってもつながったまま(ダとフの上、コとンの下)は x で切る。濁点・
+#: 点は隣の文字に取られるので矩形で戻す(ドの濁点・ダの濁点・2つ目のンの点)。
+#: 1文字目が出るコマ(TNDE で文字が出るコマ)。
+_DONDA_LETTER_F0 = 37.0
+_DONDA_CUTS = (90, 155, 205, 290, 357, 432, 480, 563, 594)
+_DONDA_SPLIT_AT = (205, 432)
+_DONDA_PINS = ((60, 20, 90, 56, 1, 0), (200, 20, 232, 64, 3, 2),
+               (190, 55, 215, 85, 3, 2), (410, 24, 438, 56, 5, 6))
+
+
+def split_donda_letters(text_pm, fx_pm=None):
+    """Donda_Text(と同じ形の白い Donda_Text_Effect)を1文字ずつに分ける。
+    返り値は文字ごとの ([文字の絵, 白の絵], 足元の中心 x, 足元 y)。"""
+    import numpy as np
+    top = _qimage_rgba(text_pm.toImage())
+    layers = [top]
+    if fx_pm is not None:
+        fx = _qimage_rgba(fx_pm.toImage())
+        if fx.shape == top.shape:
+            layers.append(fx)
+    b, g, r, a = (top[:, :, i].astype(int) for i in range(4))
+    hi = np.maximum(np.maximum(r, g), b)
+    lo = np.minimum(np.minimum(r, g), b)
+    fill = (a > 200) & (hi > 120) & (hi - lo > 50)
+    lab = letter_labels(top, fill, _DONDA_CUTS, split_at=_DONDA_SPLIT_AT,
+                        erode=2, pins=_DONDA_PINS)
+    # 白い版は文字より少し太い。はみ出したぶんも近い文字へ配る。
+    if len(layers) > 1:
+        lab = _grow_labels(lab, layers[1][:, :, 3] > 0)
+    return cut_letters(lab, layers)
+
+
+def _grow_labels(lab, visible):
+    """まだ番号の無い見える画素へ、となりの番号を広げる。"""
+    import numpy as np
+    h, w = lab.shape
+    for _ in range(64):
+        todo = visible & (lab < 0)
+        if not todo.any():
+            break
+        grown = lab.copy()
         for dy in (-1, 0, 1):
             for dx in (-1, 0, 1):
-                ny, nx = cy + dy, cx + dx
-                if (0 <= ny < h and 0 <= nx < w and lab[ny][nx] == -1
-                        and (px[ny][nx] >> 24) & 255):
-                    lab[ny][nx] = k
-                    q.append((ny, nx))
-    n = len(_LETTER_CUTS) + 1
-    out = []
-    for k in range(n):
-        tops = [QImage(w, h, QImage.Format_ARGB32) for _ in range(2)]
-        for im in tops:
-            im.fill(0)
-        x0, x1, bottom = w, -1, -1
-        for y in range(h):
-            for x in range(w):
-                if lab[y][x] != k:
+                if dy == 0 and dx == 0:
                     continue
-                tops[0].setPixel(x, y, px[y][x])
-                tops[1].setPixel(x, y, img.pixel(x, y + h))
-                x0, x1, bottom = min(x0, x), max(x1, x), max(bottom, y)
-        if x1 < 0:
-            continue
-        out.append((QPixmap.fromImage(tops[0]), QPixmap.fromImage(tops[1]),
-                    (x0 + x1 + 1) / 2.0, bottom + 1.0))
-    return out
+                src = np.full((h, w), -1, np.int32)
+                src[max(dy, 0):h + min(dy, 0), max(dx, 0):w + min(dx, 0)] = \
+                    lab[max(-dy, 0):h + min(-dy, 0), max(-dx, 0):w + min(-dx, 0)]
+                take = todo & (grown < 0) & (src >= 0)
+                grown[take] = src[take]
+        if (grown == lab).all():
+            break
+        lab = grown
+    return lab
 
 
 def _letter_pose(u):
@@ -459,14 +555,14 @@ def _letter_pose(u):
     return alpha, 1.0 + _LETTER_STRETCH * env, _LETTER_LIFT * env
 
 
-def _clear_letters(d, f, x, y, fade, white):
-    """1文字ずつ出す。文字は足元を軸に上へ引き伸ばされてから縮んで収まる。"""
-    letters = d.art.get("clear_letters")
-    if letters is None:
-        letters = d.art["clear_letters"] = split_letters(d.art["clear_text"])
+def _pop_letters(d, letters, f0, f, x, y, fade, over=0.0, over_add=False):
+    """1文字ずつ出す。文字は足元を軸に上へ引き伸ばされてから縮んで収まる。
+
+    letters は ([下の絵, 重ねる絵], 足元の中心 x, 足元 y) の並び。重ねる絵
+    (白く光る版)は over の濃さで、over_add なら足し算で重ねる。"""
     p = d.p
-    for i, (top, wh, cx, bottom) in enumerate(letters):
-        alpha, stretch, lift = _letter_pose(f - (_LETTER_F0 + _LETTER_STEP * i))
+    for i, (pms, cx, bottom) in enumerate(letters):
+        alpha, stretch, lift = _letter_pose(f - (f0 + _LETTER_STEP * i))
         a = alpha * fade
         if a <= 0:
             continue
@@ -475,11 +571,21 @@ def _clear_letters(d, f, x, y, fade, white):
         p.scale(1.0, stretch)
         p.translate(QPointF(-cx, -bottom))
         p.setOpacity(d.base * a)
-        p.drawPixmap(0, 0, top)
-        if white > 0:
-            p.setOpacity(d.base * a * _clip(white))
-            p.drawPixmap(0, 0, wh)
+        p.drawPixmap(0, 0, pms[0])
+        if over > 0 and len(pms) > 1:
+            p.setOpacity(d.base * a * _clip(over))
+            if over_add:
+                p.setCompositionMode(QPainter.CompositionMode_Plus)
+            p.drawPixmap(0, 0, pms[1])
         p.restore()
+
+
+def _clear_letters(d, f, x, y, fade, white):
+    letters = d.art.get("clear_letters")
+    if letters is None:
+        letters = d.art["clear_letters"] = split_letters(d.art["clear_text"])
+    _pop_letters(d, [([top, wh], cx, bottom) for top, wh, cx, bottom in letters],
+                 _LETTER_F0, f, x, y, fade, white)
 
 
 def _clear_text(d, f, stay=False):
@@ -584,10 +690,16 @@ def draw_donda(p, art, el):
             tx = CENTER_X - 327.5
             d.draw("rainbow", tx, 184, 0.76 * _clip((f - 34) / 3))
             d.draw("rainbow", tx, 184, 0.25 * _clip((f - 34) / 2), add=True)
-            if f >= 37:
-                d.draw("text", tx, 184)
+            if f >= _DONDA_LETTER_F0 - 1:
+                letters = art.get("donda_letters")
+                if letters is None:
+                    letters = art["donda_letters"] = split_donda_letters(
+                        art["text"], art.get("text_fx"))
                 bright = _clip((f - 36) / 3) * _clip((55 - f) / 5.5)
-                d.draw("text_fx", tx, 184, bright, add=True)
+                # 「ドンダフルコンボ!!」も1文字ずつ上へ引き伸ばされて出る
+                # (クリア成功と同じ出方。利用者の指定 2026-12-22)。
+                _pop_letters(d, letters, _DONDA_LETTER_F0, f, tx, 184, 1.0,
+                             bright, over_add=True)
                 d.draw("rainbow", tx, 184, bright * 0.45, add=True)
         _stars(d, f)
         _bachi(d, f)
