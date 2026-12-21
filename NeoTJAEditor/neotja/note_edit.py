@@ -986,18 +986,66 @@ def _result(old, new, sound=None, visual=None, reparse=False):
     return {"text": new, "sound": sound, "visual": visual or [], "reparse": reparse}
 
 
+def _probe_key(text, body, k):
+    """位置 k にある音符と、k が長い音符の中かを、全部の項目を作らずに調べる。
+
+    chart_items と同じ決まりで数える: 長い音符は直後の 8 で閉じ、閉じる前に
+    次の頭が来たら前の頭は閉じないまま(譜面の終わりまで続く)。
+    戻り値は (項目 or None, 中か)。k に長い音符の頭があるときは項目の
+    終端や打数が要るので、chart_items で作り直す。
+
+    F/D を押すたびに全部の音符の項目を作っていて、密な譜面では1回 18ms
+    かかっていた(2026-12-21 実測)。"""
+    m0 = k[0]
+    orphan = False          # 閉じないまま次の頭に追い越された頭がある
+    open_ = False           # いちばん新しい頭がまだ閉じていない
+    for m, span in enumerate(measure_spans(text, body)):
+        if m > m0:
+            break
+        notes = _measure_notes(text, span)
+        if m < m0:
+            for c in notes:
+                if c in LONG_HEADS:
+                    if open_:
+                        orphan = True
+                    open_ = True
+                elif c == "8" and open_:
+                    open_ = False
+            continue
+        L = len(notes)
+        for i, c in enumerate(notes):
+            if c == "0":
+                continue
+            ki = _key(m, i, L)
+            if ki >= k:
+                if ki == k:
+                    if c in LONG_HEADS:
+                        for it in chart_items(text, body):
+                            if it["k0"] == k:
+                                return it, orphan or open_
+                    if c == "8":
+                        return None, True if open_ else orphan
+                    return ({"char": c, "head": (m, i, L), "tail": None,
+                             "k0": k, "k1": k, "ord": None}, orphan or open_)
+                break
+            if c in LONG_HEADS:
+                if open_:
+                    orphan = True
+                open_ = True
+            elif c == "8" and open_:
+                open_ = False
+    return None, orphan or open_
+
+
 def op_key(text, course_range, m, slot, grid, char):
     """ドン/カッのキー(char は 1〜4)。PeepoDrumKit の音符キーと同じ振る舞い。"""
     body = course_body_span(text, course_range)
     if body is None or char not in _SMALL:
         return None
     k = _key(m, slot, grid)
-    existing = None
-    for it in chart_items(text, body):
-        if _is_long(it) and it["k0"] < k <= it["k1"]:
-            return None                     # 長い音符の途中
-        if it["k0"] == k:
-            existing = it
+    existing, inside = _probe_key(text, body, k)
+    if inside:
+        return None                         # 長い音符の途中
     if existing is None:
         new = _apply_writes(text, body, [(m, slot, grid, char)])
         return _result(text, new, sound=char, visual=[(m, slot, grid, char)])

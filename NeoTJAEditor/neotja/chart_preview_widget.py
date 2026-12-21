@@ -4493,10 +4493,16 @@ class ChartPreviewWidget(QWidget):
         # 音符ごとの見かけ速度は BPM と #SCROLL だけで決まる(等速モードでも
         # 一括で 1.0 固定になるだけ)。毎フレーム 300〜400 回 _speed() を
         # 呼んでいたので、ここで1本の配列にしておいて描画側は掛け算1つで済ます。
-        self._note_speeds = [self._speed(bpm, sc)
-                             for bpm, sc in zip(self._note_bpms, self._note_scrolls)]
-        self._bar_speeds = [self._speed(bpm, sc)
-                            for bpm, sc in zip(self._bar_bpms, self._bar_scrolls)]
+        # 同じ BPM・HS の組は同じ速さなので、組ごとに1回だけ計算する。
+        memo = {}
+
+        def speed(pair):
+            v = memo.get(pair)
+            if v is None:
+                v = memo[pair] = self._speed(*pair)
+            return v
+        self._note_speeds = [speed(p) for p in zip(self._note_bpms, self._note_scrolls)]
+        self._bar_speeds = [speed(p) for p in zip(self._bar_bpms, self._bar_scrolls)]
         slowest = ref
         for s in self._note_speeds:
             if 0.0 < s < slowest:

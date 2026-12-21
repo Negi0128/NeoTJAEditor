@@ -173,17 +173,27 @@ COURSE_SYM_REF = "Oni"
 #: 箱がずれないように)。
 COURSE_SYM_ALPHA_MIN = 8
 _visible_box_cache = {}
+#: 素材 → (最後に更新日時を見た時刻, 鍵)。
+_visible_box_seen = {}
 
 
 def _visible_box(path):
     """png の不透明な所の箱 (左, 上, 右, 下)。右と下は含まない端。
 
     読めない・全部透明なら None。素材ごとに1回だけ数える(set_chart の
-    たびに画素を舐めない)。"""
-    try:
-        key = (path, os.path.getmtime(path))
-    except OSError:
-        return None
+    たびに画素を舐めない)。素材の更新日時を見に行くのも2秒に1回まで
+    (作譜で1音置くたびに set_chart が呼ばれ、それだけで 2ms かかっていた)。"""
+    now = _time.monotonic()
+    seen = _visible_box_seen.get(path)
+    if seen is not None and now - seen[0] < 2.0:
+        key = seen[1]
+    else:
+        try:
+            key = (path, os.path.getmtime(path))
+        except OSError:
+            _visible_box_seen.pop(path, None)
+            return None
+        _visible_box_seen[path] = (now, key)
     if key in _visible_box_cache:
         return _visible_box_cache[key]
     box = None

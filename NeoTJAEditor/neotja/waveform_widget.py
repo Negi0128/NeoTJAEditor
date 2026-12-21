@@ -286,7 +286,19 @@ class WaveformWidget(QWidget):
         if self._same_input("notes", raw):
             return
         self._notes_raw = raw
-        self._apply_offset_local(self.offset)
+        # 音符だけ変わった。目盛り・命令・小節まで引き直すと、作譜で1音
+        # 置くたびに密な譜面で数 ms ずつ払う(OFFSET が変わったときは
+        # _apply_offset_local が全部やる)。
+        self._rebuild_note_audio(self.offset)
+        self.update()
+
+    def _rebuild_note_audio(self, offset):
+        if self._notes_raw:
+            self._note_audio = sorted((t - offset, c) for t, c in self._notes_raw)
+        else:
+            self._note_audio = None
+        self._note_time_list = ([t for t, _c in self._note_audio]
+                                if self._note_audio else None)
 
     def set_spans(self, rolls, balloons, kusudamas):
         """作譜モードの波形に描く連打/風船/くす玉のスパンを設定する。各引数は
@@ -354,15 +366,11 @@ class WaveformWidget(QWidget):
         else:
             self._click_audio_times = None
             self._click_time_list = None
-        if self._notes_raw:
-            self._note_audio = sorted((t - offset, c) for t, c in self._notes_raw)
-        else:
-            self._note_audio = None
+        self._rebuild_note_audio(offset)
         # 描画ループ用の前計算(作譜モードは120fpsで再描画されるので、毎フレーム
         # リスト内包で作り直すと数千件の割当が毎秒十数万回になる)。
         #  - _note_time_list: 音符時刻だけの列(bisect 用)
         #  - _measure_time_list: 小節線の時刻だけの列(白い小節線の bisect 用)
-        self._note_time_list = [t for t, _c in self._note_audio] if self._note_audio else None
         if self._click_audio_times:
             self._measure_time_list = [t for t, is_m in self._click_audio_times if is_m]
         else:

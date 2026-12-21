@@ -65,7 +65,7 @@ class SettingsDialogNavTests(unittest.TestCase):
                 # 保存はこれまでどおり。
                 dlg.play_flush_check.setChecked(True)
                 dlg._save()
-                self.assertTrue(win.config_data["play_flush_before_play"])
+                self.assertTrue(win.config_data["play_reflect_edits"])
             finally:
                 dlg.close()
                 dlg.deleteLater()

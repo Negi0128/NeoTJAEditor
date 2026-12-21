@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from neotja import edit_fast
 from neotja import measure_edit
 from neotja import note_edit
 from neotja import settings as settings_mod
@@ -2737,7 +2738,11 @@ class MainWindow(QMainWindow):
         直前の編集が入っていない譜面が流れる(利用者の報告 2026-11-14)。
           ・解析がまだ/走っている途中 → ここで同期で解析して貼る
           ・解析は済んで貼るのだけ待っている → 貼るだけ
-          ・何も待っていない → 何もしない(いつもの再生は遅れない)"""
+          ・何も待っていない → 何もしない(いつもの再生は遅れない)
+          ・作譜の1音を速い道で入れてある → 何もしない(解析はあとで走る)"""
+        shown = self._shown_preview
+        if shown is not None and shown[0] == self.editor.toPlainText():
+            return
         if self._heavy_timer.isActive() or self._analysis_inflight:
             before = self.editor.toPlainText()
             self._force_update()
@@ -2867,6 +2872,8 @@ class MainWindow(QMainWindow):
             self.preview_dock.set_preview_data(
                 result["preview"], self._find_course_stats(result["preview"].get("course_key")),
             )
+            self._shown_preview = (self.editor.toPlainText(), result["preview"],
+                                   result["clicks"])
             self._preview_build_sec = time.perf_counter() - t0
             if "note_timing" in result:
                 self.preview_dock.chart_edit.note_timing = result["note_timing"]
@@ -2882,11 +2889,23 @@ class MainWindow(QMainWindow):
         # 次に同期で組み直すまで古いままだった。False は「作っていない」印。
         if timing is not False:
             self.preview_dock.chart_edit.note_timing = timing
+        shown = self._shown_preview
+        if (shown is not None and shown[0] == content and shown[2] == clicks
+                and edit_fast.same_preview(shown[1], preview)):
+            # 作譜の1音を速い道でもう入れてある。同じものを貼り直すと再生中に
+            # 50ms ほど止まるので、控えだけ正式なものに替える。
+            self._shown_preview = (content, preview, clicks)
+            self.preview_dock.chart_edit.clear_pending()
+            self.preview_dock.update_course_stats(
+                self._find_course_stats(preview.get("course_key")))
+            self._settle_preview_key(cursor_line)
+            return
         t0 = time.perf_counter()
         self.preview_dock.refresh_from_content(
             content, self.current_file, clicks, preview,
             self._find_course_stats(preview.get("course_key")),
         )
+        self._shown_preview = (content, preview, clicks)
         self._preview_build_sec = time.perf_counter() - t0
         self._settle_preview_key(cursor_line)
 
@@ -3035,6 +3054,7 @@ class MainWindow(QMainWindow):
             self.analyzer, content, preview_data.get('course_key'),
             self._preview_branch_level, self._preview_branch_path)
         self.preview_dock.refresh_from_content(content, self.current_file, metronome_clicks, preview_data, course_stats)
+        self._shown_preview = (content, preview_data, metronome_clicks)
         # 今組み立てた条件を控える。この直後にカーソル移動で走る
         # _update_metronome_schedule が、同じ条件なら丸ごと省けるようにする。
         self._preview_key = self._current_preview_key(cursor_line)
@@ -4251,6 +4271,7 @@ class MainWindow(QMainWindow):
             self._warn_if_too_fine(text, rng, op)
             return None
         new = res["text"]
+        after_op = new
         # 置き換えは「操作そのもの」と「末尾の空の小節」の2段に分ける。
         # まとめて1回の差分にすると、打った所から譜面の終わりまでが丸ごと
         # 置き換わり(色の塗り直しも全部)、密な譜面では秒単位で止まる。
@@ -4291,6 +4312,9 @@ class MainWindow(QMainWindow):
         block = self.editor.document().findBlock(to_qt(new, first))
         self.editor.modified_lines.add(block.blockNumber() + 1)
         self.setWindowModified(True)
+        if self._patch_preview_after_place(op, text, after_op, new, res):
+            # 再生画面にもう正式に入ったので、暫定表示は要らない。
+            res = dict(res, visual=[])
         if self.config_data.get("note_input_sound", True) and res.get("sound"):
             kind = self._NOTE_INPUT_SOUND_KIND.get(res["sound"])
             hit_sounds = getattr(self.preview_dock, "hit_sounds", None)
@@ -4299,6 +4323,38 @@ class MainWindow(QMainWindow):
         if res.get("reparse"):
             self._force_update()
         return res
+
+    #: いま再生画面に出ている譜面 (本文, 再生用データ, メトロノーム)。
+    #: 作譜で1音だけ変えたとき、ここから直して貼る(edit_fast)。
+    _shown_preview = None
+
+    def _patch_preview_after_place(self, op, before, after, final, res):
+        """作譜の「置く」1回ぶんを、解析し直さずに再生画面へ入れる。
+
+        譜面全体の組み直しは密な譜面で 100ms を超え、置いてすぐ Space を
+        押すと待たされていた。直せない場面(分岐・連打の上など)は False を
+        返し、今までどおり少し後の解析に任せる。全体の解析はどちらにしても
+        走り、結果が同じなら貼り直さない(_apply_preview_payload)。"""
+        shown = self._shown_preview
+        if (op.get("kind") not in ("key", "place") or res.get("reparse")
+                or shown is None or shown[0] != before):
+            return False
+        visual = res.get("visual") or []
+        if len(visual) != 1:
+            return False
+        m, slot, grid, char = visual[0]
+        timing = self.preview_dock.chart_edit.note_timing
+        try:
+            patched = edit_fast.after_place(shown[1], timing, before, after,
+                                            final, int(m), int(slot), int(grid), char)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+            return False
+        if patched is None:
+            return False
+        self.preview_dock.apply_note_patch(final, patched)
+        self._shown_preview = (final, patched, shown[2])
+        return True
 
     # ------------------------------------------------------------------
     # 作譜ペインの右クリックから、エディタの道具を呼ぶ

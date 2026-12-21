@@ -5947,6 +5947,56 @@ class PreviewDock(QDockWidget):
                                     self._editor_metronome_clicks)
         self._set_game_grid(self._editor_bpm, self.spin_offset.value())
 
+    def update_course_stats(self, course_stats):
+        """難易度の情報(ノーツ数など)だけを差し替える。"""
+        self.info_bar.set_static_info(self.title_label.text(),
+                                      self._editor_subtitle, course_stats)
+
+    def apply_note_patch(self, content, data):
+        """作譜で1音だけ変えた譜面(edit_fast で直したもの)を貼る。
+
+        refresh_from_content のうち、音符と小節に関わる所だけをやる。
+        ヘッダ・音源・命令・コースの札は変わっていないので触らない
+        (全部やり直すと密な譜面で 50ms 止まり、置いてすぐ再生すると
+        待たされていた)。"""
+        self._tja_content = content or ""
+        bars_changed = (data.get("bar_times")
+                        != (self._last_preview_data or {}).get("bar_times"))
+        self._last_preview_data = data
+        if not self.editor_auto:
+            self._rebuild_editor_play()
+        try:
+            from neotja.recorder import chart_end_seconds
+            self._chart_end_audio = float(chart_end_seconds(
+                data, self._editor_offset or 0.0, 0.0))
+        except Exception:  # noqa: BLE001
+            pass
+        self._editor_notes = hit_notes_from_preview(data)
+        self._preview_notes = list(data.get("notes", []))
+        self.game_waveform.set_notes(self._preview_notes)
+        self.chart_edit.set_notes(self._preview_notes)
+        if bars_changed:
+            gogo = list(data.get("gogo_regions", []))
+            if gogo != self._preview_commands[3]:
+                c = list(self._preview_commands)
+                c[3] = gogo
+                self._preview_commands = tuple(c)
+                self.game_waveform.set_commands(*self._preview_commands)
+                self.chart_edit.set_commands(*self._preview_commands)
+            self.chart_edit.set_bar_times(data.get("bar_times", []),
+                                          self._edit_offset())
+            src = (data.get("bar_times", []), data.get("bpm_changes", []))
+            if src != self._game_grid_src:
+                self._game_grid_clicks = self._bar_grid_clicks(*src)
+                self._game_grid_src = src
+            self._set_game_grid(self._editor_bpm, self.spin_offset.value())
+            self._take_bar_lines(data)
+        self._sync_lane_selection()
+        self._push_minimap_chart()
+        self._apply_hit_schedule(self._grid_offset())
+        self.chart_preview.set_preview_data(data)
+        self.game_screen.set_chart(data, data.get("course_key"))
+
     def set_preview_data(self, data, course_stats=None):
         data = data or {}
         # 打音の組み立ては hit_notes_from_preview 1か所にまとめてある
@@ -6022,8 +6072,9 @@ class PreviewDock(QDockWidget):
 
     def _flush_before_play(self):
         """待たせてある編集をレーンへ反映する。環境設定で切れる
-        (play_flush_before_play。既定は切。2026-11-14 利用者「操作性が悪い」)。重い譜面ではここで少し待つことになるため。"""
-        if not self.config_data.get("play_flush_before_play", False):
+        (play_reflect_edits。既定は入。2026-12-21 利用者)。作譜の1音は速い道で
+        直してあるので、ここはふつう何もせずに抜ける。"""
+        if not self.config_data.get("play_reflect_edits", True):
             return
         cb = self.before_play_cb
         if cb is None:
