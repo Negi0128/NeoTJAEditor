@@ -766,6 +766,49 @@ DANCER_HOLD_WEIGHT = 4.5         # 止めは通常の何倍の長さか(実測 1
 DANCER_LOOP_SEC = 121.0 / 60.0   # 1周(秒)。実測 2.017 秒
 DANCER_USE_BEATS = True          # 拍に同期させる(DANCER_BEATS_PER_LOOP 拍で1周。2026-12-22)
 
+# --- 入魂(魂ゲージ満タン)の観客 (skin/3_Mob/0.png) ---------------------------
+# TNDE の 3_Mob/0.png は 1280x2539 の1枚に、前列・後列(2姿勢)・鳥(羽ばたき
+# 3コマ)・イカと右の小物(2コマ)が 317px おきの段で入っている。動きは絵に
+# 無いので、もらった zip(友達の版)が 1280x720 で測った高さの表を Neo の
+# 書き方に直して使う(コードは読んだだけ)。
+SHOW_MOB = True
+MOB_ROW_H = 317
+#: 切り出す層 (段, x, y, 幅, 高さ)。透明な余白を除いた矩形。
+MOB_CELLS = {
+    "front": (0, 0, 60, 1280, 257),
+    "back": ((1, 0, 0, 1280, 317), (2, 0, 0, 1280, 317)),
+    "bird": ((3, 266, 120, 82, 72), (4, 266, 120, 82, 72), (5, 266, 120, 82, 72)),
+    "squid": ((6, 456, 92, 88, 100), (7, 456, 92, 88, 100)),
+    "bell": ((6, 756, 66, 102, 89), (7, 756, 66, 102, 89)),
+}
+#: 1拍を12に割った各点での、層ごとの上端 y(前列, 後列, 鳥, イカ, 小物)。
+#: 入魂した最初の1拍は下(720)から飛び込み、以後は1拍に1回跳ねる。
+#: 点と点のあいだは直線で結ぶ。
+MOB_ENTRY = (
+    (720, 720, 720, 720, 720), (595, 617, 605, 623, 640),
+    (505, 525, 514, 532, 549), (464, 483, 472, 490, 507),
+    (444, 463, 452, 470, 487), (445, 465, 454, 471, 488),
+    (448, 468, 458, 475, 492), (456, 477, 466, 484, 501),
+    (464, 486, 476, 493, 513), (479, 503, 492, 510, 530),
+    (487, 513, 502, 520, 537), (479, 498, 490, 502, 518),
+)
+MOB_BOUNCE = (
+    (471, 481, 476, 483, 498), (467, 472, 469, 472, 486),
+    (463, 465, 463, 464, 478), (461, 461, 460, 458, 472),
+    (461, 460, 459, 458, 472), (464, 466, 464, 464, 479),
+    (469, 475, 473, 473, 490), (477, 488, 486, 486, 507),
+    (488, 505, 502, 504, 529), (501, 526, 522, 527, 556),
+    (487, 513, 502, 520, 537), (479, 498, 490, 502, 518),
+)
+#: 鳥の羽ばたき(1拍の12点ごとに何枚目か。0..2)。
+MOB_WINGS = (1, 0, 0, 2, 2, 0, 0, 1, 1, 1, 1, 1)
+#: 1拍の12点のうち、後列が2つ目の姿勢(扇を振り下ろす)になる区間と、
+#: イカ・小物が2コマ目(着地)になる区間。
+MOB_BACK_POSE2 = range(8, 11)
+MOB_PAIR_POSE2_FROM = 8
+#: BPM が読めない譜面での仮の速さ。
+MOB_FALLBACK_BPM = 120.0
+
 # --- クリア(ノルマ到達)後の背景 -----------------------------------------
 # 実機キャプチャ(G:\Captures\CBK譜面ジャーのお部屋\超人\2026-08-26 12-41-48.mp4、
 # 1920x1080 / 60fps)をコマごとに見て決めた。ゲージが40本目に届くのは #288 で、
@@ -1785,10 +1828,12 @@ class _GameScreenBase:
         # (どの PlayState で採ったか, 時刻)。届いていなければ時刻は None。
         self._play_clear = (None, None)
         self._play_join = (None, None)
+        self._play_full = (None, None)
         # 4体目の踊り子が出る時刻(魂ゲージが DANCER_JOIN_RATIO に届く音符の
         # 時刻)と、時刻→累計拍の対応表。どちらも set_chart が作る。
         self._dancer_join_time = None
         self._dancer_start_time = None
+        self._full_time = None
         self._beat_marks = None
         self._course_key = None
         self._course_sym = None
@@ -2155,6 +2200,7 @@ class _GameScreenBase:
         self._gauge_rainbow = self._load_gauge_rainbow()
         # 下背景の踊り子。16コマを中身の大きさまで刈り込んで持つ。
         self._dancer = self._load_dancer()
+        self._mob = self._load_mob()
         # スキンを読み直したら引き当て表も作り直す。
         self._dancer_cum = None
         # クリア後の脈打ちに使う「金色に染めたゲージ」。素材が読めたここで
@@ -2644,6 +2690,62 @@ class _GameScreenBase:
             return None
         return {"base": base}
 
+    def _load_mob(self):
+        """入魂の観客の層を切り出す。素材が無ければ None(出さない)。"""
+        if not SHOW_MOB:
+            return None
+        path = os.path.join(str(settings_mod.skin_dir()), "3_Mob", "0.png")
+        sheet = QPixmap(path) if os.path.isfile(path) else QPixmap()
+        if sheet.isNull():
+            return None
+
+        def cut(cell):
+            row, x, y, w, h = cell
+            return (x, y, sheet.copy(QRect(x, row * MOB_ROW_H + y, w, h)))
+
+        return {k: (cut(v) if isinstance(v[0], int) else tuple(cut(c) for c in v))
+                for k, v in MOB_CELLS.items()}
+
+    def _mob_pose(self, beats):
+        """入魂から beats 拍たったときの (層ごとの上端 y, 後列, 鳥, 対の小物 の何枚目)。"""
+        tick = max(0.0, beats) * 12.0
+        step = int(math.floor(tick))
+        i = step % 12
+        path = MOB_ENTRY if step < 12 else MOB_BOUNCE
+        a = path[i]
+        b = path[i + 1] if i < 11 else MOB_BOUNCE[0]
+        u = tick - step
+        ys = tuple(y0 + (y1 - y0) * u for y0, y1 in zip(a, b))
+        back = 1 if i in MOB_BACK_POSE2 else 0
+        pair = 1 if i >= MOB_PAIR_POSE2_FROM else 0
+        return ys, back, MOB_WINGS[i], pair
+
+    def _draw_mob(self, p, now):
+        """入魂(魂ゲージ満タン)のあいだ、下背景の手前に観客を出す。
+
+        入魂した最初の1拍で下から飛び込み、そのあとは1拍に1回跳ねる。拍は
+        入魂した時刻から数える(BPM が途中で変わっても譜面の拍で進む)。
+        フッターの上にも重なる。下背景の帯(BG_DOWN_Y 〜 画面下)の中だけに切る。"""
+        if self._mob is None:
+            return
+        t0 = self._full_t0(now)
+        if t0 is None or now < t0:
+            return
+        b_now, b_0 = self._beats_at(now), self._beats_at(t0)
+        if b_now is None or b_0 is None:
+            beats = (now - t0) * MOB_FALLBACK_BPM / 60.0
+        else:
+            beats = b_now - b_0
+        (front_y, back_y, bird_y, squid_y, bell_y), back, bird, pair = self._mob_pose(beats)
+        m = self._mob
+        p.save()
+        p.setClipRect(QRect(0, BG_DOWN_Y, SCREEN_W, BG_DOWN_H))
+        for (x, top, pm), y in ((m["back"][back], back_y), (m["bird"][bird], bird_y),
+                                (m["squid"][pair], squid_y), (m["bell"][pair], bell_y),
+                                (m["front"], front_y)):
+            blit_sprite(p, x, int(round(y)) + top, pm, self._dpr)
+        p.restore()
+
     def _dancer_cel(self, dset, mode, frame, part):
         """1体ぶんの絵 (絵, 立ち位置からの x, 足元からの y)。読めなければ None。
 
@@ -2899,6 +3001,13 @@ class _GameScreenBase:
             self._dancer_join_time = self.chart_preview.note_time(need)
         except Exception:  # noqa: BLE001
             self._dancer_join_time = None
+        # 入魂(満タン)の時刻。4体目の踊り子と同じ逆算で、割合が 1.0 の音符。
+        self._full_time = None
+        try:
+            need = -(-int(gauge_mod.GAUGE_MAX) // max(1, self._gauge.rank))
+            self._full_time = self.chart_preview.note_time(need)
+        except Exception:  # noqa: BLE001
+            self._full_time = None
         # 最初の3体が登場する時刻 = 最初の小節線(譜面時刻)。
         try:
             bars = (preview_data or {}).get("bar_times") or []
@@ -4458,6 +4567,12 @@ class _GameScreenBase:
             now, "_play_join", self._dancer_join_time,
             lambda g, hits: g.ratio(hits) >= DANCER_JOIN_RATIO)
 
+    def _full_t0(self, now):
+        """入魂(魂ゲージ満タン)に届いた時刻。演奏モードで満タンから落ちたら None。"""
+        return self._reached_t0(
+            now, "_play_full", self._full_time,
+            lambda g, hits: g.ratio(hits) >= 1.0)
+
     def _reached_t0(self, now, slot, auto_t0, reached):
         """オートなら auto_t0。演奏モードでは、叩いた結果のゲージが reached に
         なった瞬間の時刻を slot の属性に覚えて返す(届いていなければ None)。"""
@@ -4658,6 +4773,8 @@ class _GameScreenBase:
             # 踊り子はクリア背景より**手前**。流れる背景に乗らず、その場で
             # 踊る(実機のキャプチャでもそう見える)。
             self._draw_dancers(p, now, ratio)
+            # 入魂の観客は踊り子より手前、フッターの上にも重なる。
+            self._draw_mob(p, now)
             self._draw_chara(p, now)
         elif self._chara_compact:
             # 作譜モードでも、演奏モードと同じ位置・大きさでどんちゃんだけ

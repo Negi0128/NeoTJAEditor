@@ -1032,6 +1032,14 @@ for _set in (1, 2, 3):
                 "rect": None, "exact": False, "note": None,
             }
 
+# 入魂(魂ゲージ満タン)で下から出てくる観客。1枚に全部の層が 317px おきに並ぶ。
+# neotja/game_screen.py の _load_mob が切り分ける。
+SKIN_MAP["3_Mob/0.png"] = {
+    "kind": KIND_COPY,
+    "source": "TNDE-R/Graphics/5_Game/3_Mob/0.png",
+    "rect": None, "exact": False, "note": None,
+}
+
 # --- 曲の終わりの演出(9_End)。ドンダフルコンボ・フルコンボ ---------------------------
 # 旧 skin には無い追加素材(KIND_COUNTS には数えない)。neotja/end_effect.py が読む。
 _END = "TNDE-R/Graphics/5_Game/9_End/"

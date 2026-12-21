@@ -59,5 +59,28 @@ class DancerCelTest(unittest.TestCase):
                 self.assertLess(part, len(feet))
 
 
+class MobPoseTest(unittest.TestCase):
+    def _pose(self, beats):
+        return gs_mod._GameScreenBase._mob_pose(None, beats)
+
+    def test_enters_from_bottom_then_bounces_each_beat(self):
+        ys, _, _, _ = self._pose(0.0)
+        self.assertEqual(ys, (720, 720, 720, 720, 720))   # 画面の下から
+        self.assertLess(self._pose(0.4)[0][0], 500)       # 1拍目で上がる
+        # 2拍目以降は1拍ごとに同じ姿勢
+        for b in (1.0, 1.25, 1.7):
+            a, c = self._pose(b), self._pose(b + 3)
+            self.assertEqual(a[1:], c[1:])
+            for y0, y1 in zip(a[0], c[0]):
+                self.assertAlmostEqual(y0, y1, places=6)
+
+    def test_frames_stay_in_range(self):
+        for k in range(48):
+            _, back, bird, pair = self._pose(k / 12)
+            self.assertIn(back, (0, 1))
+            self.assertIn(bird, (0, 1, 2))
+            self.assertIn(pair, (0, 1))
+
+
 if __name__ == "__main__":
     unittest.main()
