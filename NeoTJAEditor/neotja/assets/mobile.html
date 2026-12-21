@@ -1135,8 +1135,6 @@ $("tMenu").onclick=()=>{stop();
        音量調整 / 拡大倍率 */
   const items=[];
   if(CO.on){
-    items.push(`<button class="btn" id="mPen">${coMine()?"編集権を返す":"編集権をもらう"}</button>`);
-    if(coMine())items.push(`<button class="btn" id="mGive">編集権を渡す</button>`);
     items.push(`<button class="btn" id="mSync">同期し直す</button>`)}
   else items.push(audioPick("mNew","新規作成"));
   items.push(audioPick("mAud","音源の再読み込み"));
@@ -1155,8 +1153,7 @@ $("tMenu").onclick=()=>{stop();
   <div class="row"><button class="btn" id="mClose">閉じる</button></div>`);
   if(CO.on){$("mLeave").onclick=()=>{closeSheet();coLeave()};
   $("mSync").onclick=()=>{closeSheet();coResync()};
-  $("mPen").onclick=()=>{closeSheet();coMine()?coPenFree():coPenReq()};
-  if($("mGive"))$("mGive").onclick=()=>coPenGive()}
+}
   else{$("mZipIn").onchange=e=>{const f=e.target.files[0];if(f)loadPackage(f)};
   $("mNew").onchange=e=>{const f=e.target.files[0];if(f)newChart(f)}}
   $("mZipOut").onclick=savePackage;
@@ -1223,7 +1220,7 @@ function openSettings(){stop();const H=hdr();if(AUD.name&&!H.WAVE)H.WAVE=AUD.nam
    ファイルに残すのは別の「ZIP を書き出す」。 */
 let txtDirty=false;
 function openText(){
-  if(coRO()){toast("いまは編集できません（編集権がありません）");return}
+  if(coRO()){toast("これはまだスマホから変えられません");return}
   stop();closeSheet();
   const ta=$("tTxt");ta.value=exportTJA();txtDirty=false;
   $("txt").hidden=false;setTimeout(()=>ta.focus(),0)}
@@ -1867,8 +1864,7 @@ function coSync(){
   const sp=CO.song||CO.songRaw;
   if(sp){const pc=sp.size?Math.min(99,Math.floor(sp.got*100/sp.size)):0;
     el.textContent=base+" / 音源 "+pc+"%";return}
-  el.textContent=base+" / "+(CO.pen?("編集: "+CO.pen):"編集者なし")
-    +(n>1?(" / "+n+"人"):"")+(coBranchy()?(" / 分岐:"+coBranchName()):"")}
+  el.textContent=base+(n>1?(" / "+n+"人"):"")+(coBranchy()?(" / 分岐:"+coBranchName()):"")}
 
 
 /* ===== 相手の居場所(利用者の指定 2026-10-23) =====
@@ -2056,8 +2052,8 @@ function coResync(){
   coSongMaybe();
   toast("同期し直しています…")}
 
-/* 自分が編集者か。 */
-function coMine(){return CO.on&&!!CO.pen&&CO.pen===CO.me}
+/* 書けるか。合作はみんな同時に書く(2026-12-22)ので、繋がっていれば書ける。 */
+function coMine(){return CO.on}
 /* いま本当に繋がっているか(繋ぎ直しの最中は false)。 */
 function coLive(){return !!CO.ws&&CO.ws.readyState===1}
 /* いま書いていいか。駄目な理由はその場で出す。 */
@@ -2223,29 +2219,11 @@ function coMeasureOp(what){
   toast({dup:"小節を複製しました",del:"小節を削除しました",
     ins:"空の小節を入れました"}[what]||"")}
 
-/* ===== 編集権 ===== */
-function coPenReq(){coSend({t:"pen_req",who:CO.me});toast("編集権をお願いしました")}
-function coPenFree(){coSend({t:"pen_free",who:CO.me});toast("編集権を返しました")}
-/* **いまの編集者なら、自分で誰かへ渡せる**(PC の「編集を任せる」と同じ)。 */
-function coPenGive(){
-  const others=(CO.roster||[]).filter(n=>n!==CO.me);
-  if(!others.length){openSheet(`<h2>編集権を渡す</h2>
-    <p class="note">ほかに部屋に居る人が居ません。</p>
-    <div class="row"><button class="btn pri" id="gX">閉じる</button></div>`);
-    $("gX").onclick=closeSheet;return}
-  openSheet(`<h2>編集権を渡す</h2><div class="menu">${
-    others.map((n,i)=>`<button class="btn" data-i="${i}">${esc(n)}</button>`).join("")}</div>
-  <div class="row"><button class="btn" id="gX">やめる</button></div>`);
-  document.querySelectorAll("#card .menu .btn").forEach(b=>b.onclick=()=>{
-    const to=others[+b.dataset.i];closeSheet();
-    coSend({t:"pen_give",from:CO.me,to});toast(to+" に渡しました")});
-  $("gX").onclick=closeSheet}
-
 /* 部屋を出る。**端末に置いてある自分の譜面へ戻す** — 預かっていた本文を
    そのまま残すと、どちらを触っているのか分からなくなるため。 */
 function coLeave(why){
   const was=CO.on;
-  CO.on=false;CO.pen="";CO.text="";CO.course="";CO.roster=[];CO.peers={};
+  CO.on=false;CO.text="";CO.course="";CO.roster=[];CO.peers={};
   CO.song=null;CO.songAsked="";CO.branch=null;coHereWas="";coPlayApply=false;
   CO.songRaw=null;if(CO.rawWait){const rw=CO.rawWait;CO.rawWait=null;
   if(rw.tm)clearTimeout(rw.tm);rw.done(null)}
@@ -2269,13 +2247,12 @@ function coMsg(raw){
   let m;try{m=JSON.parse(raw)}catch(e){return}
   const t=m&&m.t;
   if(t==="full"){CO.text=String(m.text==null?"":m.text);CO.rev=+m.rev||0;
-    CO.pen=String(m.pen||"");if(m.course)CO.course=courseKeyOf(m.course);
+    if(m.course)CO.course=courseKeyOf(m.course);
     if(m.branch!==undefined)CO.branch=m.branch||null;coApply();return}
   if(t==="patch"){
     const p=Math.max(0,+m.pos||0),rm=Math.max(0,+m.rm||0),ins=String(m.ins==null?"":m.ins);
     CO.text=CO.text.slice(0,p)+ins+CO.text.slice(p+rm);
     CO.rev=(m.rev==null?CO.rev+1:+m.rev);coApply();return}
-  if(t==="pen"){CO.pen=String(m.who||"");coSync();return}
   if(t==="who"){CO.roster=(m.list||[]).map(String);coPeerPrune();coSync();draw();return}
   if(t==="you"){
     // ホストが名前を付け直した(同じ名前の人が居た)。
@@ -2374,7 +2351,7 @@ function coConnect(){
   ws.onclose=()=>{clearTimeout(giveUp);CO.ws=null;
     if(CO.on){
       // **部屋から出たことにはしない。** 譜面は出したまま、書けなくする。
-      CO.pen="";coSync();draw();coRetry()}};
+      coSync();draw();coRetry()}};
   ws.onerror=()=>{}}
 
 /* 単独で使う口(?solo)。合作へ繋ぎに行かない。ルームの画面が配る URL に

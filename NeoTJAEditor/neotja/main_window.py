@@ -4219,18 +4219,7 @@ class MainWindow(QMainWindow):
         戻り値は run_op の結果 dict(画面の暫定表示に使う)か None。
         長い音符・範囲の操作は見た目を先回りで作れないので、その場で解析し
         直す(1音ずつの打ち込みではないので、同期の解析でも引っかからない)。"""
-        # 合作でペンを持っていない間は書かせない。手元だけ変わって誰にも
-        # 配られないと、そこから本文が分岐する(文字の編集は setReadOnly で
-        # 止まるが、作譜ペインの打ち込みはこちらを通るので別に止める)。
         cs = self._collab
-        # 相手に代わって書いているあいだ(_collab_relaying)は通す。スマホから
-        # 届いた打ち込みを書いているので、持ち主はこちらではない。
-        if (cs is not None and cs.is_on() and not cs.holds_pen()
-                and not self._collab_relaying):
-            self.statusBar().showMessage(
-                "合作: いまはプレビューモードです"
-                "(編集するにはメニューの「編集モードに切り替え」)", 4000)
-            return None
         if op.get("kind") == "peek_move_items":
             done, res = self._peek_move_again(op, course_key)
             if done:
@@ -5160,20 +5149,13 @@ class MainWindow(QMainWindow):
         cs.read_course = self._collab_course_key
         cs.read_branch = self._collab_branch_now
         cs.fullTextReceived.connect(self._collab_take_full)
-        cs.patchReceived.connect(self._collab_take_patch)
-        cs.penChanged.connect(self._collab_pen_changed)
-        cs.penRequested.connect(self._collab_pen_requested)
         cs.opReceived.connect(self._collab_take_op)
         cs.presenceReceived.connect(self._collab_take_presence)
         cs.songProgress.connect(self._collab_song_progress)
         cs.songReceived.connect(self._collab_song_arrived)
-        cs.playbackReceived.connect(self._collab_take_playback)
         cs.opsReceived.connect(self._collab_take_ops)
         cs.locksChanged.connect(self._collab_lock_check)
         self.editor.cursorPositionChanged.connect(self._collab_lock_check)
-        # 編集者の再生/一時停止を配る。
-        self.preview_dock.audio.playingChanged.connect(
-            self._collab_send_playback)
         # 自分の居場所を流す。文字のカーソルと作譜ペインのカーソル、どちらが
         # 動いても同じ所へ集める。
         self.editor.cursorPositionChanged.connect(self._collab_queue_here)
@@ -5214,7 +5196,7 @@ class MainWindow(QMainWindow):
         # 次からの初期値にする。
         self.config_data["collab_name"] = name
         settings_mod.save_settings(self.config_data)
-        return (name, dlg.code(), dlg.edit_mode())
+        return (name, dlg.code())
 
     def _collab_default_name(self):
         """名前の欄に最初から入れておくもの。"""
@@ -5291,7 +5273,7 @@ class MainWindow(QMainWindow):
             return
         cs = self.collab()
         cs.name = got[0]
-        code = cs.start_host(mode=got[2] or "pen")
+        code = cs.start_host()
         if not code:
             return
         # 合作フォルダへ写した音源を、入ってきた人へ送れるようにする。
@@ -5358,107 +5340,6 @@ class MainWindow(QMainWindow):
         cs.song = self._collab_song_tag()
         cs.join(code)
         self._collab_update_title()
-
-    def collab_take_edit(self):
-        """自分が編集モードになる。
-
-        誰も編集していなければそのまま切り替わる。ほかの人が編集中のときは
-        その人に代われるか尋ねる(断られたらプレビューのまま)。"""
-        cs = self.collab()
-        if not cs.is_on():
-            self.statusBar().showMessage(
-                "合作: ルームに入っていません", 4000)
-            self._collab_sync_menu()
-            return
-        if cs.holds_pen():
-            self.statusBar().showMessage("合作: もう編集モードです", 3000)
-            return
-        cs.request_pen()
-        if not cs.holds_pen():
-            self.statusBar().showMessage(
-                "合作: %s へ編集権を要求しました" % (cs.pen or "編集者"), 4000)
-        self._collab_sync_menu()
-
-    def collab_leave_edit(self):
-        """プレビューモードへ下りる。誰も編集していない状態になる。"""
-        cs = self.collab()
-        if not cs.is_on():
-            self._collab_sync_menu()
-            return
-        if not cs.holds_pen():
-            self.statusBar().showMessage("合作: もうプレビューモードです", 3000)
-            return
-        cs.release_pen()
-        self._collab_sync_menu()
-
-    def _collab_sync_menu(self):
-        """メニューの印と押せる/押せないを、いまの様子に合わせる。"""
-        if getattr(self, "_menu_collab", None) is None:
-            # メニューを置いていない(2026-11-12 以降)。帯も無い。
-            return
-        cs = self._collab
-        on = cs is not None and cs.is_on()
-        editing = on and cs.holds_pen()
-        for act, want in ((self._act_collab_edit, editing),
-                          (self._act_collab_view, on and not editing)):
-            act.setEnabled(on)
-            act.setChecked(bool(want))
-        # 渡せるのは**いまの編集者**(ホストに限らない / 利用者の指定
-        # 2026-10-17)。相手が居なければ渡す先が無い。
-        self._act_collab_hand.setEnabled(
-            on and cs.holds_pen() and bool(cs.peer_names()))
-        # 画面の上のボタンも同じ状態にする。合作していなければ出さない。
-        pd = getattr(self, "preview_dock", None)
-        bar = getattr(pd, "collab_bar", None) if pd else None
-        if bar is not None:
-            bar.setVisible(bool(on))
-            if on:
-                bar.raise_()
-                pd.btn_collab_pen.setEnabled(
-                    cs.holds_pen() and bool(cs.peer_names()))
-                pd.btn_collab_follow.setEnabled(not cs.holds_pen())
-                # 誰が編集権を持っているかを常に出す。
-                who = cs.pen or ""
-                pd.lbl_collab_who.setText(
-                    "編集モード: %s" % ("あなた" if cs.holds_pen()
-                                        else (who or "なし")))
-                if pd.btn_collab_follow.isChecked() != self.collab_follow:
-                    pd.btn_collab_follow.blockSignals(True)
-                    pd.btn_collab_follow.setChecked(self.collab_follow)
-                    pd.btn_collab_follow.blockSignals(False)
-
-    def _collab_give_menu(self, anchor=None):
-        """画面の「編集を渡す」。相手が1人ならそのまま、複数なら選ぶ。"""
-        cs = self._collab
-        if cs is None or not cs.is_on() or not cs.holds_pen():
-            return
-        others = [w for w in cs.everyone() if w != cs.name]
-        if not others:
-            self.statusBar().showMessage("合作: 委譲先が居ません", 4000)
-            return
-        if len(others) == 1:
-            cs.give_pen_to(others[0])
-            return
-        from PySide6.QtWidgets import QMenu
-        menu = QMenu(self)
-        for who in others:
-            menu.addAction(who, lambda w=who: cs.give_pen_to(w))
-        if anchor is not None:
-            menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
-        else:
-            menu.exec()
-
-    def _collab_fill_hand_menu(self):
-        """「編集を任せる」の中身を、いま居る人で作り直す。"""
-        menu = self._act_collab_hand
-        menu.clear()
-        cs = self._collab
-        if cs is None or not cs.is_on() or not cs.holds_pen():
-            return
-        for who in cs.everyone():
-            if who == cs.name:
-                continue              # いま自分が持っている
-            menu.addAction(who, lambda w=who: cs.give_pen_to(w))
 
     def _collab_check_file(self, path):
         """合作中によその譜面を開いたら、巻き込まないように退室する。
@@ -5535,75 +5416,7 @@ class MainWindow(QMainWindow):
         # **道筋は最初から決まっている。** 素通りさせずに読み直させる。
         self.preview_dock.reload_wave()
 
-    # ---- 再生の同期と、編集者への追従 ----
-    #: 受け取った再生指示を当てている最中か(送り返さないための札)。
-    _collab_playing_apply = False
-    #: 編集者の見ている所へ付いていくか(利用者の指定 2026-10-17: 既定で入)。
-    collab_follow = True
-
-    def _collab_send_playback(self, playing):
-        """自分が再生/一時停止した。編集者なら相手にも同じことをさせる。"""
-        cs = self._collab
-        if cs is None or not cs.is_on() or self._collab_playing_apply:
-            return
-        try:
-            at = self.preview_dock.audio.position() / 1000.0
-        except Exception:  # noqa: BLE001
-            at = 0.0
-        cs.send_playback(at, bool(playing))
-
-    def _collab_take_playback(self, seconds, playing):
-        """編集者が再生/一時停止した。同じ所から同じ状態にする。"""
-        cs = self._collab
-        if cs is None or not cs.is_on() or cs.holds_pen():
-            return
-        pd = self.preview_dock
-        self._collab_playing_apply = True
-        try:
-            pd.seek_to_seconds(max(0.0, float(seconds)), play=False)
-            # **いまの状態と見比べて切り替えない。** 音を鳴らし始める
-            # のは非同期なので、押した直後の is_playing() はまだ嘘を
-            # つく。見比べて切り替えると取りこぼし、相手が止めたのに
-            # こちらだけ鳴り続ける(2026-10-17 の試験で実際に起きた)。
-            # 言われたとおりに「鳴らす/止める」と言う。
-            if playing:
-                pd.audio.play()
-            else:
-                pd.audio.pause()
-        except Exception:  # noqa: BLE001
-            pass
-        finally:
-            self._collab_playing_apply = False
-
-    def collab_jump_to_editor(self):
-        """編集者が見ている所へ飛ぶ(1回だけ)。"""
-        cs = self._collab
-        if cs is None or not cs.is_on():
-            return
-        t = None
-        for who, (_pos, ct, _when) in (cs.peers_here() or {}).items():
-            if who == cs.pen and ct is not None:
-                t = ct
-                break
-        if t is None:
-            self.statusBar().showMessage(
-                "合作: 編集者の視点がまだ届いていません", 4000)
-            return
-        self.preview_dock.seek_to_seconds(max(0.0, float(t)))
-
-    def collab_set_follow(self, on):
-        """編集者に付いていくかどうか。"""
-        self.collab_follow = bool(on)
-        act = getattr(self, "_act_collab_follow", None)
-        if act is not None and act.isChecked() != self.collab_follow:
-            act.setChecked(self.collab_follow)
-        self.statusBar().showMessage(
-            "合作: 視点追従 %s" % ("有効" if on else "無効"),
-            4000)
-        if on:
-            self.collab_jump_to_editor()
-
-    # ---- 相手の居場所(「ここ見て」が通じるようにするための飾り) ----
+    # ---- 相手の居場所 ----
     #: 居場所を流す間合い(ms)。カーソルは1秒に何十回も動くので間引く。
     COLLAB_HERE_MS = 80
     _collab_here_timer = None
@@ -5686,15 +5499,6 @@ class MainWindow(QMainWindow):
         if not who:
             return
         self._collab_paint_peers()
-        # 追従中なら、編集者の見ている所へ付いていく。再生中は
-        # 曲が進んでいるので邪魔しない(再生の同期で揃っている)。
-        cs = self._collab
-        if (self.collab_follow and cs is not None and who == cs.pen
-                and chart_t >= 0.0 and not cs.holds_pen()
-                and not self.preview_dock.audio.is_playing()):
-            # **鳴らさない。** 付いていくのは見る所だけ。
-            self.preview_dock.seek_to_seconds(max(0.0, float(chart_t)),
-                                              play=False)
 
     def _collab_paint_peers(self):
         """覚えている居場所を、画面へ置き直す。"""
@@ -5747,13 +5551,9 @@ class MainWindow(QMainWindow):
         if cs is None or not cs.is_on() or self._collab_applying:
             return
         # **書いていいのは編集モードの人だけ。** 読むだけの側でも、ファイルを
-        # 開く・貰った譜面を保存して開くといった操作で本文は入れ替わる。それを
-        # そのまま流すと、相手の譜面がこちらの都合で丸ごと書き換わってしまう
-        # (試験で実際にホストの本文が空になった 2026-10-16)。
-        # ただし**相手に代わって書いているあいだ**は配る。スマホから届いた
-        # 打ち込みをこちらが書いているので、持ち主はこちらではない。
-        if not cs.holds_pen() and not self._collab_relaying:
-            return
+        # 開く・貰った譜面を保存して開くといった操作で本文は入れ替わる。合作中に
+        # 合作フォルダの外を開くと退室する(_collab_check_file)ので、ここへは
+        # 来ない。
         ins = ""
         if added:
             doc = self.editor.document()
@@ -5822,7 +5622,7 @@ class MainWindow(QMainWindow):
         if cs is None or not cs.is_free():
             if self._collab_lock_who:
                 self._collab_lock_who = ""
-                self.editor.setReadOnly(cs is not None and not cs.holds_pen())
+                self.editor.setReadOnly(False)
             return
         from neotja.text_pos import from_qt
         text = self.editor.toPlainText()
@@ -5862,12 +5662,7 @@ class MainWindow(QMainWindow):
         cs = self._collab
         if cs is None or cs.role != "host":
             return
-        # **編集者だけ。** 誰でも書けると、読むだけのつもりの人の誤爆で
-        # 相手の譜面が動く。
-        if not who or who != cs.pen:
-            self.statusBar().showMessage(
-                "合作: %s は編集モードではないので打ち込みを見送りました" % (who or "?"),
-                4000)
+        if not who:
             return
         if not self._collab_op_fits(op):
             return
@@ -5972,23 +5767,6 @@ class MainWindow(QMainWindow):
             return
         self._measure_op(what, pos=spans[m][0])
 
-    def _collab_take_patch(self, pos, removed, ins, _rev):
-        """相手の差し替えを当てる。送り返さないよう札を立てる。"""
-        doc = self.editor.document()
-        pos = max(0, min(int(pos), doc.characterCount() - 1))
-        self._collab_applying = True
-        try:
-            c = QTextCursor(doc)
-            c.beginEditBlock()
-            c.setPosition(pos)
-            c.setPosition(min(pos + int(removed), doc.characterCount() - 1),
-                          QTextCursor.KeepAnchor)
-            c.insertText(ins)
-            c.endEditBlock()
-        finally:
-            self._collab_applying = False
-        self.setWindowModified(True)
-
     def _collab_take_full(self, text, _rev):
         """本文を丸ごと貰った(入った直後・ずれを直すとき)。
 
@@ -6049,47 +5827,15 @@ class MainWindow(QMainWindow):
         self._collab_need_song()
         return True
 
-    def _collab_pen_changed(self, who):
-        """ペンの持ち主が変わった。持っていない間は書けなくする。
-
-        **読むだけにしないと分岐する。** 持っていない側が手元で打つと、
-        その変更は誰にも配られないまま自分の本文だけ変わってしまう。"""
-        cs = self._collab
-        mine = (cs is None) or cs.holds_pen()
-        self.editor.setReadOnly(not mine)
-        self._collab_update_title()
-        if cs is not None and cs.is_on():
-            self.statusBar().showMessage(
-                "合作: 編集モードは %s" % (who or "だれも居ません")
-                + ("(あなたです)" if mine else "(あなたはプレビュー)"), 6000)
-
-    def _collab_pen_requested(self, who):
-        cs = self._collab
-        if cs is None or cs.role != "host":
-            return
-        if QMessageBox.question(
-                self, "合作",
-                "%s から編集権の要求があります。委譲しますか?\n"
-                "(はい を選ぶと、あなたはプレビューモードへ移ります)" % who,
-                QMessageBox.Yes | QMessageBox.No) == QMessageBox.Yes:
-            cs.grant_pen(who)
-
     def _collab_update_title(self):
         """窓の肩書きに合作の様子を出す。"""
         cs = self._collab
         if cs is None or not cs.is_on():
             self._collab_tag = ""
         else:
-            if cs.holds_pen():
-                mode = "編集モード"
-            elif cs.pen:
-                mode = "プレビュー / 編集は %s" % cs.pen
-            else:
-                mode = "プレビュー / だれも編集していません"
-            self._collab_tag = "  [合作 %s / %s]" % (
-                "ルーム主" if cs.role == "host" else "参加", mode)
+            self._collab_tag = "  [合作 %s / %d人]" % (
+                "ルーム主" if cs.role == "host" else "参加", len(cs.everyone()))
         self._refresh_title()
-        self._collab_sync_menu()
 
     def open_tja_tidy(self):
         """「TJA校正」。作譜モードが残していく散らかりを片づける。

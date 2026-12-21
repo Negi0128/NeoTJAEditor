@@ -39,7 +39,7 @@ class FreeEditTest(unittest.TestCase):
             open_test_chart(host, root, body="1000,\n2000,\n3000,\n4000,")
             hs = host.collab()
             hs.name = "ホスト"
-            code = hs.start_host(port=0, mode="free")
+            code = hs.start_host(port=0)
             self.assertTrue(code)
             guest = MainWindow(QApplication.instance())
             try:
@@ -48,8 +48,7 @@ class FreeEditTest(unittest.TestCase):
                 gs.join(code)
                 self.assertTrue(_wait(lambda: guest.editor.toPlainText()
                                       == host.editor.toPlainText()))
-                self.assertEqual(gs.mode, "free")
-                self.assertTrue(gs.holds_pen())
+                self.assertTrue(gs.is_free())
                 # 2人が同時に、別々の小節へ書く(相手の分が届く前に)。
                 _type_at(host, "1000,", "#SCROLL 2\n")
                 _type_at(guest, "3000,", "#GOGOSTART\n")

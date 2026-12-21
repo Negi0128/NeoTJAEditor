@@ -206,15 +206,9 @@ class CollabSession(QObject):
     stateChanged = Signal()
     #: 本文を丸ごと受け取った(入った直後・ずれを直すとき)。(本文, rev)
     fullTextReceived = Signal(str, int)
-    #: 差し替えを受け取った。(位置, 消す数, 入れる文字, rev)
-    patchReceived = Signal(int, int, str, int)
     #: 相手の居場所が動いた。(名前, 文字の位置, 譜面時刻)
     #: 譜面時刻は作譜ペインを見ていないとき -1。
     presenceReceived = Signal(str, int, float)
-    #: ペンの持ち主が変わった。(名前)
-    penChanged = Signal(str)
-    #: 誰かがペンを欲しがっている。(名前)
-    penRequested = Signal(str)
     #: 「ここに こう打って」が届いた。(名前, 中身)
     #:
     #: **本文ではなく やりたいこと を受け取る口**(利用者の指定 2026-10-22)。
@@ -232,8 +226,6 @@ class CollabSession(QObject):
     songProgress = Signal(int, int, bool)
     #: 音源を受け取り終えた。(保存した道筋)
     songReceived = Signal(str)
-    #: 編集者が再生/一時停止した。(譜面時刻, 再生中か)
-    playbackReceived = Signal(float, bool)
     #: 同時に書く: 他人の書き換えが届いた。手元に当てる操作の並び。
     opsReceived = Signal(list)
     #: 同時に書く: 小節の保護が変わった。
@@ -257,8 +249,6 @@ class CollabSession(QObject):
         self._port = 0
         #: 本文の通し番号。本文を変えた人が1つ増やす。
         self.rev = 0
-        #: ペンの持ち主の名前。
-        self.pen = ""
         #: ずれを見張る札。
         self._sum_timer = QTimer(self)
         self._sum_timer.setInterval(int(SUM_EVERY_SEC * 1000))
@@ -286,8 +276,9 @@ class CollabSession(QObject):
         self._recv = None
         #: ゲスト: 譜面が欲しがっている音源の名前。
         self._want_song = ""
-        #: 書き方。"pen"(1人ずつ交代)か "free"(同時に書く)。決めるのはホスト。
-        self.mode = "pen"
+        #: 書き方。みんな同時に書く(利用者の指定 2026-12-22: 1人ずつ交代は
+        #: 無くした)。スマホのページへ知らせるために名前だけ残す。
+        self.mode = "free"
         #: 同時に書くときの順番係(ホスト)/ 返事待ちの管理(ゲスト)。
         self._ot_server = None
         self._ot_client = None
@@ -302,12 +293,9 @@ class CollabSession(QObject):
     def is_on(self) -> bool:
         return self.role != "off"
 
-    def holds_pen(self) -> bool:
-        """自分がいま書いていいか。合作していないとき・同時に書くときはいい。"""
-        return (not self.is_on()) or self.mode == "free" or (self.pen == self.name)
-
     def is_free(self) -> bool:
-        return self.is_on() and self.mode == "free"
+        """同時に書く合作の最中か(合作は今これだけ)。"""
+        return self.is_on()
 
     def peer_names(self):
         if self.role == "host":
@@ -341,11 +329,9 @@ class CollabSession(QObject):
             return
         self._send({"t": "who", "list": self.everyone()})
 
-    def start_host(self, port=DEFAULT_PORT, mode="pen"):
-        """待ち受ける。開けたら合言葉を返す。駄目なら None。
-        mode: "pen"(1人ずつ交代)か "free"(みんな同時に書く)。"""
+    def start_host(self, port=DEFAULT_PORT):
+        """待ち受ける。開けたら合言葉を返す。駄目なら None。"""
         self.stop()
-        self.mode = "free" if mode == "free" else "pen"
         # **口は1つ。** 待ち受けるのは下の FrontDoor で、WebSocket の握手が
         # 来たぶんだけこちらの QWebSocketServer へ渡ってくる(こちらは listen
         # しない)。残りはスマホ用のページを配る口になる。握手が済めば今までと
@@ -364,10 +350,8 @@ class CollabSession(QObject):
         self._door = door
         self._port = door.serverPort()
         self.role = "host"
-        self.pen = self.name          # 始めた人が最初に持つ
         self._sum_timer.start()
         self.stateChanged.emit()
-        self.penChanged.emit(self.pen)
         return self.code()
 
     def port(self):
@@ -407,7 +391,6 @@ class CollabSession(QObject):
         self._join_url = url
         self._join_left = JOIN_TRIES
         self.role = "guest"
-        self.pen = ""                 # ホストが教えてくれるまで持っていない
         self.notice.emit("合作: %s へ繋いでいます…" % shown)
         sock.open(QUrl(url))
         self.stateChanged.emit()
@@ -476,11 +459,9 @@ class CollabSession(QObject):
         self._lock_sent.clear()
         was = self.role
         self.role = "off"
-        self.pen = ""
-        self.mode = "pen"
+
         if was != "off":
             self.stateChanged.emit()
-            self.penChanged.emit(self.pen)
 
     # ------------------------------------------------------------------
     # 送る
@@ -498,16 +479,10 @@ class CollabSession(QObject):
     def send_patch(self, pos, removed, inserted):
         """自分が本文を変えた。みんなへ配る。
 
-        ペンを持っている人しか本文を変えないので、ここで番号を増やして
-        よい(同じ番号が2人から出ることがない)。"""
+        順番はホストが決める(_free_local)。"""
         if not self.is_on():
             return
-        if self.mode == "free":
-            self._free_local(int(pos), int(removed), inserted)
-            return
-        self.rev += 1
-        self._send({"t": "patch", "pos": int(pos), "rm": int(removed),
-                    "ins": inserted, "rev": self.rev})
+        self._free_local(int(pos), int(removed), inserted)
 
     # ------------------------------------------------------------------
     # 同時に書く(mode == "free")。順番はホストが決める(collab_ot)。
@@ -646,74 +621,9 @@ class CollabSession(QObject):
         """相手の居場所 {名前: (文字の位置, 譜面時刻 or None, 届いた時刻)}。"""
         return dict(self._here)
 
-    def send_playback(self, seconds, playing):
-        """編集者が再生/一時停止した。みんなへ配る。
-
-        **編集者だけが配る。** 全員が配ると、受けた側がまた配り返して
-        永遠に止まらなくなる(利用者の指定 2026-10-17: 編集者の
-        再生/一時停止に合わせたい)。"""
-        if self.mode == "free":
-            return                      # 同時に書くときの再生は各自(合わせ方は別に選ぶ)
-        if self.is_on() and self.holds_pen():
-            self._send({"t": "play", "at": float(seconds),
-                        "on": bool(playing)})
-
-    def request_pen(self):
-        """「自分が編集モードになりたい」と言う。
-
-        **誰も編集していなければ、断りなく自分のものになる。** 交代しながら
-        書く使い方なので、相手がプレビューに下りているのに許可を待たされる
-        のはただの邪魔(利用者の指定 2026-10-16)。誰かが編集中のときだけ、
-        その人に代われるか尋ねる。"""
-        if not self.is_on() or self.holds_pen():
-            return
-        if self.role == "host":
-            if not self.pen:
-                self.grant_pen(self.name)
-            else:
-                self.penRequested.emit(self.name)
-        else:
-            self._send({"t": "pen_req", "who": self.name})
-
-    def give_pen_to(self, who):
-        """**いまの編集者が**、誰かへ編集を渡す。
-
-        ホストなら自分で決める。ゲストならホストへ頼む(決めるのは
-        いつもホスト1人という形は崩さない)。"""
-        if not self.is_on() or not self.holds_pen():
-            return
-        who = str(who or "")
-        if self.role == "host":
-            self.grant_pen(who)
-        else:
-            self._send({"t": "pen_give", "from": self.name, "to": who})
-
     def everyone(self):
         """いま部屋に居る人の名前(自分を含む)。"""
         return [self.name] + self.peer_names()
-
-    def release_pen(self):
-        """編集をやめてプレビューへ下りる。誰も編集していない状態になる。"""
-        if not self.is_on() or not self.holds_pen():
-            return
-        if self.role == "host":
-            self.grant_pen("")
-        else:
-            self._send({"t": "pen_free", "who": self.name})
-
-    def grant_pen(self, who):
-        """ペンの持ち主を決める。**ホストだけが決められる。**
-
-        誰が持っているかを1箇所で決めないと、2人が同時に「自分が持って
-        いる」と思い込んで本文が分岐する。"""
-        if self.role != "host":
-            return
-        who = str(who or "")        # "" は「誰も編集していない」
-        if who and who != self.name and who not in self._peers.values():
-            return
-        self.pen = who
-        self._send({"t": "pen", "who": who})
-        self.penChanged.emit(who)
 
     # ------------------------------------------------------------------
     # 音源の受け渡し
@@ -846,13 +756,12 @@ class CollabSession(QObject):
             text = self.read_text()
         except Exception:  # noqa: BLE001
             return
-        if self.mode == "free":
-            srv = self._ot_server
-            if srv is not None and srv.text != text:
-                # 順番係の本文と画面がずれた。画面を正として配り直す。
-                self.notice.emit("合作: ずれを見つけたので全員へ配り直します")
-                self.send_full(text)
-                return
+        srv = self._ot_server
+        if srv is not None and srv.text != text:
+            # 順番係の本文と画面がずれた。画面を正として配り直す。
+            self.notice.emit("合作: ずれを見つけたので全員へ配り直します")
+            self.send_full(text)
+            return
         self._send({"t": "sum", "rev": self.rev, "hash": text_hash(text)})
 
     def _course_now(self):
@@ -885,13 +794,13 @@ class CollabSession(QObject):
 
     def send_full(self, text, to=None):
         """本文を丸ごと送る(入った直後・ずれを直すとき)。"""
-        if self.role == "host" and self.mode == "free":
+        if self.role == "host":
             from . import collab_ot as O
             if self._ot_server is None or self._ot_server.text != text:
                 # 渡す本文から数え直す(古い番号のぶんは合わせられない)。
                 self._ot_server = O.Server(text)
                 self._ot_server.rev = self.rev
-        msg = {"t": "full", "text": text, "rev": self.rev, "pen": self.pen,
+        msg = {"t": "full", "text": text, "rev": self.rev,
                "song": self.song, "course": self._course_now(),
                "mode": self.mode}
         br = self._branch_now()
@@ -951,26 +860,19 @@ class CollabSession(QObject):
         sock.deleteLater()
         if name:
             self.notice.emit("合作: %s が抜けました" % name)
-        if self.pen and self.pen not in self.peer_names() + [self.name]:
-            # 編集していた人が居なくなった。空ける(勝手にこちらが編集モードへ
-            # 切り替わると驚くので、取りに行くのは人の操作に任せる)。
-            self.grant_pen("")
-            self.notice.emit("合作: 編集権は空いています"
-                             "(メニューの「編集モードに切り替え」で取得できます)")
         self._broadcast_who()
         self.stateChanged.emit()
 
     def _on_guest_closed(self):
         self.notice.emit("合作: ホストとの繋がりが切れました")
         self.role = "off"
-        self.pen = ""
         self._sock = None
+        self._ot_client = None
         self.stateChanged.emit()
-        self.penChanged.emit(self.pen)
 
     def _on_ops(self, sock, msg):
         ops = msg.get("ops")
-        if not isinstance(ops, list) or self.mode != "free":
+        if not isinstance(ops, list):
             return
         if self.role == "host":
             srv = self._ot_server
@@ -1023,8 +925,6 @@ class CollabSession(QObject):
             self.notice.emit("合作: %s が入りました" % self._peers[sock])
             if self.read_text is not None:
                 self.send_full(self.read_text(), to=sock)
-            # いま誰が持っているかも教える。
-            sock.sendTextMessage(encode({"t": "pen", "who": self.pen}))
             # もう分かっている人の居場所も渡す。これが無いと、**後から
             # 入った人からは誰も見えない**(居場所はカーソルが動いた人しか
             # 流さないので、全員がじっとしていると永久に届かない)。
@@ -1063,13 +963,9 @@ class CollabSession(QObject):
             return
         if t == "full":
             self.rev = int(msg.get("rev") or 0)
-            self.pen = str(msg.get("pen") or "")
-            self.mode = "free" if msg.get("mode") == "free" else "pen"
-            if self.mode == "free":
-                from . import collab_ot as O
-                self._ot_client = O.Client(str(msg.get("text") or ""), self.rev)
+            from . import collab_ot as O
+            self._ot_client = O.Client(str(msg.get("text") or ""), self.rev)
             self.fullTextReceived.emit(str(msg.get("text") or ""), self.rev)
-            self.penChanged.emit(self.pen)
             return
         if t == "ops":
             self._on_ops(sock, msg)
@@ -1085,16 +981,8 @@ class CollabSession(QObject):
             if self.role == "host":
                 self._send(msg, skip=sock)
             return
-        if t == "patch" and self.mode == "free":
-            return                      # 同時に書くときは ops を使う(patch はスマホ用)
         if t == "patch":
-            self.rev = int(msg.get("rev") or (self.rev + 1))
-            self.patchReceived.emit(int(msg.get("pos") or 0),
-                                    int(msg.get("rm") or 0),
-                                    str(msg.get("ins") or ""), self.rev)
-            if self.role == "host":
-                self._send(msg, skip=sock)      # ほかのゲストへも配る
-            return
+            return                      # PC どうしは ops を使う(patch はスマホ用)
         if t == "here":
             who = str(msg.get("who") or "")
             if who and who != self.name:
@@ -1108,43 +996,10 @@ class CollabSession(QObject):
             if self.role == "host":
                 self._send(msg, skip=sock)   # ほかのゲストへも配る
             return
-        if t == "play":
-            self.playbackReceived.emit(float(msg.get("at") or 0.0),
-                                       bool(msg.get("on")))
-            if self.role == "host":
-                self._send(msg, skip=sock)
-            return
         if t == "op":
             # 書くのはホストだけ。ゲストは結果の patch を待つ。
             if self.role == "host":
                 self.opReceived.emit(str(msg.get("who") or ""), dict(msg))
-            return
-        if t == "pen_give":
-            # **いまの編集者からの受け渡し。** ホストでなくても
-            # 自分の番を人に譲れるようにする(利用者の指定
-            # 2026-10-17)。決めるのはホストのままなので、ホストが
-            # 受けて配り直す — 2人が同時に「自分が編集者」と
-            # 思い込む形は作らない。
-            if self.role == "host":
-                who_from = str(msg.get("from") or "")
-                if who_from == self.pen:
-                    self.grant_pen(str(msg.get("to") or ""))
-            return
-        if t == "pen_req" and self.role == "host":
-            who = str(msg.get("who") or "")
-            if not self.pen:
-                self.grant_pen(who)     # 空いているなら断りなく渡す
-            else:
-                self.penRequested.emit(who)
-            return
-        if t == "pen_free" and self.role == "host":
-            # ゲストが自分からプレビューへ下りた。
-            if self.pen == str(msg.get("who") or ""):
-                self.grant_pen("")
-            return
-        if t == "pen":
-            self.pen = str(msg.get("who") or "")
-            self.penChanged.emit(self.pen)
             return
         if t == "song_begin" and self.role == "guest":
             self._abort_recv()
@@ -1186,7 +1041,7 @@ class CollabSession(QObject):
                 return
             want = str(msg.get("hash") or "")
             cl = self._ot_client
-            if self.mode == "free" and cl is not None and (
+            if cl is not None and (
                     cl.outstanding or cl.buffer
                     or int(msg.get("rev") or -1) != cl.rev):
                 return                  # まだ届いていないぶんがある(比べられない)

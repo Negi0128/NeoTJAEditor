@@ -53,20 +53,13 @@ class CollabEnterDialog(QDialog):
         warn.setStyleSheet("color:#8a94a6;")
         lay.addWidget(warn)
         lay.addWidget(QLabel(
-            "この名前が相手の画面に出ます（カーソルの名札・編集モードの持ち主）。"))
+            "この名前が相手の画面に出ます（カーソルの名札）。"))
         form = QFormLayout()
         self.ed_name = QLineEdit(str(default_name or ""))
         # 幅で切るので、Qt の「文字数」の上限は使えない。
         self.ed_name.textChanged.connect(self._clip)
         self.ed_name.setPlaceholderText("例: ねぎ")
         form.addRow("あなたの名前:", self.ed_name)
-        self.cb_edit = None
-        if self._mode == "create":
-            from PySide6.QtWidgets import QComboBox
-            self.cb_edit = QComboBox()
-            self.cb_edit.addItem("みんな同時に書く", "free")
-            self.cb_edit.addItem("1人ずつ交代して書く", "pen")
-            form.addRow("書き方:", self.cb_edit)
         self.ed_code = None
         if self._mode == "join":
             self.ed_code = QLineEdit()
@@ -89,10 +82,6 @@ class CollabEnterDialog(QDialog):
 
     def name(self):
         return self.ed_name.text().strip()
-
-    def edit_mode(self):
-        """"free"(同時に書く)か "pen"(交代)。入室側は "" 。"""
-        return self.cb_edit.currentData() if self.cb_edit is not None else ""
 
     def code(self):
         return self.ed_code.text().strip() if self.ed_code else ""
