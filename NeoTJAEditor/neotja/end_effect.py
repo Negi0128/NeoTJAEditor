@@ -16,8 +16,8 @@ from bisect import bisect_right
 
 from collections import deque
 
-from PySide6.QtCore import QPointF, QRectF
-from PySide6.QtGui import QImage, QPainter, QPixmap
+from PySide6.QtCore import QPointF, QRect, QRectF
+from PySide6.QtGui import QImage, QPainter, QPixmap, QRegion
 
 #: 演出の中心(レーンの横の真ん中)。BackGold.png の不透明な所 x=331..1280 の中央。
 CENTER_X = 805.5
@@ -95,6 +95,10 @@ FAILED_X, FAILED_Y = CENTER_X - 300, 145
 #: Loop の1段がコマのどこに重なるか(26コマ目と文字が1画素も違わずに重なる位置)。
 FAILED_LOOP_DX, FAILED_LOOP_Y, FAILED_LOOP_H = -3, 47, 150
 FAILED_LOOP_STEP = 5
+#: Loop の中で文字が占める矩形(Loop の1段の座標。x 136..470, y 23..105)。
+#: 文字は動かさない(利用者の指定 2026-12-22)ので、この中は26コマ目の
+#: 止まった文字を出し、Loop からは外側(倒れたバチ)だけを使う。
+FAILED_TEXT_BOX = (136, 23, 335, 83)
 
 #: フルコンボ。TNDE が描き上げてある66コマ(950x320)を30コマ/秒で流し、
 #: そのあとは最後のコマに Loop(扇と文字だけの3段、各155)を重ねて光らせる。
@@ -164,9 +168,22 @@ def draw_failed(p, art, el):
         loop = art.get("failed_loop")
         if k > last and loop is not None:
             row = ((k - last - 1) // FAILED_LOOP_STEP) % 3
-            p.drawPixmap(QRectF(FAILED_X + FAILED_LOOP_DX, FAILED_Y + FAILED_LOOP_Y,
-                                600, FAILED_LOOP_H), loop,
+            lx, ly = FAILED_X + FAILED_LOOP_DX, FAILED_Y + FAILED_LOOP_Y
+            bx, by, bw, bh = FAILED_TEXT_BOX
+            text = QRect(int(round(lx + bx)), int(round(ly + by)), bw, bh)
+            # 文字: 26コマ目のまま(Loop の1段目と1画素も違わない絵)。
+            p.save()
+            p.setClipRect(text)
+            p.drawPixmap(QRectF(FAILED_X, FAILED_Y, 600, 230), frames[last],
+                         QRectF(0, 0, 600, 230))
+            p.restore()
+            # 倒れたバチ: Loop の文字の矩形より外だけ。
+            p.save()
+            outer = QRect(int(round(lx)), int(round(ly)), 600, FAILED_LOOP_H)
+            p.setClipRegion(QRegion(outer).subtracted(QRegion(text)))
+            p.drawPixmap(QRectF(lx, ly, 600, FAILED_LOOP_H), loop,
                          QRectF(0, row * FAILED_LOOP_H, 600, FAILED_LOOP_H))
+            p.restore()
         else:
             p.drawPixmap(QRectF(FAILED_X, FAILED_Y, 600, 230), frames[min(k, last)],
                          QRectF(0, 0, 600, 230))
