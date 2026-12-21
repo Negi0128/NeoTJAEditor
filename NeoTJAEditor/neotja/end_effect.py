@@ -555,14 +555,15 @@ def _letter_pose(u):
     return alpha, 1.0 + _LETTER_STRETCH * env, _LETTER_LIFT * env
 
 
-def _pop_letters(d, letters, f0, f, x, y, fade, over=0.0, over_add=False):
+def _pop_letters(d, letters, f0, f, x, y, fade, over=0.0, over_add=False,
+                 step=_LETTER_STEP):
     """1文字ずつ出す。文字は足元を軸に上へ引き伸ばされてから縮んで収まる。
 
     letters は ([下の絵, 重ねる絵], 足元の中心 x, 足元 y) の並び。重ねる絵
     (白く光る版)は over の濃さで、over_add なら足し算で重ねる。"""
     p = d.p
     for i, (pms, cx, bottom) in enumerate(letters):
-        alpha, stretch, lift = _letter_pose(f - (f0 + _LETTER_STEP * i))
+        alpha, stretch, lift = _letter_pose(f - (f0 + step * i))
         a = alpha * fade
         if a <= 0:
             continue
@@ -696,10 +697,10 @@ def draw_donda(p, art, el):
                     letters = art["donda_letters"] = split_donda_letters(
                         art["text"], art.get("text_fx"))
                 bright = _clip((f - 36) / 3) * _clip((55 - f) / 5.5)
-                # 「ドンダフルコンボ!!」も1文字ずつ上へ引き伸ばされて出る
-                # (クリア成功と同じ出方。利用者の指定 2026-12-22)。
+                # 「ドンダフルコンボ!!」は全部の文字が一度に、クリア成功と同じ
+                # 形(上へ引き伸ばされて縮む)でポップする(利用者の指定 2026-12-22)。
                 _pop_letters(d, letters, _DONDA_LETTER_F0, f, tx, 184, 1.0,
-                             bright, over_add=True)
+                             bright, over_add=True, step=0.0)
                 d.draw("rainbow", tx, 184, bright * 0.45, add=True)
         _stars(d, f)
         _bachi(d, f)
