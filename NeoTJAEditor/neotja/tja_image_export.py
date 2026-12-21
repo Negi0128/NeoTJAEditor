@@ -990,7 +990,8 @@ def generate_chart_image(content: str, selected_label: str, courses: list,
         color = TJAT_ROLL if roll['r_type'] in '56' else TJAT_BALLOON
         # 帯の太さは音符の直径に合わせる(倍率にも付いていく)。大連打と
         # 風船・くす玉は大音符と同じ(24)、ふつうの連打は音符と同じ(18)。
-        thick = int(round((18 if roll['r_type'] == '5' else 24) * sc))
+        # 風船の帯は小さい連打と同じ太さ(利用者の指定 2026-12-22「本当はこの大きさ」)。
+        thick = int(round((24 if roll['r_type'] == '6' else 18) * sc))
         _br = roll.get('branch')
         draw_band(row_units(roll['start_beat']), row_units(roll['end_beat']),
                   lambda r, sx, ex, ly, first, last, _c=color, _t=thick, _b=_br:
@@ -1009,7 +1010,7 @@ def generate_chart_image(content: str, selected_label: str, courses: list,
 
         if nt in sprites or (nt in '56' and f"{nt}_head" in sprites):
             spr = sprites.get(f"{nt}_head" if nt in '56' else nt)
-            target_w = (r_bg * 2 + 4 if nt in '3469' else r_sm * 2 + 4)
+            target_w = (r_bg * 2 + 4 if nt in '346' else r_sm * 2 + 4)
             if nt in '79':
                 target_w = int(target_w * 1.5)
                 spr = spr.resize((target_w, int(target_w * 0.8)),
@@ -1029,14 +1030,15 @@ def generate_chart_image(content: str, selected_label: str, courses: list,
                           font=font_balloon, anchor="mm")
         else:
             if nt in '12345679':
-                r_radius = r_bg if nt in '3469' else r_sm
+                r_radius = r_bg if nt in '346' else r_sm
                 ring_w = max(1, int(round(sc)))
                 # tja-tools の音符。**白フチではなく外が黒・内が灰**の
                 # 2重の縁(利用者の報告 2026-11-04「音符の見た目が
                 # おかしい」)。色も向こうの素材から取った。
                 if nt in '79':
-                    # 風船・くす玉の玉は大音符と同じ大きさ(直径24)。
-                    tile = tjat_balloon_tile(int(round(24 * sc)), ring_w)
+                    # 風船の玉は小さい音符と同じ大きさ(直径18。利用者の指定
+                    # 2026-12-22、tja-tools の画像と同じ)。
+                    tile = tjat_balloon_tile(int(round(18 * sc)), ring_w)
                 else:
                     fill_c = {"1": TJAT_DON, "2": TJAT_KA, "3": TJAT_DON,
                               "4": TJAT_KA, "5": TJAT_ROLL,
