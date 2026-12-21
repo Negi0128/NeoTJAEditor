@@ -2147,6 +2147,7 @@ class PreviewDock(QDockWidget):
             self._panel_targets = {}
             self.command_panel.placeMarker.connect(self._on_panel_marker)
             self.command_panel.selectBranch.connect(self._on_panel_branch)
+            self.command_panel.createBranch.connect(self._on_panel_create_branch)
             self.command_panel.selectionCommand.connect(
                 self._on_panel_selection_command)
             self.command_panel.selectionRegion.connect(
@@ -4601,6 +4602,13 @@ class PreviewDock(QDockWidget):
         その系統で組み直され、作譜ペインもその系統の譜面になる。"""
         if self.branch_select_cb is not None:
             self.branch_select_cb(str(level))
+
+    #: 「譜面分岐」→〔作成〕の行き先(MainWindow.open_branch_creator)。
+    branch_create_cb = None
+
+    def _on_panel_create_branch(self):
+        if self.branch_create_cb is not None:
+            self.branch_create_cb()
 
     def _on_panel_selection_command(self, name, value):
         """命令パネルの欄ごとの「!」。その欄の値を選んだ音符すべてに付ける。"""

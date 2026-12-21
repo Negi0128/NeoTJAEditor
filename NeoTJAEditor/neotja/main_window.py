@@ -1326,6 +1326,8 @@ class MainWindow(QMainWindow):
         # 「合作を一回削除」)。仕組み(neotja/collab.py と下の collab_*)は
         # 残してあり、入口だけ無い。
         # 作譜ペインの右クリックから、ツールバーと同じ道具を呼べるようにする。
+        # 命令パネルの「譜面分岐」→〔作成〕。
+        self.preview_dock.branch_create_cb = self.open_branch_creator
         _ce = getattr(self.preview_dock, "chart_edit", None)
         if _ce is not None:
             _ce.set_tool_cb(self.run_chart_tool)
@@ -4043,6 +4045,56 @@ class MainWindow(QMainWindow):
         if not spans or not (0 <= int(m) < len(spans)):
             return None
         return spans[int(m)][0]
+
+    def open_branch_creator(self):
+        """命令パネルの「譜面分岐」→〔作成〕。カーソルの小節(範囲を選んで
+        いればその小節)を分岐にする窓を開く。作れたら本文へ1回で入れる
+        (Ctrl+Z 1回で戻る)。"""
+        from neotja.dialogs.branch_dialog import BranchDialog
+        if self.editor.isReadOnly():
+            return
+        pd = self.preview_dock
+        audio = getattr(pd, "audio", None)
+        if audio is not None and audio.is_playing():
+            self.statusBar().showMessage("再生を止めてから分岐を作成してください", 4000)
+            return
+        ce = getattr(pd, "chart_edit", None)
+        text = self.editor.toPlainText()
+        course_key = (self._preview_course_override
+                      or self._course_key_at_cursor(text))
+        rng = self.analyzer.course_line_range(text, course_key) if course_key else None
+        if rng is None:
+            self.statusBar().showMessage("作譜: 編集対象のコースが見つかりません", 4000)
+            return
+        with note_edit.editing_branch(self._preview_branch_level,
+                                      self._preview_branch_path):
+            body = note_edit.course_body_span(text, rng)
+            spans = list(note_edit.measure_spans(text, body))
+        if not spans:
+            self.statusBar().showMessage("作譜: 小節が見つかりません", 4000)
+            return
+        m0 = m1 = int(ce._cursor_addr()[0]) if ce is not None else 0
+        addrs = ce._range_addresses() if ce is not None else None
+        if addrs:
+            m0, m1 = sorted((int(addrs[0][0]), int(addrs[1][0])))
+        m0 = max(0, min(m0, len(spans) - 1))
+        m1 = max(0, min(m1, len(spans) - 1))
+        dlg = BranchDialog(self, text, rng, spans, m0, m1)
+        if dlg.exec() != BranchDialog.Accepted or dlg.new_text is None:
+            return
+        self._replace_text_once(text, dlg.new_text)
+        self.statusBar().showMessage("譜面分岐を作成しました", 3000)
+
+    def _replace_text_once(self, old, new):
+        """本文を old → new に変える。変わった所だけを1回で置き換える(Undo 1回)。"""
+        start, end_old, end_new = note_edit.text_diff_range(old, new)
+        tc = self.editor.textCursor()
+        tc.beginEditBlock()
+        tc.setPosition(to_qt(old, start))
+        tc.setPosition(to_qt(old, end_old), QTextCursor.KeepAnchor)
+        tc.insertText(new[start:end_new])
+        tc.endEditBlock()
+        self.setWindowModified(True)
 
     def delete_pane_measures(self, measures):
         """作譜ペインの上の目盛りで選んだ小節を、本文からまるごと消す。

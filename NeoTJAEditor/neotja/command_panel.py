@@ -124,6 +124,8 @@ class CommandPanel(QFrame):
     placeMarker = Signal(str, str)
     #: 譜面分岐の系統を選ぶ。("N"/"E"/"M")
     selectBranch = Signal(str)
+    #: 譜面分岐を作る(カーソルの小節から)。
+    createBranch = Signal()
     #: 拍子の「!」。選んだ音符すべてに小節線が付くように拍子を変える
     #: (利用者の指定 2026-10-31)。
     meterSplitRequested = Signal()
@@ -634,6 +636,12 @@ class CommandPanel(QFrame):
         self._branch_combo.setCurrentIndex(self._branch_combo.count() - 1)  # 達人
         self._branch_combo.activated.connect(self._on_branch_combo)
         row.addWidget(self._branch_combo, 1)
+        # 分岐の無い譜面でも押せる(ここから作る)。
+        self._branch_create = QPushButton("作成")
+        self._branch_create.setFixedWidth(46)
+        self._branch_create.clicked.connect(
+            lambda _c=False: self.createBranch.emit())
+        row.addWidget(self._branch_create)
         self._branch_box_w = box
         self.set_branch(None, False)
         return box
