@@ -19,6 +19,7 @@ def _dummy_art():
         p.fill(QColor(200, 150, 50, 255))
         return p
     art = {k: pm(1280, 720) if k == "gold" else pm(906, 336) for k in end_effect.ART}
+    art["fc"] = [pm(950, 320)] * 4
     art["paper_in"] = [pm(214, 175)] * 3
     art["paper_loop"] = [pm(214, 175)] * 2
     return art
@@ -41,6 +42,7 @@ class DrawTest(unittest.TestCase):
             img.fill(0)
             p = QPainter(img)
             end_effect.draw_donda(p, art, i / 30.0)
+            end_effect.draw_fullcombo(p, art, i / 30.0)
             p.end()
 
     def test_missing_art_is_not_ready(self):
@@ -84,7 +86,8 @@ class ScreenTest(unittest.TestCase):
     def test_kind_auto_and_play(self):
         self.assertEqual(_screen(_Lane([1.0]))._end_effect_kind(), "donda")
         self.assertEqual(_screen(_Lane([1.0, 2.0], play=_Play(2, 0, 0)))._end_effect_kind(), "donda")
-        self.assertIsNone(_screen(_Lane([1.0, 2.0], play=_Play(1, 1, 0)))._end_effect_kind())
+        self.assertEqual(_screen(_Lane([1.0, 2.0], play=_Play(1, 1, 0)))._end_effect_kind(), "fullcombo")
+        self.assertIsNone(_screen(_Lane([1.0, 2.0], play=_Play(1, 0, 1)))._end_effect_kind())
         self.assertIsNone(_screen(_Lane([]))._end_effect_kind())
 
     def test_starts_after_delay_and_sounds_once(self):

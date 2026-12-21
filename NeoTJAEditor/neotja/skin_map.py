@@ -1054,7 +1054,7 @@ for _folder, _prefix in (("Great", "HitGreat"), ("Good", "HitGood"),
         }
 
 
-# --- 曲の終わりの演出(9_End)。ドンダフルコンボ ---------------------------
+# --- 曲の終わりの演出(9_End)。ドンダフルコンボ・フルコンボ ---------------------------
 # 旧 skin には無い追加素材(KIND_COUNTS には数えない)。neotja/end_effect.py が読む。
 _END = "TNDE-R/Graphics/5_Game/9_End/"
 for _rel in ("DondaFullCombo/BackGold.png", "DondaFullCombo/Bachi.png",
@@ -1075,6 +1075,20 @@ for _folder, _n in (("In", 65), ("Loop", 50)):
             "kind": KIND_COPY, "source": _END + _rel,
             "rect": None, "exact": True, "note": None,
         }
+for _i in range(66):
+    SKIN_MAP["9_End/FullCombo/%d.png" % _i] = {
+        "kind": KIND_COPY, "source": _END + "FullCombo/%d.png" % _i,
+        "rect": None, "exact": True, "note": None,
+    }
+SKIN_MAP["9_End/FullCombo/FullCombo_Loop.png"] = {
+    "kind": KIND_COPY, "source": _END + "FullCombo/FullCombo_Loop.png",
+    "rect": None, "exact": True, "note": None,
+}
+SKIN_MAP["9_End/FullCombo.wav"] = {
+    "kind": KIND_DECODE, "source": "TNDE-R/Sounds/Full combo.ogg",
+    "rect": None, "exact": True,
+    "note": "フルコンボの声。演出の頭で1回鳴らす。",
+}
 SKIN_MAP["9_End/DondaFullCombo.wav"] = {
     "kind": KIND_DECODE, "source": "TNDE-R/Sounds/Donda Full Combo.ogg",
     "rect": None, "exact": True,

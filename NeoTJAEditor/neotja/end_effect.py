@@ -35,6 +35,7 @@ ART = {
     "fan_l": "9_End/DondaFullCombo/Fan/L.png",
     "fan_r": "9_End/DondaFullCombo/Fan/R.png",
     "star": "9_End/Clear/Star.png",
+    "fc_loop": "9_End/FullCombo/FullCombo_Loop.png",
 }
 
 #: バチ(左の子)の動き。(f, 左上 x, 左上 y)。間は直線でつなぐ。
@@ -78,7 +79,18 @@ START_DELAY = 1.8
 
 
 #: 演出の声(skin 内の相対パス。skin_map が TNDE の ogg をデコードして置く)。
-SOUND = {"donda": "9_End/DondaFullCombo.wav"}
+SOUND = {"donda": "9_End/DondaFullCombo.wav", "fullcombo": "9_End/FullCombo.wav"}
+
+#: フルコンボ。TNDE が描き上げてある66コマ(950x320)を30コマ/秒で流し、
+#: そのあとは最後のコマに Loop(扇と文字だけの3段、各155)を重ねて光らせる。
+FC_FRAMES = ("9_End/FullCombo/%d.png", 66)
+#: コマの左上(TNDE の座標)。横はレーンの中央(CENTER_X)に、縦はバチの
+#: 足元をドンダフルコンボの立ち位置(y=343)に合わせた。
+FC_X, FC_Y = CENTER_X - 475, 52
+#: Loop の1段がコマのどこに重なるか(66コマ目と突き合わせた)。
+FC_LOOP_Y, FC_LOOP_H = 146, 155
+#: Loop の1段を何コマ見せるか。
+FC_LOOP_STEP = 4
 
 _CACHE = {}
 
@@ -92,9 +104,49 @@ def load_cached(skin_dir):
     return art
 
 
+_NEEDS = {"donda": ("gold", "bachi", "text"), "fullcombo": ("fc",)}
+
+
 def ready(art, kind="donda"):
     """その演出に要る絵がそろっているか。そろっていなければ何も出さない。"""
-    return kind == "donda" and all(k in art for k in ("gold", "bachi", "text"))
+    need = _NEEDS.get(kind)
+    return bool(need) and all(k in art for k in need)
+
+
+def draw(p, art, kind, el):
+    """種類ごとの入口。"""
+    if kind == "donda":
+        draw_donda(p, art, el)
+    elif kind == "fullcombo":
+        draw_fullcombo(p, art, el)
+
+
+def draw_fullcombo(p, art, el):
+    """フルコンボ。el は演出の頭からの秒。"""
+    if el < 0:
+        return
+    frames = art.get("fc")
+    if not frames:
+        return
+    f = el * FPS
+    k = int(f)
+    p.save()
+    p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+    p.translate(0, LANE_DY)
+    try:
+        # 紙吹雪は文字の後ろ(利用者の指定 2026-12-22)。コマは扇・文字・バチを
+        # 描き上げた1枚なので、紙吹雪をコマより先に描けばバチも文字も手前になる。
+        _paper(p, art, f)
+        last = len(frames) - 1
+        p.drawPixmap(QRectF(FC_X, FC_Y, 950, 320), frames[min(k, last)],
+                     QRectF(0, 0, 950, 320))
+        loop = art.get("fc_loop")
+        if k > last and loop is not None:
+            row = ((k - last) // FC_LOOP_STEP) % 3
+            p.drawPixmap(QRectF(FC_X, FC_Y + FC_LOOP_Y, 950, FC_LOOP_H), loop,
+                         QRectF(0, row * FC_LOOP_H, 950, FC_LOOP_H))
+    finally:
+        p.restore()
 
 
 def load(skin_dir):
@@ -106,7 +158,8 @@ def load(skin_dir):
             pm = QPixmap(path)
             if not pm.isNull():
                 art[key] = pm
-    for key, (pat, n) in (("paper_in", PAPER_IN), ("paper_loop", PAPER_LOOP)):
+    for key, (pat, n) in (("paper_in", PAPER_IN), ("paper_loop", PAPER_LOOP),
+                          ("fc", FC_FRAMES)):
         frames = []
         for i in range(n):
             pm = QPixmap(os.path.join(skin_dir, pat % i))
@@ -245,8 +298,9 @@ def draw_donda(p, art, el):
     try:
         # 金はレーンの上下の黒い縁の内側だけ。TNDE も縁が金の上に乗っている。
         d.draw("gold", 0, GOLD_TOP, (f - 34.4) / 6.6, QRectF(0, GOLD_TOP, 1280, GOLD_BOTTOM - GOLD_TOP))
+        # 紙吹雪は文字と扇の後ろ、バチは一番手前(利用者の指定 2026-12-22)。
+        _paper(p, art, f)
         _clear_text(d, f)
-        _bachi(d, f)
         if f >= 37:
             i = bisect_right(_FAN_AT, f)
             d.draw("fan_l", 380, 197, src=QRectF(FAN_W * i, 0, FAN_W, 143))
@@ -261,6 +315,6 @@ def draw_donda(p, art, el):
                 d.draw("text_fx", tx, 184, bright, add=True)
                 d.draw("rainbow", tx, 184, bright * 0.45, add=True)
         _stars(d, f)
-        _paper(p, art, f)
+        _bachi(d, f)
     finally:
         p.restore()

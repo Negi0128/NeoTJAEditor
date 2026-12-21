@@ -4321,7 +4321,8 @@ class _GameScreenBase:
         return max(ends) if ends else None
 
     def _end_effect_kind(self):
-        """どの演出を出すか。いまはドンダフルコンボ(全部良)だけで、それ以外は None。
+        """どの演出を出すか。全部良ならドンダフルコンボ、不可なしならフルコンボ。
+        それ以外(クリア・失敗)はまだ無いので None。
 
         オート(再生モード)は全部良なので常にドンダフルコンボ。演奏モードは
         叩いた記録で決める。"""
@@ -4331,8 +4332,8 @@ class _GameScreenBase:
         play = cp.play_state()
         if play is None:
             return "donda"
-        if play.ok == 0 and play.bad == 0 and play.good >= cp.total_notes():
-            return "donda"
+        if play.bad == 0 and play.good + play.ok >= cp.total_notes():
+            return "donda" if play.ok == 0 else "fullcombo"
         return None
 
     def _draw_end_effect(self, p, now):
@@ -4359,7 +4360,7 @@ class _GameScreenBase:
                 cb(kind)
             except Exception:  # noqa: BLE001
                 pass
-        end_effect.draw_donda(p, art, el)
+        end_effect.draw(p, art, kind, el)
 
     # --- クリア(ノルマ到達)後の背景 -----------------------------------------
     def _clear_elapsed(self, now):
