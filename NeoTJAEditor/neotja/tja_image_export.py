@@ -61,6 +61,37 @@ def tjat_note_tile(diameter, fill, ring_w):
     return im
 
 
+def tjat_balloon_knot(diameter, ring_w):
+    """風船の結び目(玉の左に付く)。玉の直径 diameter に合わせた絵で、右端を
+    玉の左端に少し潜らせて貼る。左が広く、玉に向かって細くなる形
+    (tja-tools の画像と同じ。利用者の指定 2026-12-22)。"""
+    key = ("knot", diameter, ring_w)
+    im = _TJAT_CACHE.get(key)
+    if im is not None:
+        return im
+    d = max(3, int(diameter))
+    ss = _TJAT_SS
+    w = max(3, int(round(d * 0.55)))
+    h = max(3, int(round(d * 0.7)))
+    W, H = w * ss, h * ss
+    im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(im)
+    rw = max(1, int(ring_w)) * ss
+    cy = H / 2.0
+    neck = H * 0.2
+
+    def shape(i):
+        # 左の広がり → くびれ → 右端(玉の中へ潜る)。
+        return [(i, i), (W * 0.45, cy - neck + i * 0.3), (W, cy - neck * 1.6 + i),
+                (W, cy + neck * 1.6 - i), (W * 0.45, cy + neck - i * 0.3), (i, H - 1 - i),
+                (W * 0.22 + i, cy)]     # 左端の切れ込み
+    dr.polygon(shape(0), fill=TJAT_EDGE_OUT)
+    dr.polygon(shape(rw * 1.2), fill=TJAT_BALLOON_OUT + (255,))
+    im = im.resize((w, h), Image.Resampling.LANCZOS)
+    _TJAT_CACHE[key] = im
+    return im
+
+
 def tjat_balloon_tile(diameter, ring_w):
     """風船の玉。向こうの素材は球のようなグラデなので、中心から縁へ
     色を送りながら円を重ねて似せる。"""
@@ -1039,6 +1070,11 @@ def generate_chart_image(content: str, selected_label: str, courses: list,
                     # 風船の玉は小さい音符と同じ大きさ(直径18。利用者の指定
                     # 2026-12-22、tja-tools の画像と同じ)。
                     tile = tjat_balloon_tile(int(round(18 * sc)), ring_w)
+                    knot = tjat_balloon_knot(tile.width, ring_w)
+                    img.paste(knot,
+                              (int(round(x - tile.width / 2.0 - knot.width
+                                         + ring_w * 2)),
+                               int(round(y - knot.height / 2.0))), knot)
                 else:
                     fill_c = {"1": TJAT_DON, "2": TJAT_KA, "3": TJAT_DON,
                               "4": TJAT_KA, "5": TJAT_ROLL,
