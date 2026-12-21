@@ -74,6 +74,17 @@ class MobPoseTest(unittest.TestCase):
             for y0, y1 in zip(a[0], c[0]):
                 self.assertAlmostEqual(y0, y1, places=6)
 
+    def test_bounce_is_on_song_beats(self):
+        f = gs_mod._GameScreenBase._mob_beats
+        for b0 in (10.0, 10.3, 10.95):
+            self.assertEqual(f(b0, b0), 0.0)               # 飛び込みの始め
+            self.assertLess(f(b0, b0 + 0.99), 1.0)         # まだ飛び込み中
+            # 着地のあとは、曲の拍の頭(整数)で跳ねの頭(整数)になる
+            for head in (12.0, 13.0, 20.0):
+                v = f(b0, head)
+                self.assertAlmostEqual(v - round(v), 0.0)
+                self.assertGreaterEqual(v, 1.0)
+
     def test_frames_stay_in_range(self):
         for k in range(48):
             _, back, bird, pair = self._pose(k / 12)

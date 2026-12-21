@@ -2720,11 +2720,23 @@ class _GameScreenBase:
         pair = 1 if i >= MOB_PAIR_POSE2_FROM else 0
         return ys, back, MOB_WINGS[i], pair
 
+    @staticmethod
+    def _mob_beats(b_0, b_now):
+        """_mob_pose へ渡す拍数を、跳ねが曲の拍の頭に揃うように直す。
+
+        飛び込みは入魂した瞬間(b_0)に始め、1拍以上たった次の拍の頭(e)で
+        着地させる(なので1〜2拍に伸びる)。以後の跳ねは曲の拍そのもので
+        進むので、拍の頭で跳ねの同じ姿勢になる。"""
+        e = math.ceil(b_0 - 1e-9) + 1.0
+        if b_now < e:
+            return max(0.0, (b_now - b_0) / (e - b_0))
+        return 1.0 + (b_now - e)
+
     def _draw_mob(self, p, now):
         """入魂(魂ゲージ満タン)のあいだ、下背景の手前に観客を出す。
 
-        入魂した最初の1拍で下から飛び込み、そのあとは1拍に1回跳ねる。拍は
-        入魂した時刻から数える(BPM が途中で変わっても譜面の拍で進む)。
+        入魂した瞬間から下へ飛び込み、次の拍の頭(1拍以上あと)で着地、
+        そのあとは曲の拍の頭に揃えて1拍に1回跳ねる(_mob_beats)。
         フッターの上にも重なる。下背景の帯(BG_DOWN_Y 〜 画面下)の中だけに切る。"""
         if self._mob is None:
             return
@@ -2735,7 +2747,7 @@ class _GameScreenBase:
         if b_now is None or b_0 is None:
             beats = (now - t0) * MOB_FALLBACK_BPM / 60.0
         else:
-            beats = b_now - b_0
+            beats = self._mob_beats(b_0, b_now)
         (front_y, back_y, bird_y, squid_y, bell_y), back, bird, pair = self._mob_pose(beats)
         m = self._mob
         p.save()
