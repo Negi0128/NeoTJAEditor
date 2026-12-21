@@ -632,6 +632,8 @@ def generate_chart_image(content: str, selected_label: str, courses: list,
             ords = iter(m.get('bords', {}).get(br, ()))
             for frac, c in blist:
                 b = m_start + frac * m_len
+                if c == '9':
+                    c = '7'      # くす玉は風船と同じに描く(利用者の指定 2026-12-22)
                 if c in '567':
                     ar = {'r_type': c, 'start_beat': b}
                     active_rolls[br] = ar
@@ -641,9 +643,7 @@ def generate_chart_image(content: str, selected_label: str, courses: list,
                     events_roll.append({'r_type': ar['r_type'], 'start_beat': ar['start_beat'],
                                         'end_beat': b, 'branch': br})
                     active_rolls[br] = ar = None
-                elif c in '12349':
-                    if c == '9':
-                        next(ords, None)
+                elif c in '1234':
                     events_note.append({'beat': b, 'note': c, 'branch': br})
 
     for _br, _ar in active_rolls.items():

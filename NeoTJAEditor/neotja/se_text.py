@@ -189,7 +189,7 @@ SE_LABELS = {
     "Drumroll": "れんだ",
     "DrumrollBig": "れんだ",
     "Balloon": "ふうせん",
-    "BalloonSpecial": "くすだま",
+    "BalloonSpecial": "ふうせん",   # くす玉も風船と同じ表記(利用者の指定 2026-12-22)
 }
 
 # PeepoDrumKit's F32Max "no such neighbour" sentinel. Float saturation makes

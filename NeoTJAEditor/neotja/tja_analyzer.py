@@ -438,12 +438,11 @@ class TJACourseAnalyzer:
                         big_ka += 1
                     elif c in "56":
                         roll_start_time = total_time
-                    elif c == "7":
+                    elif c in "79":
+                        # くす玉も風船と同じに数える(利用者の指定 2026-12-22)。
                         balloon_start_time = total_time
                         hits = balloon_defs[b_idx] if b_idx < len(balloon_defs) else 0
                         balloons_info.append({"duration": 0.0, "hits": hits})
-                        b_idx += 1
-                    elif c == "9":
                         b_idx += 1
                     elif c == "8":
                         if roll_start_time is not None:

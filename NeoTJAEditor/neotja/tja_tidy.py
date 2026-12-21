@@ -497,7 +497,7 @@ def same_sound(old, new):
         except Exception as e:  # noqa: BLE001
             return False, "譜面を読み直せませんでした (%s)" % (e,)
         for key, label in (("notes", "音符"), ("rolls", "連打"),
-                           ("balloons", "風船"), ("kusudamas", "くす玉"),
+                           ("balloons", "風船"), ("kusudamas", "風船"),
                            ("gogo", "ゴーゴー"), ("bars", "小節線")):
             if a[key] != b[key]:
                 return False, "%sが変わりました (%d → %d)" % (

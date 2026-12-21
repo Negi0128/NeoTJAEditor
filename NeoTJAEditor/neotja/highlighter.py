@@ -155,7 +155,7 @@ def compute_highlight_data(content: str, courses_info: list) -> HighlightData:
         if in_score:
             spans = []
             for ci, ch in enumerate(code):
-                if ch in "1234" or ch in "09":
+                if ch in "1234" or ch == "0":
                     tag = f"num_{ch}"
                     # Merge with the previous span when it's an adjacent run of
                     # the same note digit (e.g. "0000"), instead of emitting
@@ -195,7 +195,8 @@ def compute_highlight_data(content: str, courses_info: list) -> HighlightData:
 
         cur_line, cur_col = sl, 0
         while True:
-            pos = _find_char_class(lines, cur_line, cur_col, el, "567")
+            # 9(くす玉)も風船と同じ帯で塗る(利用者の指定 2026-12-22)。
+            pos = _find_char_class(lines, cur_line, cur_col, el, "5679")
             if pos is None:
                 break
             pline, pcol = pos

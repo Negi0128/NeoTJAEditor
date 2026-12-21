@@ -383,12 +383,12 @@ function syncTxt(){
 const hiEsc=s=>s.replace(/&/g,"&amp;").replace(/</g,"&lt;");
 /* 1文字ごとの色。0 と 9 は zero、3・4 は 1・2 の太字
    (PC 版 highlighter.py と同じ)。 */
-const NOTE_CLS={"0":"n0","9":"n0","1":"n1","3":"n1 b",
+const NOTE_CLS={"0":"n0","1":"n1","3":"n1 b",
   "2":"n2","4":"n2 b"};
 /* 連打・風船の帯。**頭(5/6/7)から 8 まで**を塗る。途中の 0 や ,
    も、行をまたいでも同じ色(PC 版と同じ)。開いたままの帯は次の
    行へ持ち越すので、塗り始めに hiBand を戻しておく。 */
-const BAND_CLS={"5":"n5","6":"n5 b","7":"n7"};
+const BAND_CLS={"5":"n5","6":"n5 b","7":"n7","9":"n7"};  /* くす玉も風船と同じ */
 let hiBand=null;
 function hiLine(l){
   if(/^\s*\/\//.test(l))return '<i class="hm">'+hiEsc(l)+"</i>";
