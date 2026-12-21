@@ -386,13 +386,11 @@ class RecordDialog(QDialog):
         self.cb_quality.currentIndexChanged.connect(self._update_estimate)
         form.addRow("画質", self.cb_quality)
 
-        self.chk_hit = QCheckBox("打音(ドン/カッ)を入れる")
-        self.chk_hit.setChecked(True)
-        form.addRow("", self.chk_hit)
+        # 打音は必ず入れる(選ぶ欄は消した。利用者の指定 2026-12-22)。
 
         # 曲の終わりの演出(ドンダフルコンボ等)の声。画面に演出が出る録り方
         # (ふつうの1本の画面)のときだけ効く。
-        self.chk_end_voice = QCheckBox("曲の終わりの声を入れる")
+        self.chk_end_voice = QCheckBox("クリアボイスを入れる")
         self.chk_end_voice.setChecked(bool(
             main_window.config_data.get("record_end_voice", True)))
         form.addRow("", self.chk_end_voice)
@@ -404,13 +402,13 @@ class RecordDialog(QDialog):
         self.cb_end_anchor.setCurrentIndex(max(0, self.cb_end_anchor.findData(self._end_anchor)))
         self.cb_end_anchor.currentIndexChanged.connect(self._on_end_anchor_changed)
         if self._layout == "game":
-            form.addRow("終わりの演出", self.cb_end_anchor)
+            form.addRow("クリア演出", self.cb_end_anchor)
         else:
             self.cb_end_anchor.setVisible(False)
 
         self.cb_loud = QComboBox()
         self.cb_loud.addItem("自動（-14 LUFS）", "auto")
-        self.cb_loud.addItem("そのまま", "keep")
+        self.cb_loud.addItem("通常", "keep")
         self.cb_loud.setCurrentIndex(max(0, self.cb_loud.findData(
             main_window.config_data.get("record_loudness", "auto"))))
         self.cb_loud.setToolTip("自動は、大きすぎる音を下げるだけです。小さい曲は上げません。")
@@ -848,13 +846,13 @@ class RecordDialog(QDialog):
               if self._layout == "game" and recorder.end_effect_available() else None)
         if fx is not None and fx + recorder.END_EFFECT_RECORD_SEC > self._full_end_sec:
             self._full_end_sec = fx + recorder.END_EFFECT_RECORD_SEC
-            tail_note = "曲の終わりの演出の終わり"
+            tail_note = None    # クリア演出の終わりまで。注記は出さない(利用者の指定)
         course = self._preview.get("course_label") or self._preview.get("course_key") or "-"
         self._head.setText(
             f"対象コース: {course}    曲の長さ: {self._song_seconds_for_head:.1f} 秒"
             f"    譜面の長さ: {self._chart_end_sec:.1f} 秒"
             f"    録画: {self._full_end_sec:.1f} 秒まで"
-            f"({tail_note})")
+            + (f"({tail_note})" if tail_note else ""))
 
     def _on_end_anchor_changed(self):
         self._end_anchor = self.cb_end_anchor.currentData() or "bar"
@@ -1172,7 +1170,7 @@ class RecordDialog(QDialog):
             fps=q["fps"], don_path=rec_don, ka_path=rec_ka,
             song_volume=float(cfg.get("preview_volume", 0.8)),
             sfx_volume=float(cfg.get("sfx_volume", 0.9)),
-            hit_sounds=self.chk_hit.isChecked(),
+            hit_sounds=True,
             auto_loudness=self.cb_loud.currentData() == "auto",
             want_mips=(self._layout == "wave"),
             # 同時再生なら、並べた難易度ぶんの打音を画面と同じに合流させる。
@@ -1355,7 +1353,7 @@ class RecordDialog(QDialog):
     def _set_running(self, running):
         # 画質も止めておく。始めた時点の値で走っているので、途中で変えられると
         # 表示と中身が食い違って見える。
-        for wdg in (self.chk_hit, self.chk_end_voice, self.cb_end_anchor, self.cb_loud,
+        for wdg in (self.chk_end_voice, self.cb_end_anchor, self.cb_loud,
                     self.ed_title, self.ed_path,
                     self.sp_start, self.sp_end,
                     self.cb_quality):

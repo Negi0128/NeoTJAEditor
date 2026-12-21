@@ -1807,6 +1807,9 @@ class MainWindow(QMainWindow):
         self.roll_speed_spin.valueChanged.connect(self._on_roll_speed_changed)
         h.addWidget(self.roll_speed_spin)
         h.addStretch(1)
+        # クリアボイスの ON/OFF は右端、下の段の「打音」の真上(利用者の指定 2026-12-22)。
+        pd.btn_clear_voice.setFocusPolicy(Qt.NoFocus)
+        h.addWidget(pd.btn_clear_voice)
 
         # 5. 音量(利用者の指定 2026-11-11「音なかったね、追加しておいて」)
         h = row()

@@ -2208,6 +2208,13 @@ class PreviewDock(QDockWidget):
         self.btn_hit_sounds.setToolTip("ゲーム風プレビューでノーツが判定ラインに重なった瞬間にドン/カツの音を鳴らします。")
         self.btn_hit_sounds.toggled.connect(self._on_hit_sounds_toggled)
         self._on_hit_sounds_toggled(True)
+        # クリアボイス(曲の終わりの演出の声)を鳴らすか。統合画面では打音の
+        # 上の段に置く(main_window)。次に開いたときも同じ状態。
+        self.btn_clear_voice = QPushButton("クリアボイス")
+        self.btn_clear_voice.setCheckable(True)
+        self.btn_clear_voice.setChecked(bool(self.config_data.get("clear_voice_enabled", True)))
+        self.btn_clear_voice.toggled.connect(self._on_clear_voice_toggled)
+        self._style_toggle(self.btn_clear_voice)
         self.time_label = QLabel("0:00 / 0:00")
         if not self._embedded:
             transport_row.addWidget(self.btn_play)
@@ -2603,6 +2610,8 @@ class PreviewDock(QDockWidget):
 
         ミキサーのときだけ。初回に読んで "end_<種類>" に積み、以降は鳴らすだけ。
         打音の ON/OFF(F1)は見ない — 譜面の打音ではないため。"""
+        if not self.config_data.get("clear_voice_enabled", True):
+            return
         audio = getattr(self, "audio", None)
         core = getattr(audio, "core", None)
         if core is None:
@@ -5917,6 +5926,19 @@ class PreviewDock(QDockWidget):
         self.btn_metronome.setObjectName("accentButton" if checked else "")
         self.btn_metronome.style().unpolish(self.btn_metronome)
         self.btn_metronome.style().polish(self.btn_metronome)
+
+    @staticmethod
+    def _style_toggle(btn):
+        """押されている間は青(アクセント)のボタンにする。打音と同じ見た目。"""
+        btn.setObjectName("accentButton" if btn.isChecked() else "")
+        btn.style().unpolish(btn)
+        btn.style().polish(btn)
+
+    def _on_clear_voice_toggled(self, checked):
+        self.config_data["clear_voice_enabled"] = bool(checked)
+        self._style_toggle(self.btn_clear_voice)
+        if self.save_settings_cb is not None:
+            self.save_settings_cb()
 
     def _on_hit_sounds_toggled(self, checked):
         self.hit_sounds.set_enabled(checked)
