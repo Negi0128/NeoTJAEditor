@@ -313,3 +313,98 @@ def measures_touched(text, pos, rm):
         if 0 <= ln < len(idx) and idx[ln] is not None:
             keys.add(idx[ln])
     return keys
+
+
+# ----------------------------------------------------------------------
+# 自分の操作だけを元に戻す(利用者の指定 2026-12-22)
+# ----------------------------------------------------------------------
+def invert(op, text):
+    """op を当てる前の本文 text から、op を打ち消す操作を作る。"""
+    out, i = [], 0
+    for c in op:
+        if isinstance(c, str):
+            _push(out, -len(c))
+        elif c > 0:
+            _push(out, c)
+            i += c
+        else:
+            _push(out, text[i:i - c])
+            i -= c
+    return out
+
+
+class UndoHistory:
+    """自分の書き換えだけを積む。他人の書き換えが来たら、積んだものを
+    それに合わせてずらす(戻すとき他人のぶんを消さないように)。
+
+    1つの塊(group)は「前から順に当てる打ち消しの並び」。続けて打った
+    ぶん(MERGE_SEC 以内)は1つの塊にまとめ、Ctrl+Z 1回で戻す。"""
+
+    MERGE_SEC = 1.0
+    LIMIT = 300
+
+    def __init__(self):
+        self.undo = []
+        self.redo = []
+        self.mode = "normal"        # "normal" / "undo" / "redo"(いま当てているもの)
+        self._new_group = True
+        self._last_t = -9.0
+
+    def clear(self):
+        self.undo, self.redo = [], []
+
+    def _shift(self, op, skip=None):
+        for stack in (self.undo, self.redo):
+            for i, g in enumerate(stack):
+                if g is skip:
+                    continue
+                stack[i], _ = transform_list(g, op)
+
+    def record(self, op, before, now=0.0):
+        """自分が op を当てた(before はその前の本文)。"""
+        inv = invert(op, before)
+        if self.mode == "normal":
+            merge = (not self._new_group and self.undo
+                     and now - self._last_t <= self.MERGE_SEC)
+            self._last_t = now
+            self._new_group = False
+            self.redo = []
+            if merge:
+                top = self.undo[-1]
+                self._shift(op, skip=top)
+                self.undo[-1] = [inv] + top
+            else:
+                self._shift(op)
+                self.undo.append([inv])
+            del self.undo[:-self.LIMIT]
+            return
+        # 戻している/やり直している最中: 反対側の山へ積む(1回ぶんで1つ)。
+        dst = self.redo if self.mode == "undo" else self.undo
+        if self._new_group or not dst:
+            self._shift(op)
+            dst.append([inv])
+            self._new_group = False
+        else:
+            top = dst[-1]
+            self._shift(op, skip=top)
+            dst[-1] = [inv] + top
+
+    def remote(self, op):
+        """他人の op が当たった。"""
+        self._shift(op)
+
+    def begin(self, mode):
+        """mode = "undo" / "redo" の1回ぶんを始める。当てる塊を返す(無ければ None)。"""
+        src = self.undo if mode == "undo" else self.redo
+        if not src:
+            return None
+        self.mode = mode
+        self._new_group = True
+        return src.pop()
+
+    def end(self):
+        self.mode = "normal"
+        self._new_group = True
+
+    def break_group(self):
+        self._new_group = True

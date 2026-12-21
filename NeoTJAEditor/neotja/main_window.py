@@ -912,6 +912,9 @@ class MainWindow(QMainWindow):
         self.start_screen.settings_requested.connect(self.open_settings)
         self.start_screen.file_dropped.connect(self._open_dropped)
         self.start_screen.player_requested.connect(self._show_player)
+        self.start_screen.multi_new_requested.connect(self.multi_new_room)
+        self.start_screen.multi_copy_requested.connect(self.multi_copy_room)
+        self.start_screen.multi_join_requested.connect(self.collab_join)
         self.start_screen.set_player_locked(not self.player_unlocked())
         # 同居 Player(neotja/player/host.py)。初めて「Player を起動」を
         # 押したときに作って central_stack へ足す。
@@ -1306,8 +1309,8 @@ class MainWindow(QMainWindow):
             chart_op_cb=self._apply_chart_op,
             config_data=self.config_data,
             save_settings_cb=self._save_config,
-            undo_cb=self.editor.undo,
-            redo_cb=self.editor.redo,
+            undo_cb=lambda: self._undo_here(False),
+            redo_cb=lambda: self._undo_here(True),
             checkpoint_lines_cb=self._set_checkpoint_lines,
         )
         # ドックとしては出さない。中身(再生画面と操作)を右ペインへ移す。
@@ -2394,6 +2397,12 @@ class MainWindow(QMainWindow):
         # 埋め込みで常にあるため(v15-design/PLAYER_REDESIGN.md 6章)。
 
         # プラグインが足したコマンドの置き場。コマンドが1つも無いあいだは隠れる。
+        # ルームに入っている間だけ出す(NeoTJA MultiEditor)。
+        self._menu_room = mb.addMenu("ルーム")
+        self._menu_room.addAction("ルームの窓を開く", self.open_collab_lobby)
+        self._menu_room.addSeparator()
+        self._menu_room.addAction("退室", self._collab_leave_ask)
+        self._menu_room.menuAction().setVisible(False)
         self._menu_plugins = mb.addMenu("プラグイン")
         self.plugin_manager.attach_menu(self._menu_plugins)
 
@@ -2667,6 +2676,14 @@ class MainWindow(QMainWindow):
     def _push_recent(self, path):
         if not path:
             return
+        # 合作のルームの譜面は並べない(利用者の指定 2026-12-22: 合作は
+        # ルームの中だけで完結させ、最近使った項目とは混ぜない)。
+        try:
+            from neotja.collab import in_collab_dir
+            if in_collab_dir(path):
+                return
+        except Exception:  # noqa: BLE001
+            pass
         path = os.path.abspath(path)
         recent = [p for p in self.config_data.get("recent_files", []) if p != path]
         recent.insert(0, path)
@@ -3276,6 +3293,10 @@ class MainWindow(QMainWindow):
 
     def _apply_youtube_project(self, title, subtitle, wave_path, folder, bpm=None, offset=None, enable_ai_gen=False):
         safe_name = re.sub(r'[\\/:*?"<>|]', '_', title).strip() or "untitled"
+        # 合作のルームを新規作成で始めるときは、合作フォルダの中へ作る。
+        if self._multi_making:
+            from neotja.collab import collab_dir
+            folder = collab_dir() or folder
 
         # Give every new song its own <TITLE>/ folder, with the .tja and the
         # .ogg both named to match TITLE (rather than the raw video title
@@ -4038,6 +4059,11 @@ class MainWindow(QMainWindow):
             return
         if self.is_player_visible():
             return      # Player の最中は Editor の本文を巻き戻さない
+        cs = self._collab
+        if cs is not None and cs.is_on():
+            # 合作中は自分の操作だけを戻す(利用者の指定 2026-12-22)。
+            self._collab_undo(redo)
+            return
         (self.editor.redo if redo else self.editor.undo)()
 
     def _measure_op(self, op, arg=None, pos=None):
@@ -4362,7 +4388,7 @@ class MainWindow(QMainWindow):
             who = self._collab_locked_for(text, p0, e0 - p0)
             if who:
                 self.statusBar().showMessage(
-                    "合作: この小節は %s が書いています(少し待つと書けます)" % who, 4000)
+                    "合作: この小節は%sです" % who, 4000)
                 return None
         # 置き換えは「操作そのもの」と「末尾の空の小節」の2段に分ける。
         # まとめて1回の差分にすると、打った所から譜面の終わりまでが丸ごと
@@ -5154,6 +5180,9 @@ class MainWindow(QMainWindow):
         cs.songProgress.connect(self._collab_song_progress)
         cs.songReceived.connect(self._collab_song_arrived)
         cs.opsReceived.connect(self._collab_take_ops)
+        cs.playReceived.connect(self._collab_take_play)
+        cs.locksChanged.connect(lambda: self._collab_lobby and self._collab_lobby.refresh())
+        self.preview_dock.audio.playingChanged.connect(self._collab_play_changed)
         cs.locksChanged.connect(self._collab_lock_check)
         self.editor.cursorPositionChanged.connect(self._collab_lock_check)
         # 自分の居場所を流す。文字のカーソルと作譜ペインのカーソル、どちらが
@@ -5264,6 +5293,88 @@ class MainWindow(QMainWindow):
             % (os.path.basename(root), "(音源も)" if wave_name else ""), 8000)
         return dst
 
+    # ---- NeoTJA MultiEditor の入口(起動画面の「ルーム」) ----
+    #: 新規作成でルームを作っている最中か(作る場所を合作フォルダにする)。
+    _multi_making = False
+
+    def multi_new_room(self):
+        """新規作成でルームを作る: いつもの新規作成を合作フォルダの中で行い、
+        できたらそのままルームを開く。"""
+        if not self._unsaved_check():
+            return
+        before = (self.current_file, self.editor.document().revision())
+        self._multi_making = True
+        try:
+            self.new_file_dialog(browse_audio=True)
+        finally:
+            self._multi_making = False
+        if (self.current_file, self.editor.document().revision()) == before:
+            return                      # やめた
+        self.collab_host()
+
+    def multi_copy_room(self):
+        """手元の TJA を写してルームを作る。元のファイルには触らない。"""
+        from PySide6.QtWidgets import QFileDialog
+        if not self._unsaved_check():
+            return
+        path, _f = QFileDialog.getOpenFileName(
+            self, "ルームに持ち込む TJA", self.config_data.get("last_open_dir", ""),
+            "TJA (*.tja);;すべて (*.*)")
+        if not path:
+            return
+        dst = self._collab_copy_in(path)
+        if dst:
+            self.collab_host()
+
+    def _collab_copy_in(self, src):
+        """src の TJA(と音源)を合作フォルダへ写して開く。写した道筋を返す。"""
+        from neotja.collab import collab_dir, collab_file_name
+        root = collab_dir()
+        if not root:
+            QMessageBox.warning(self, "合作", "合作フォルダを作れませんでした。")
+            return None
+        raw = None
+        for enc in ("cp932", "utf-8-sig"):
+            try:
+                with open(src, "r", encoding=enc) as f:
+                    raw = f.read()
+                break
+            except (UnicodeDecodeError, OSError):
+                continue
+        if raw is None:
+            QMessageBox.warning(self, "合作", "TJA を読めませんでした。")
+            return None
+        stem = os.path.splitext(os.path.basename(src))[0]
+        base = collab_file_name(stem)
+        dst = os.path.join(root, base + ".tja")
+        n = 2
+        while os.path.exists(dst):
+            dst = os.path.join(root, "%s_%d.tja" % (base, n))
+            n += 1
+        # 音源も隣へ写す(WAVE: が指すもの)。
+        m = re.search(r"^\s*WAVE\s*:\s*(.+?)\s*$", raw, re.M | re.I)
+        if m:
+            wsrc = os.path.join(os.path.dirname(src), m.group(1))
+            wdst = os.path.join(root, os.path.basename(m.group(1)))
+            try:
+                if os.path.isfile(wsrc) and not os.path.exists(wdst):
+                    shutil.copy2(wsrc, wdst)
+            except OSError:
+                pass
+            # 写した先では隣に置くので、WAVE: も名前だけにする。
+            raw = raw[:m.start(1)] + os.path.basename(m.group(1)) + raw[m.end(1):]
+        try:
+            with open(dst, "w", encoding="cp932", errors="replace", newline="") as f:
+                f.write(raw)
+        except OSError as e:
+            QMessageBox.warning(self, "合作", "合作フォルダへ写せませんでした:\n%s" % e)
+            return None
+        self._open_path(dst)
+        return dst
+
+    def _collab_open_lobby_later(self):
+        QTimer.singleShot(0, self.open_collab_lobby)
+
     def collab_host(self):
         """ルームを作る。家の中の招待コードはすぐ、ネット越しは出来たら足す。"""
         got = self._collab_ask("create")
@@ -5287,6 +5398,7 @@ class MainWindow(QMainWindow):
         dlg.show()
         self._collab_start_tunnel(cs)
         self._collab_update_title()
+        self.open_collab_lobby()
 
     def _collab_forget_room_dialog(self):
         dlg, self._collab_room_dialog = self._collab_room_dialog, None
@@ -5499,6 +5611,10 @@ class MainWindow(QMainWindow):
         if not who:
             return
         self._collab_paint_peers()
+        # 「視点を追従」にしている相手なら、自分が止まっている間だけ付いていく。
+        if (who == self.collab_follow_view_who and chart_t >= 0.0
+                and not self.preview_dock.audio.is_playing()):
+            self.preview_dock.seek_to_seconds(max(0.0, float(chart_t)), play=False)
 
     def _collab_paint_peers(self):
         """覚えている居場所を、画面へ置き直す。"""
@@ -5635,7 +5751,7 @@ class MainWindow(QMainWindow):
             self.editor.setReadOnly(bool(who))
             if who:
                 self.statusBar().showMessage(
-                    "合作: この小節は %s が書いています(少し待つと書けます)" % who, 4000)
+                    "合作: この小節は%sです" % who, 4000)
 
     #: いま「相手に代わって」書いているか。立っているあいだは、自分が
     #: 編集者でなくても書いたぶんを配る(_collab_on_change)。
@@ -5778,7 +5894,15 @@ class MainWindow(QMainWindow):
             return
         if not in_collab_dir(self.current_file):
             if self._collab_adopt_file(text):
+                self._collab_open_lobby_later()
                 return
+        # 入ったあとの送り直し(ずれを直す)で手元が上書きされる。届いていない
+        # 自分の書き換えがあったかもしれないので、上書きの前に隣へ逃がす。
+        saved = self._collab_save_conflict(self.editor.toPlainText())
+        if saved:
+            self.statusBar().showMessage(
+                "合作: 譜面を合わせ直しました。上書き前の手元の譜面は %s に残しました"
+                % os.path.basename(saved), 10000)
         self._collab_applying = True
         try:
             c = QTextCursor(self.editor.document())
@@ -5836,6 +5960,170 @@ class MainWindow(QMainWindow):
             self._collab_tag = "  [合作 %s / %d人]" % (
                 "ルーム主" if cs.role == "host" else "参加", len(cs.everyone()))
         self._refresh_title()
+        on = cs is not None and cs.is_on()
+        menu = getattr(self, "_menu_room", None)
+        if menu is not None:
+            menu.menuAction().setVisible(on)
+        if on != self._collab_was_on:
+            self._collab_was_on = on
+            # 合作中は Qt の取り消し履歴を止め、自分の操作だけの履歴を使う。
+            # (Qt のものは他人の書き換えも混ぜて戻してしまう。)
+            self.editor.document().setUndoRedoEnabled(not on)
+            t = self._collab_autosave_timer
+            if t is None:
+                t = QTimer(self)
+                t.setInterval(self.COLLAB_AUTOSAVE_MS)
+                t.timeout.connect(self._collab_autosave)
+                self._collab_autosave_timer = t
+            if on:
+                t.start()
+            else:
+                t.stop()
+                self.collab_follow_view_who = ""
+                self.collab_sync_play_who = ""
+                lobby = self._collab_lobby
+                if lobby is not None:
+                    lobby.close()
+
+    _collab_was_on = False
+    _collab_autosave_timer = None
+    _collab_lobby = None
+    #: 合作中の作業コピーを自動で保存する間合い(ms)。
+    COLLAB_AUTOSAVE_MS = 20000
+    #: 視点を追う相手 / 再生を合わせる相手(空なら追わない)。既定は追わない。
+    collab_follow_view_who = ""
+    collab_sync_play_who = ""
+    _collab_play_applying = False
+
+    def open_collab_lobby(self):
+        """ルームの窓(ロビー)を出す。"""
+        from neotja.dialogs.collab_lobby import CollabLobby
+        if self._collab_lobby is None:
+            self._collab_lobby = CollabLobby(self)
+        self._collab_lobby.show()
+        self._collab_lobby.raise_()
+        self._collab_lobby.refresh()
+
+    def _collab_leave_ask(self):
+        if QMessageBox.question(self, "退室", "ルームから出ますか？") == QMessageBox.Yes:
+            self.collab_stop()
+
+    def _collab_undo(self, redo=False):
+        """合作中の取り消し: 自分の書き換えだけを戻す(他人のぶんは残す)。"""
+        from neotja import collab_ot
+        from neotja.text_pos import to_qt
+        cs = self._collab
+        h = cs.history
+        group = h.begin("redo" if redo else "undo")
+        if group is None:
+            self.statusBar().showMessage(
+                "合作: やり直せる操作がありません" if redo
+                else "合作: 戻せる自分の操作がありません", 3000)
+            return
+        try:
+            doc = self.editor.document()
+            for op in group:
+                cur = self.editor.toPlainText()
+                if collab_ot.base_length(op) != len(cur):
+                    break               # ずれた(届いた丸ごとの本文などで)。ここでやめる
+                for pos, rm, ins in collab_ot.to_edits(op):
+                    c = QTextCursor(doc)
+                    c.setPosition(to_qt(cur, pos))
+                    c.setPosition(to_qt(cur, pos + rm), QTextCursor.KeepAnchor)
+                    c.insertText(ins)   # 自分の書き換えとして配られ、反対の山へ積まれる
+                    cur = cur[:pos] + ins + cur[pos + rm:]
+                    self.editor.setTextCursor(c)
+        finally:
+            h.end()
+        self.setWindowModified(True)
+
+    def _collab_play_changed(self, playing):
+        """自分が再生/一時停止した。みんなへ知らせる(合わせるかは相手次第)。"""
+        cs = self._collab
+        if cs is None or not cs.is_on() or self._collab_play_applying:
+            return
+        try:
+            at = self.preview_dock.audio.position() / 1000.0
+        except Exception:  # noqa: BLE001
+            at = 0.0
+        cs.send_play(at, bool(playing))
+
+    def _collab_take_play(self, who, seconds, playing):
+        """誰かが再生/一時停止した。その人に「再生を合わせる」にしていれば合わせる。"""
+        if not who or who != self.collab_sync_play_who:
+            return
+        pd = self.preview_dock
+        self._collab_play_applying = True
+        try:
+            pd.seek_to_seconds(max(0.0, float(seconds)), play=False)
+            # いまの状態と見比べずに、言われたとおり鳴らす/止める(押した直後の
+            # is_playing() はまだ嘘をつくため。2026-10-17 の試験で取りこぼした)。
+            if playing:
+                pd.audio.play()
+            else:
+                pd.audio.pause()
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            self._collab_play_applying = False
+
+    def collab_jump_to(self, who):
+        """その人の居る所へ飛ぶ(1回だけ)。"""
+        cs = self._collab
+        if cs is None or not cs.is_on():
+            return
+        got = (cs.peers_here() or {}).get(who)
+        if not got:
+            self.statusBar().showMessage("合作: %s の位置がまだ届いていません" % who, 4000)
+            return
+        pos, ct, _when = got
+        if ct is not None:
+            self.preview_dock.seek_to_seconds(max(0.0, float(ct)), play=False)
+        try:
+            from neotja.text_pos import to_qt
+            text = self.editor.toPlainText()
+            c = self.editor.textCursor()
+            c.setPosition(max(0, min(int(pos), self.editor.document().characterCount() - 1)))
+            self.editor.setTextCursor(c)
+            self.editor.centerCursor()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _collab_autosave(self):
+        """合作中の作業コピー(合作フォルダの中)を黙って保存する。"""
+        from neotja.collab import in_collab_dir
+        cs = self._collab
+        if (cs is None or not cs.is_on() or not self.isWindowModified()
+                or not in_collab_dir(self.current_file)):
+            return
+        text = self.editor.toPlainText()
+        try:
+            try:
+                text.encode("cp932")
+                enc = "cp932"
+            except UnicodeEncodeError:
+                enc = "utf-8"
+            self._write_text_atomic(self.current_file, text, enc)
+            self._mark_saved()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _collab_save_conflict(self, text):
+        """丸ごとの本文で上書きされる前の手元の本文を、隣へ逃がす。"""
+        import datetime
+        from neotja.collab import in_collab_dir
+        if not text.strip() or not in_collab_dir(self.current_file):
+            return ""
+        d = os.path.dirname(self.current_file)
+        stem = os.path.splitext(os.path.basename(self.current_file))[0]
+        path = os.path.join(d, "競合-%s-%s.tja" % (
+            stem, datetime.datetime.now().strftime("%Y%m%d_%H%M%S")))
+        try:
+            with open(path, "w", encoding="utf-8-sig", newline="") as f:
+                f.write(text)
+        except OSError:
+            return ""
+        return path
 
     def open_tja_tidy(self):
         """「TJA校正」。作譜モードが残していく散らかりを片づける。

@@ -109,3 +109,65 @@ class MeasureIndexTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UndoHistoryTest(unittest.TestCase):
+    def test_undo_only_mine_keeps_others(self):
+        t = "AAAA"
+        h = O.UndoHistory()
+        # 自分: 頭に "x"
+        op = O.from_edit(len(t), 0, 0, "x")
+        h.record(op, t, now=0.0)
+        t = O.apply(t, op)                      # xAAAA
+        # 他人: 末尾に "yy"
+        r = O.from_edit(len(t), len(t), 0, "yy")
+        h.remote(r)
+        t = O.apply(t, r)                       # xAAAAyy
+        g = h.begin("undo")
+        for o in g:
+            before = t
+            t = O.apply(t, o)
+            h.record(o, before, now=1.0)
+        h.end()
+        self.assertEqual(t, "AAAAyy")           # 他人の yy は残る
+        g = h.begin("redo")
+        for o in g:
+            before = t
+            t = O.apply(t, o)
+            h.record(o, before, now=2.0)
+        h.end()
+        self.assertEqual(t, "xAAAAyy")
+
+    def test_quick_typing_is_one_step(self):
+        t = ""
+        h = O.UndoHistory()
+        for i, ch in enumerate("1000,"):
+            op = O.from_edit(len(t), len(t), 0, ch)
+            h.record(op, t, now=i * 0.2)
+            t = O.apply(t, op)
+        self.assertEqual(len(h.undo), 1)
+        for o in h.begin("undo"):
+            t = O.apply(t, o)
+        self.assertEqual(t, "")
+
+    def test_random_undo_never_breaks(self):
+        rng = random.Random(5)
+        for _ in range(300):
+            t = "".join(rng.choice("ab,\n") for _ in range(8))
+            h = O.UndoHistory()
+            for k in range(8):
+                op = _rand_op(rng, t)
+                if rng.random() < 0.5:
+                    h.record(op, t, now=k * 2.0)
+                else:
+                    h.remote(op)
+                t = O.apply(t, op)
+            while True:
+                g = h.begin("undo")
+                if g is None:
+                    break
+                for o in g:
+                    before = t
+                    t = O.apply(t, o)       # 長さが合わなければ ValueError で落ちる
+                    h.record(o, before)
+                h.end()

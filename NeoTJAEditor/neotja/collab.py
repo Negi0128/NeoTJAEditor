@@ -228,8 +228,10 @@ class CollabSession(QObject):
     songReceived = Signal(str)
     #: 同時に書く: 他人の書き換えが届いた。手元に当てる操作の並び。
     opsReceived = Signal(list)
-    #: 同時に書く: 小節の保護が変わった。
+    #: 同時に書く: 小節の保護・担当が変わった。
     locksChanged = Signal()
+    #: 誰かが再生/一時停止した。(名前, 譜面時刻, 再生中か)。合わせるかは各自。
+    playReceived = Signal(str, float, bool)
 
     def __init__(self, name="", parent=None):
         super().__init__(parent)
@@ -286,6 +288,11 @@ class CollabSession(QObject):
         self._locks = {}
         #: 自分が最後に保護を配った時刻 {住所: 時刻}(配りすぎ防止)。
         self._lock_sent = {}
+        #: 小節の担当 {名前: (最初の小節, 最後の小節)}。決めるのはホスト。
+        self.assign = {}
+        #: 自分の書き換えだけを積む履歴(元に戻す用)。
+        from . import collab_ot as _O
+        self.history = _O.UndoHistory()
 
     # ------------------------------------------------------------------
     # 出入り
@@ -457,6 +464,8 @@ class CollabSession(QObject):
         self._ot_server = self._ot_client = None
         self._locks.clear()
         self._lock_sent.clear()
+        self.assign = {}
+        self.history.clear()
         was = self.role
         self.role = "off"
 
@@ -521,6 +530,7 @@ class CollabSession(QObject):
             else:
                 self._send({"t": "resync"})
             return
+        self.history.record(op, before, time.monotonic())
         if self.role == "host":
             srv.text = now_text
             self.rev = srv.local([op], self.name)
@@ -566,15 +576,39 @@ class CollabSession(QObject):
             self._send({"t": "lock", "who": self.name, "keys": fresh})
 
     def locked_by_other(self, keys):
-        """keys のうち、ほかの人が守っている小節の持ち主の名前(無ければ "")。"""
+        """keys のうち、ほかの人の担当・書いている最中の小節があれば、その説明
+        (「Aさんの担当」「Aさんが書いている最中」)。無ければ ""。"""
         if not self.is_free():
             return ""
         now = time.monotonic()
         for k in keys:
-            got = self._locks.get((str(k[0]), int(k[1])))
+            m = int(k[1])
+            for who, (a, b) in self.assign.items():
+                if who != self.name and a <= m <= b:
+                    return "%sの担当" % who
+            got = self._locks.get((str(k[0]), m))
             if got and got[0] != self.name and got[1] > now:
-                return got[0]
+                return "%sが書いている最中" % got[0]
         return ""
+
+    def set_assign(self, who, first=None, last=None):
+        """担当を決める/外す(ホストだけ)。first が None なら外す。
+        担当は小節の範囲で、全部のコースにかかる。"""
+        if self.role != "host":
+            return
+        if first is None:
+            self.assign.pop(who, None)
+        else:
+            a, b = sorted((int(first), int(last)))
+            self.assign[who] = (max(1, a), max(1, b))
+        self._send({"t": "assign", "map": {k: list(v) for k, v in self.assign.items()}})
+        self.locksChanged.emit()
+
+    def send_play(self, seconds, playing):
+        """自分が再生/一時停止した。合わせるかどうかは受けた側が決める。"""
+        if self.is_on():
+            self._send({"t": "play", "who": self.name, "at": float(seconds),
+                        "on": bool(playing)})
 
     def _take_lock(self, msg):
         who = str(msg.get("who") or "")
@@ -860,6 +894,8 @@ class CollabSession(QObject):
         sock.deleteLater()
         if name:
             self.notice.emit("合作: %s が抜けました" % name)
+            if name in self.assign:
+                self.set_assign(name, None)
         self._broadcast_who()
         self.stateChanged.emit()
 
@@ -889,6 +925,8 @@ class CollabSession(QObject):
                 return
             ops2, rev = got
             self.rev = rev
+            for o in ops2:
+                self.history.remote(o)
             self.opsReceived.emit(ops2)
             sock.sendTextMessage(encode({"t": "ack", "rev": rev}))
             self._broadcast_ops(ops2, rev, who, skip=sock)
@@ -902,6 +940,8 @@ class CollabSession(QObject):
             self._send({"t": "resync"})
             return
         self.rev = cl.rev
+        for o in mine:
+            self.history.remote(o)
         self.opsReceived.emit(mine)
 
     def _on_message(self, sock, raw):
@@ -925,6 +965,9 @@ class CollabSession(QObject):
             self.notice.emit("合作: %s が入りました" % self._peers[sock])
             if self.read_text is not None:
                 self.send_full(self.read_text(), to=sock)
+            if self.assign:
+                sock.sendTextMessage(encode({"t": "assign", "map": {
+                    k: list(v) for k, v in self.assign.items()}}))
             # もう分かっている人の居場所も渡す。これが無いと、**後から
             # 入った人からは誰も見えない**(居場所はカーソルが動いた人しか
             # 流さないので、全員がじっとしていると永久に届かない)。
@@ -965,6 +1008,7 @@ class CollabSession(QObject):
             self.rev = int(msg.get("rev") or 0)
             from . import collab_ot as O
             self._ot_client = O.Client(str(msg.get("text") or ""), self.rev)
+            self.history.clear()        # 本文が丸ごと替わったので、積んだものは使えない
             self.fullTextReceived.emit(str(msg.get("text") or ""), self.rev)
             return
         if t == "ops":
@@ -975,6 +1019,27 @@ class CollabSession(QObject):
             self.rev = self._ot_client.rev
             if out is not None:
                 self._send({"t": "ops", "ops": out[0], "base": out[1]})
+            return
+        if t == "assign" and self.role == "guest":
+            amap = {}
+            for k, v in (msg.get("map") or {}).items():
+                try:
+                    amap[str(k)] = (int(v[0]), int(v[1]))
+                except (TypeError, ValueError, IndexError):
+                    continue
+            self.assign = amap
+            self.locksChanged.emit()
+            return
+        if t == "play":
+            who = str(msg.get("who") or "")
+            if who and who != self.name:
+                try:
+                    self.playReceived.emit(who, float(msg.get("at") or 0.0),
+                                           bool(msg.get("on")))
+                except (TypeError, ValueError):
+                    pass
+            if self.role == "host":
+                self._send(msg, skip=sock)
             return
         if t == "lock":
             self._take_lock(msg)
