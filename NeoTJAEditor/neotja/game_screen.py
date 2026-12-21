@@ -4321,8 +4321,8 @@ class _GameScreenBase:
         return max(ends) if ends else None
 
     def _end_effect_kind(self):
-        """どの演出を出すか。全部良ならドンダフルコンボ、不可なしならフルコンボ。
-        それ以外(クリア・失敗)はまだ無いので None。
+        """どの演出を出すか。全部良ならドンダフルコンボ、不可なしならフルコンボ、
+        魂ゲージがクリアに届いていればクリア。失敗はまだ無いので None。
 
         オート(再生モード)は全部良なので常にドンダフルコンボ。演奏モードは
         叩いた記録で決める。"""
@@ -4334,6 +4334,9 @@ class _GameScreenBase:
             return "donda"
         if play.bad == 0 and play.good + play.ok >= cp.total_notes():
             return "donda" if play.ok == 0 else "fullcombo"
+        gauge = self._gauge
+        if gauge is not None and gauge.cleared(play.gauge_hits()):
+            return "clear"
         return None
 
     def _draw_end_effect(self, p, now):
@@ -4345,6 +4348,11 @@ class _GameScreenBase:
         el = now - (end + end_effect.START_DELAY)
         prev, self._end_fx_prev = self._end_fx_prev, el
         if el < 0.0:
+            # 最後の打つものから0.6秒たったら(もう音符は流れていない)、
+            # 絵の読み込みと文字の切り分けを先に済ませておく。演出の頭で
+            # 0.3秒ほど止まって見えるのを防ぐ。
+            if el > -(end_effect.START_DELAY - 0.6):
+                end_effect.prepare(end_effect.load_cached(settings_mod.skin_dir()))
             return
         kind = self._end_effect_kind()
         if kind is None:

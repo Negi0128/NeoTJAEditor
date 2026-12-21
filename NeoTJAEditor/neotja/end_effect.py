@@ -14,8 +14,10 @@ import math
 import os
 from bisect import bisect_right
 
-from PySide6.QtCore import QRectF
-from PySide6.QtGui import QPainter, QPixmap
+from collections import deque
+
+from PySide6.QtCore import QPointF, QRectF
+from PySide6.QtGui import QImage, QPainter, QPixmap
 
 #: 演出の中心(レーンの横の真ん中)。BackGold.png の不透明な所 x=331..1280 の中央。
 CENTER_X = 805.5
@@ -36,6 +38,7 @@ ART = {
     "fan_r": "9_End/DondaFullCombo/Fan/R.png",
     "star": "9_End/Clear/Star.png",
     "fc_loop": "9_End/FullCombo/FullCombo_Loop.png",
+    "clear_chara": "9_End/Clear/Clear_Chara.png",
 }
 
 #: バチ(左の子)の動き。(f, 左上 x, 左上 y)。間は直線でつなぐ。
@@ -79,7 +82,8 @@ START_DELAY = 1.8
 
 
 #: 演出の声(skin 内の相対パス。skin_map が TNDE の ogg をデコードして置く)。
-SOUND = {"donda": "9_End/DondaFullCombo.wav", "fullcombo": "9_End/FullCombo.wav"}
+SOUND = {"donda": "9_End/DondaFullCombo.wav", "fullcombo": "9_End/FullCombo.wav",
+         "clear": "9_End/Clear.wav"}
 
 #: フルコンボ。TNDE が描き上げてある66コマ(950x320)を30コマ/秒で流し、
 #: そのあとは最後のコマに Loop(扇と文字だけの3段、各155)を重ねて光らせる。
@@ -104,7 +108,15 @@ def load_cached(skin_dir):
     return art
 
 
-_NEEDS = {"donda": ("gold", "bachi", "text"), "fullcombo": ("fc",)}
+_NEEDS = {"donda": ("gold", "bachi", "text"), "fullcombo": ("fc",),
+          "clear": ("clear_chara", "clear_text")}
+
+
+def prepare(art):
+    """重い下ごしらえ(文字を1文字ずつに分ける。約0.15秒)を先に済ませる。
+    演出の頭で引っかからないよう、ゲーム画面が手すきのうちに呼ぶ。"""
+    if "clear_text" in art and "clear_letters" not in art:
+        art["clear_letters"] = split_letters(art["clear_text"])
 
 
 def ready(art, kind="donda"):
@@ -119,6 +131,8 @@ def draw(p, art, kind, el):
         draw_donda(p, art, el)
     elif kind == "fullcombo":
         draw_fullcombo(p, art, el)
+    elif kind == "clear":
+        draw_clear(p, art, el)
 
 
 def draw_fullcombo(p, art, el):
@@ -270,20 +284,217 @@ GOLD_TOP, GOLD_BOTTOM = 192, 352
 
 #: 「クリア成功」(Clear_Text_End:上段が文字、下段が白)。左から拭き出し、白く光ってから消える。
 CLEAR_W, CLEAR_H = 334, 84
-_CLEAR_IN = (15.0, 24.0)
+
+# --- 「クリア成功」を1文字ずつ出す(アーケードの録画を1コマずつ測った) ---------
+#: 1文字目が出るコマと、文字の間隔(コマ。約0.04秒)。
+_LETTER_F0 = 15.0
+_LETTER_STEP = 1.25
+#: 1文字の出方。出た瞬間は少し浮いていて、2コマ後(約0.07秒)にいちばん高く、
+#: 7コマ後(約0.23秒)に元の位置へ収まる。アーケードは大きくもなるが、Neo は
+#: 上へのポップだけにする(利用者の指定 2026-12-22)。
+_LETTER_PEAK, _LETTER_SETTLE = 2.0, 7.0
+_LETTER_SCALE = 0.0
+_LETTER_LIFT = 10.0
+#: 文字を分ける境目(塗りの色のかたまりの中心の x)。ク|リ|ア|成|功。
+_LETTER_CUTS = (60, 125, 187, 257)
 _CLEAR_WHITE = (29.0, 34.0)
 _CLEAR_OUT = 36.0
 
 
-def _clear_text(d, f):
-    if not (_CLEAR_IN[0] <= f < _CLEAR_OUT + 2):
+#: クリアだけの続き(アーケードの録画から)。文字がそろって約0.4秒後に1回だけ
+#: 白く光って戻る。その後は文字のまわりで星が瞬き、バチは軽く上下に揺れ続ける。
+_CLEAR_FLASH = (36.0, 38.0, 44.0)       # 光り始め・いちばん白い・戻りきり
+_SPARKLE_F = 52.0                        # 星が瞬き始める
+_SPARKLE_EVERY = 4                       # 何コマごとに1つ増やすか
+_SPARKLE_LIFE = 10                       # 1つの星が出ている長さ(コマ)
+_BOB_PERIOD = 21.0                       # バチの揺れの周期(コマ。約0.7秒)
+_BOB_PX = 3.0
+
+
+def split_letters(pm):
+    """Clear_Text_End.png を1文字ずつの絵に分ける。
+
+    文字どうしは縁取りでつながっていて縦にまっすぐは切れない(クの払いが
+    リの下へ入り込む)。そこで、縁取りの内側の橙の塗りを色のかたまりごとに
+    拾って文字を決め、残りの縁取りは「いちばん近い塗りの文字」へ配る。
+    返り値は文字ごとの (上段の絵, 下段の白の絵, 足元の中心 x, 足元 y)。"""
+    img = pm.toImage().convertToFormat(QImage.Format_ARGB32)
+    w, h = min(img.width(), CLEAR_W), min(img.height() // 2, CLEAR_H)
+    if w <= 0 or h <= 0:
+        return []
+    px = [[img.pixel(x, y) for x in range(w)] for y in range(h)]
+    lab = [[-1] * w for _ in range(h)]
+    q = deque()
+    for y in range(h):
+        row = px[y]
+        for x in range(w):
+            c = row[x]
+            a, r, b = (c >> 24) & 255, (c >> 16) & 255, c & 255
+            if a > 200 and r > 170 and b < 140 and r - b > 80:
+                lab[y][x] = -2            # 塗り(どの文字かは後で決める)
+    # 塗りのかたまりごとに中心の x で文字を決める。
+    for y in range(h):
+        for x in range(w):
+            if lab[y][x] != -2:
+                continue
+            comp, sx = [(y, x)], 0
+            lab[y][x] = -3
+            i = 0
+            while i < len(comp):
+                cy, cx = comp[i]
+                i += 1
+                sx += cx
+                for ny, nx in ((cy + 1, cx), (cy - 1, cx), (cy, cx + 1), (cy, cx - 1)):
+                    if 0 <= ny < h and 0 <= nx < w and lab[ny][nx] == -2:
+                        lab[ny][nx] = -3
+                        comp.append((ny, nx))
+            k = bisect_right(_LETTER_CUTS, sx / len(comp))
+            for cy, cx in comp:
+                lab[cy][cx] = k
+                q.append((cy, cx))
+    # 縁取りなど残りの見える画素は、近い塗りの文字へ(広がり探索)。
+    while q:
+        cy, cx = q.popleft()
+        k = lab[cy][cx]
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                ny, nx = cy + dy, cx + dx
+                if (0 <= ny < h and 0 <= nx < w and lab[ny][nx] == -1
+                        and (px[ny][nx] >> 24) & 255):
+                    lab[ny][nx] = k
+                    q.append((ny, nx))
+    n = len(_LETTER_CUTS) + 1
+    out = []
+    for k in range(n):
+        tops = [QImage(w, h, QImage.Format_ARGB32) for _ in range(2)]
+        for im in tops:
+            im.fill(0)
+        x0, x1, bottom = w, -1, -1
+        for y in range(h):
+            for x in range(w):
+                if lab[y][x] != k:
+                    continue
+                tops[0].setPixel(x, y, px[y][x])
+                tops[1].setPixel(x, y, img.pixel(x, y + h))
+                x0, x1, bottom = min(x0, x), max(x1, x), max(bottom, y)
+        if x1 < 0:
+            continue
+        out.append((QPixmap.fromImage(tops[0]), QPixmap.fromImage(tops[1]),
+                    (x0 + x1 + 1) / 2.0, bottom + 1.0))
+    return out
+
+
+def _letter_pose(u):
+    """文字が出てから u コマ目の (不透明度, 大きさ, 浮き)。"""
+    alpha = _clip((u + 1.0) / 1.5)
+    if u <= _LETTER_PEAK:
+        env = 0.8 + 0.2 * _clip((u + 1.0) / (_LETTER_PEAK + 1.0))
+    else:
+        v = _clip((u - _LETTER_PEAK) / (_LETTER_SETTLE - _LETTER_PEAK))
+        env = 1.0 - v * v * (3 - 2 * v)
+    return alpha, 1.0 + _LETTER_SCALE * env, _LETTER_LIFT * env
+
+
+def _clear_letters(d, f, x, y, fade, white):
+    """1文字ずつ跳ねながら出す。文字は足元の中心を軸に大きくなって浮く。"""
+    letters = d.art.get("clear_letters")
+    if letters is None:
+        letters = d.art["clear_letters"] = split_letters(d.art["clear_text"])
+    p = d.p
+    for i, (top, wh, cx, bottom) in enumerate(letters):
+        alpha, scale, lift = _letter_pose(f - (_LETTER_F0 + _LETTER_STEP * i))
+        a = alpha * fade
+        if a <= 0:
+            continue
+        p.save()
+        p.translate(QPointF(x + cx, y + bottom - lift))
+        p.scale(scale, scale)
+        p.translate(QPointF(-cx, -bottom))
+        p.setOpacity(d.base * a)
+        p.drawPixmap(0, 0, top)
+        if white > 0:
+            p.setOpacity(d.base * a * _clip(white))
+            p.drawPixmap(0, 0, wh)
+        p.restore()
+
+
+def _clear_text(d, f, stay=False):
+    """stay=True(クリア)は白く1回光ったあと、消えずにそのまま残す。"""
+    if f < _LETTER_F0 - 1 or (not stay and f >= _CLEAR_OUT + 2):
         return
     x, y = CENTER_X - CLEAR_W / 2, 212
-    wipe = _clip((f - _CLEAR_IN[0]) / (_CLEAR_IN[1] - _CLEAR_IN[0])) * CLEAR_W
-    fade = _clip((_CLEAR_OUT + 2 - f) / 2)
-    d.draw("clear_text", x, y, fade, QRectF(0, 0, wipe, CLEAR_H), w=wipe, h=CLEAR_H)
-    white = _clip((f - _CLEAR_WHITE[0]) / (_CLEAR_WHITE[1] - _CLEAR_WHITE[0])) * fade
-    d.draw("clear_text", x, y, white, QRectF(0, CLEAR_H, CLEAR_W, CLEAR_H))
+    fade = 1.0 if stay else _clip((_CLEAR_OUT + 2 - f) / 2)
+    if stay:
+        a, top, b = _CLEAR_FLASH
+        white = _clip((f - a) / (top - a)) * _clip((b - f) / (b - top))
+    else:
+        white = _clip((f - _CLEAR_WHITE[0]) / (_CLEAR_WHITE[1] - _CLEAR_WHITE[0]))
+    if "clear_text" in d.art:
+        _clear_letters(d, f, x, y, fade, white)
+
+
+def _hash01(n, salt):
+    """n ごとに決まる 0..1 の値(同じ時刻なら必ず同じ絵になるよう、乱数は使わない)。"""
+    v = math.sin(n * 12.9898 + salt * 78.233) * 43758.5453
+    return v - math.floor(v)
+
+
+def _sparkles(d, f):
+    """文字のまわりで瞬く小さな星。"""
+    if f < _SPARKLE_F or "star" not in d.art:
+        return
+    x0, y0 = CENTER_X - CLEAR_W / 2 - 10, 212 - 6
+    first = int((f - _SPARKLE_F - _SPARKLE_LIFE) // _SPARKLE_EVERY) + 1
+    last = int((f - _SPARKLE_F) // _SPARKLE_EVERY)
+    for n in range(max(0, first), last + 1):
+        t = (f - _SPARKLE_F - n * _SPARKLE_EVERY) / _SPARKLE_LIFE
+        if not 0.0 < t < 1.0:
+            continue
+        size = (24 + 12 * _hash01(n, 3)) * math.sin(math.pi * t)
+        cx = x0 + (CLEAR_W + 20) * _hash01(n, 1)
+        cy = y0 + (CLEAR_H + 12) * _hash01(n, 2)
+        d.draw("star", cx - size / 2, cy - size / 2, 2.0 * math.sin(math.pi * t),
+               add=True, w=size, h=size)
+
+
+#: クリアのバチ(Clear_Chara.png、180四方の6コマ×左右2段)。絵の並びは
+#: Bachi.png と同じで、頭の2コマだけ入れ替わっている。
+CLEAR_CHARA = 180
+_CLEAR_POSE = (1, 0, 2, 3, 4, 5)
+#: クリアのバチはドンダフルコンボと同じ動きで出てきて、f37 の立ち位置で止まる
+#: (その先の跳び上がりは金に変わる演出の一部なので使わない)。
+CLEAR_HOLD_F = 37
+
+
+def _clear_chara(d, f):
+    x, y = _bachi_pos(min(f, CLEAR_HOLD_F))
+    if f > CLEAR_HOLD_F:
+        # 止まったあとは軽く上下に揺れる(沈んで戻る)。
+        y += _BOB_PX * (1 - math.cos(2 * math.pi * (f - CLEAR_HOLD_F) / _BOB_PERIOD)) / 2
+    pose = _CLEAR_POSE[_POSES[bisect_right(_POSE_AT, f)]]
+    alpha = (f + 1) / 6
+    # Bachi.png(151x168)と足元・横の中心をそろえる。
+    dx, dy = (CLEAR_CHARA - BACHI_W) / 2, CLEAR_CHARA - BACHI_H
+    for row, left in ((0, x), (1, 2 * CENTER_X - x - BACHI_W)):
+        d.draw("clear_chara", left - dx, y - dy, alpha,
+               QRectF(pose * CLEAR_CHARA, row * CLEAR_CHARA, CLEAR_CHARA, CLEAR_CHARA))
+
+
+def draw_clear(p, art, el):
+    """クリア(ノルマに届いたがフルコンボではない)。el は演出の頭からの秒。"""
+    if el < 0:
+        return
+    f = el * FPS
+    d = _Painter(p, art)
+    p.save()
+    p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+    p.translate(0, LANE_DY)
+    try:
+        _clear_text(d, f, stay=True)
+        _sparkles(d, f)
+        _clear_chara(d, f)
+    finally:
+        p.restore()
 
 
 def draw_donda(p, art, el):

@@ -1084,6 +1084,15 @@ SKIN_MAP["9_End/FullCombo/FullCombo_Loop.png"] = {
     "kind": KIND_COPY, "source": _END + "FullCombo/FullCombo_Loop.png",
     "rect": None, "exact": True, "note": None,
 }
+SKIN_MAP["9_End/Clear/Clear_Chara.png"] = {
+    "kind": KIND_COPY, "source": _END + "Clear/Clear_Chara.png",
+    "rect": None, "exact": True, "note": None,
+}
+SKIN_MAP["9_End/Clear.wav"] = {
+    "kind": KIND_DECODE, "source": "TNDE-R/Sounds/Clear.ogg",
+    "rect": None, "exact": True,
+    "note": "クリアの声。演出の頭で1回鳴らす。",
+}
 SKIN_MAP["9_End/FullCombo.wav"] = {
     "kind": KIND_DECODE, "source": "TNDE-R/Sounds/Full combo.ogg",
     "rect": None, "exact": True,
