@@ -2340,6 +2340,7 @@ class MainWindow(QMainWindow):
         fm.addSeparator()
         fm.addAction("上書き保存  Ctrl+S", self.save_file)
         fm.addAction("名前を付けて保存", self.save_file_as)
+        self.plugin_manager.attach_export_menu(fm.addMenu("プラグインで書き出す"))
         fm.addSeparator()
         fm.addAction("終了", self.close)
 

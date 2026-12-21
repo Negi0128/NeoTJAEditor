@@ -41,6 +41,10 @@ def teardown(neo):   # 任意。止めるときに呼ばれる
 | `neo.selection_lines()` | 選んでいる範囲の (最初の行, 最後の行)(無ければ None) |
 | `neo.message(文字)` / `neo.ask(文字)` | お知らせ / はい・いいえ |
 | `neo.status(文字)` | 窓の下の行に短く出す |
+| `neo.add_overlay(描く関数)` | 再生画面に絵を重ねる(下の例)。録画の動画にも入る |
+| `neo.refresh_screen()` | 止まっている再生画面を描き直す |
+| `neo.add_exporter(名前, 拡張子, 関数)` | ファイル → プラグインで書き出す に形式を足す。関数(text) は str か bytes を返す |
+| `neo.chart_data()` | カーソルのあるコースの解析結果(dict)。無ければ None |
 | `neo.on(出来事, 関数)` | 出来事を待つ(下の表) |
 | `neo.add_panel(題, QWidget)` | 自分の窓を足す。メニュー「プラグイン」で出し入れ |
 | `neo.set_settings_page(作る関数)` | プラグイン設定の「設定...」に出す画面。作る関数(parent) は QWidget を返す |
@@ -72,6 +76,30 @@ def setup(neo):
 
 `detarame/`(でたらめ)は、指定した小節を 16分の 1・2・0 でたらめ譜面に
 作り直します。小節番号を聞く窓・譜面の読み方・書き換え・設定の使い方の例です。
+
+### 再生画面に重ねる(neo.add_overlay)
+
+描く関数は毎コマ `(painter, 秒)` で呼ばれます。painter は QPainter、座標は
+1280x720 のまま。秒は譜面の時刻です。重い処理は避けてください(毎コマ呼ばれます)。
+エラーを出した描く関数は自動で外れます。
+
+```python
+from PySide6.QtGui import QColor
+
+def setup(neo):
+    def draw(p, t):
+        p.setPen(QColor("#ffe14d"))
+        p.drawText(1100, 700, f"{t:.2f}")
+    neo.add_overlay(draw)
+```
+
+### 書き出しの形式を足す(neo.add_exporter)
+
+```python
+def setup(neo):
+    neo.add_exporter("音符の数", "txt",
+                     lambda text: str(sum(c in "1234" for c in text)))
+```
 
 ## 入れ方
 

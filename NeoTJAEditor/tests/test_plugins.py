@@ -226,6 +226,54 @@ class EventsPanelTest(unittest.TestCase):
             self.assertEqual(menu.actions(), [])
 
 
+class OverlayExportTest(unittest.TestCase):
+    def test_overlay_registers_and_broken_one_is_removed(self):
+        from neotja.game_screen import _GameScreenBase
+        from PySide6.QtGui import QImage, QPainter
+        with tempfile.TemporaryDirectory() as d:
+            _write(Path(d) / "o", pid="o", code=(
+                "calls = []\n"
+                "def setup(neo):\n"
+                "    neo.add_overlay(lambda p, t: calls.append(t))\n"
+                "    neo.add_overlay(lambda p, t: 1/0)\n"))
+            _win, _cfg, mgr, _m = _manager(d)
+            _enable(mgr, "o")
+            info = mgr.load_all()[0]
+            self.assertEqual(len(_GameScreenBase.plugin_overlays), 2)
+
+            class _Fake:
+                class chart_preview:
+                    @staticmethod
+                    def game_state():
+                        return (1.5, 0, None)
+            img = QImage(10, 10, QImage.Format_ARGB32)
+            p = QPainter(img)
+            _GameScreenBase._draw_plugin_overlays(_Fake(), p)
+            p.end()
+            self.assertEqual(info.module.calls, [1.5])
+            self.assertEqual(len(_GameScreenBase.plugin_overlays), 1)   # 壊れた方は外れた
+            self.assertIn("ZeroDivisionError", info.error)
+            mgr.unload_all()
+            self.assertEqual(_GameScreenBase.plugin_overlays, [])
+
+    def test_exporter_menu_appears_and_goes(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(Path(d) / "x", pid="x", code=(
+                "def setup(neo):\n"
+                "    neo.add_exporter('メモ', 'txt', lambda text: text.upper())\n"))
+            win, _cfg, mgr, _m = _manager(d)
+            em = QMenu("書き出す", win)
+            mgr.attach_export_menu(em)
+            self.assertFalse(em.menuAction().isVisible())
+            _enable(mgr, "x")
+            mgr.load_all()
+            self.assertEqual([a.text() for a in em.actions()], ["メモ (*.txt)"])
+            self.assertTrue(em.menuAction().isVisible())
+            mgr.unload_all()
+            self.assertEqual(em.actions(), [])
+            self.assertFalse(em.menuAction().isVisible())
+
+
 def _sample_module():
     import importlib.util
     spec = importlib.util.spec_from_file_location("detarame_sample", str(SAMPLE / "main.py"))

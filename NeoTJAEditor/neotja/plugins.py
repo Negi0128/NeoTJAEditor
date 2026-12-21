@@ -223,6 +223,8 @@ class PluginAPI:
         self._commands = []          # (QAction)
         self._handlers = {}          # 出来事 -> [関数]
         self._panels = []            # (窓, QAction)
+        self._overlays = []          # 重ね描きの関数
+        self._exporters = []         # QAction(ファイル → プラグインで書き出す)
         self._settings_factory = None
         self.app_version = VERSION
         self.api_version = API_VERSION
@@ -255,6 +257,38 @@ class PluginAPI:
         """プラグイン設定の画面に「設定...」を出す。factory(parent) は QWidget を返す。
         閉じるときに neo.save_settings() が呼ばれる。"""
         self._settings_factory = factory
+
+    def add_overlay(self, func):
+        """再生画面(1280x720)に絵を重ねる。func(painter, seconds) を毎コマ呼ぶ。
+        seconds は譜面の時刻。painter は QPainter(座標は 1280x720 のまま)。
+        プレビュー・別窓・録画の動画すべてに入る。"""
+        from .game_screen import _GameScreenBase
+        entry = (func, self._info)
+        _GameScreenBase.plugin_overlays.append(entry)
+        self._overlays.append(entry)
+        self.refresh_screen()
+
+    def refresh_screen(self):
+        """止まっている再生画面を描き直す(重ね描きの中身を変えたとき)。"""
+        pd = getattr(self.main_window, "preview_dock", None)
+        for name in ("game_screen", "game_preview_window"):
+            try:
+                getattr(pd, name).update()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def add_exporter(self, label, extension, func):
+        """ファイル → プラグインで書き出す に形式を足す。
+        func(text) は書き出す中身(str か bytes)を返す。text は譜面の文字全部。
+        extension は "csv" のような拡張子。保存先は利用者が選ぶ。"""
+        return self._manager._add_exporter(self, label, extension, func)
+
+    def chart_data(self):
+        """カーソルのあるコースの解析結果(プレビューと同じ dict)。無ければ None。"""
+        try:
+            return self.main_window._shown_preview[1]
+        except Exception:  # noqa: BLE001
+            return None
 
     def status(self, text, msec=5000):
         """窓の下の行に短く出す。"""
@@ -446,6 +480,23 @@ class PluginManager:
                     pass
             api._panels = []
             api._handlers = {}
+            if api._overlays:
+                from .game_screen import _GameScreenBase
+                for entry in api._overlays:
+                    try:
+                        _GameScreenBase.plugin_overlays.remove(entry)
+                    except ValueError:
+                        pass
+                api._overlays = []
+                api.refresh_screen()
+            for act in api._exporters:
+                try:
+                    if self._export_menu is not None:
+                        self._export_menu.removeAction(act)
+                    act.deleteLater()
+                except Exception:  # noqa: BLE001
+                    pass
+            api._exporters = []
             for act in api._commands:
                 try:
                     if self._menu is not None:
@@ -467,6 +518,52 @@ class PluginManager:
         self._sync_menu()
 
     # --- メニュー -------------------------------------------------------
+    _export_menu = None
+
+    def attach_export_menu(self, menu):
+        """ファイル → プラグインで書き出す。形式が無いあいだは隠す。"""
+        self._export_menu = menu
+        self._sync_menu()
+
+    def _add_exporter(self, api, label, extension, func):
+        from PySide6.QtGui import QAction
+        ext = str(extension).lstrip(".") or "txt"
+        act = QAction(f"{label} (*.{ext})", self.main_window)
+
+        def run():
+            from PySide6.QtWidgets import QFileDialog, QMessageBox
+            mw = self.main_window
+            text = mw.editor.toPlainText()
+            cur = getattr(mw, "current_file", None) or ""
+            base = os.path.splitext(cur)[0] if cur else "譜面"
+            path, _f = QFileDialog.getSaveFileName(
+                mw, label, f"{base}.{ext}", f"{label} (*.{ext})")
+            if not path:
+                return
+            if not self.emit("before_export", path=path):
+                QMessageBox.information(mw, label, "プラグインが書き出しを取りやめました。")
+                return
+            try:
+                data = func(text)
+                if isinstance(data, str):
+                    data = data.encode("utf-8")
+                if not isinstance(data, (bytes, bytearray)):
+                    raise TypeError("書き出す関数は str か bytes を返してください")
+                with open(path, "wb") as f:
+                    f.write(data)
+            except Exception:  # noqa: BLE001
+                api._info.error = _short_tb()
+                QMessageBox.warning(mw, label, f"書き出せませんでした。\n\n{api._info.error}")
+                return
+            mw.statusBar().showMessage(f"書き出しました: {path}", 6000)
+
+        act.triggered.connect(run)
+        api._exporters.append(act)
+        if self._export_menu is not None:
+            self._export_menu.addAction(act)
+        self._sync_menu()
+        return act
+
     def attach_menu(self, menu):
         """プラグインのコマンドを並べるメニュー(メニューバーの「プラグイン」)。"""
         self._menu = menu
@@ -477,6 +574,8 @@ class PluginManager:
             has = any(info.api is not None and (info.api._commands or info.api._panels)
                       for info in self.plugins)
             self._menu.menuAction().setVisible(has)
+        if self._export_menu is not None:
+            self._export_menu.menuAction().setVisible(bool(self._export_menu.actions()))
 
     def emit(self, event, **kw):
         """出来事を全部のプラグインへ配る。プラグインの例外は外へ出さない。

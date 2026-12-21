@@ -4903,8 +4903,37 @@ class _GameScreenBase:
             pane.paint_pane(p)
             p.restore()
 
+        # --- プラグインの重ね描き(neo.add_overlay)。録画にも入る ---
+        self._draw_plugin_overlays(p)
+
         # --- 画面切り替えの黒(Player のフェード。既定 0 で何もしない) ---
         self._draw_fade_dim(p)
+
+    #: プラグインの重ね描き。[(関数, 持ち主の PluginInfo)]。クラス全体で共有
+    #: (プレビュー・別窓・録画のどの画面にも同じものを出す)。
+    plugin_overlays = []
+
+    def _draw_plugin_overlays(self, p):
+        if not _GameScreenBase.plugin_overlays:
+            return
+        try:
+            now = float(self.chart_preview.game_state()[0])
+        except Exception:  # noqa: BLE001
+            now = 0.0
+        for func, info in list(_GameScreenBase.plugin_overlays):
+            p.save()
+            try:
+                func(p, now)
+            except Exception:  # noqa: BLE001
+                # 毎コマ出し続けないよう、壊れた絵は外す。
+                try:
+                    _GameScreenBase.plugin_overlays.remove((func, info))
+                    import traceback
+                    info.error = "重ね描きでエラー(外しました):\n" + traceback.format_exc(limit=4)
+                except Exception:  # noqa: BLE001
+                    pass
+            finally:
+                p.restore()
 
     # ------------------------------------------------------------------
     # 歌詞(#LYRIC / 利用者の指定 2026-10-17: 通常モードの画面下に出す)
