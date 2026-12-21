@@ -741,8 +741,10 @@ DANCER_JOIN_RATIO = 0.33
 #: 足元を置く y。フッターの上端に合わせる(実機もここで脚が切れる)。
 DANCER_FEET_Y = FOOTER_Y
 
-#: 16コマを何拍で1周するか。実機の 48コマ = 2拍 に合わせる。
-DANCER_BEATS_PER_LOOP = 4.0
+#: 16コマを何拍で1周するか。アーケードの録画(YouTube Zj7mzDVoV2A、Lightning
+#: Beams、BPM 約225)で犬の踊り子は 1.6秒 = **6拍**で1周(半周3拍で左右が
+#: 入れ替わる)。前に別の録画で測った 2.017秒も BPM 約178 の6拍にあたる。
+DANCER_BEATS_PER_LOOP = 6.0
 #: BPM が読めないときのコマ送り(秒/1周)。BPM150 の 2拍 = 0.8 秒。
 DANCER_FALLBACK_LOOP_SEC = 0.8
 # コマ送りは**等間隔ではない**。実機キャプチャ
@@ -762,7 +764,7 @@ DANCER_FALLBACK_LOOP_SEC = 0.8
 DANCER_HOLD_FRAMES = (0, 8)      # 長く止まるコマ
 DANCER_HOLD_WEIGHT = 4.5         # 止めは通常の何倍の長さか(実測 19/4.3 ≒ 4.4)
 DANCER_LOOP_SEC = 121.0 / 60.0   # 1周(秒)。実測 2.017 秒
-DANCER_USE_BEATS = False         # True にすると拍に同期させる(下の拍数で1周)
+DANCER_USE_BEATS = True          # 拍に同期させる(DANCER_BEATS_PER_LOOP 拍で1周。2026-12-22)
 
 # --- クリア(ノルマ到達)後の背景 -----------------------------------------
 # 実機キャプチャ(G:\Captures\CBK譜面ジャーのお部屋\超人\2026-08-26 12-41-48.mp4、
