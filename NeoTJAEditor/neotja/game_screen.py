@@ -4322,7 +4322,7 @@ class _GameScreenBase:
 
     def _end_effect_kind(self):
         """どの演出を出すか。全部良ならドンダフルコンボ、不可なしならフルコンボ、
-        魂ゲージがクリアに届いていればクリア。失敗はまだ無いので None。
+        魂ゲージがクリアに届いていればクリア、届いていなければクリア失敗。
 
         オート(再生モード)は全部良なので常にドンダフルコンボ。演奏モードは
         叩いた記録で決める。"""
@@ -4337,7 +4337,7 @@ class _GameScreenBase:
         gauge = self._gauge
         if gauge is not None and gauge.cleared(play.gauge_hits()):
             return "clear"
-        return None
+        return "failed"
 
     def _draw_end_effect(self, p, now):
         # 毎コマ求める(音符1つの手早い書き換えは set_chart を通らないので、

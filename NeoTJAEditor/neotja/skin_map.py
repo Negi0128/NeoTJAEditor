@@ -1093,6 +1093,20 @@ SKIN_MAP["9_End/Clear.wav"] = {
     "rect": None, "exact": True,
     "note": "クリアの声。演出の頭で1回鳴らす。",
 }
+for _i in range(26):
+    SKIN_MAP["9_End/ClearFailed/%d.png" % _i] = {
+        "kind": KIND_COPY, "source": _END + "ClearFailed/%d.png" % _i,
+        "rect": None, "exact": True, "note": None,
+    }
+SKIN_MAP["9_End/ClearFailed/Clear_Failed1.png"] = {
+    "kind": KIND_COPY, "source": _END + "ClearFailed/Clear_Failed1.png",
+    "rect": None, "exact": True, "note": None,
+}
+SKIN_MAP["9_End/Failed.wav"] = {
+    "kind": KIND_DECODE, "source": "TNDE-R/Sounds/Failed.ogg",
+    "rect": None, "exact": True,
+    "note": "クリア失敗の声。演出の頭で1回鳴らす。",
+}
 SKIN_MAP["9_End/FullCombo.wav"] = {
     "kind": KIND_DECODE, "source": "TNDE-R/Sounds/Full combo.ogg",
     "rect": None, "exact": True,

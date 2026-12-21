@@ -20,6 +20,7 @@ def _dummy_art():
         return p
     art = {k: pm(1280, 720) if k == "gold" else pm(906, 336) for k in end_effect.ART}
     art["fc"] = [pm(950, 320)] * 4
+    art["failed"] = [pm(600, 230)] * 4
     art["paper_in"] = [pm(214, 175)] * 3
     art["paper_loop"] = [pm(214, 175)] * 2
     return art
@@ -29,7 +30,8 @@ class SkinMapTest(unittest.TestCase):
     def test_every_asset_is_extracted_from_tnde(self):
         for rel in list(end_effect.ART.values()) + list(end_effect.SOUND.values()):
             self.assertIsNotNone(skin_map.lookup(rel), rel)
-        for pat, n in (end_effect.PAPER_IN, end_effect.PAPER_LOOP):
+        for pat, n in (end_effect.PAPER_IN, end_effect.PAPER_LOOP,
+                       end_effect.FC_FRAMES, end_effect.FAILED_FRAMES):
             for i in range(n):
                 self.assertIsNotNone(skin_map.lookup(pat % i), pat % i)
 
@@ -44,6 +46,7 @@ class DrawTest(unittest.TestCase):
             end_effect.draw_donda(p, art, i / 30.0)
             end_effect.draw_fullcombo(p, art, i / 30.0)
             end_effect.draw_clear(p, art, i / 30.0)
+            end_effect.draw_failed(p, art, i / 30.0)
             p.end()
 
     def test_missing_art_is_not_ready(self):
@@ -102,7 +105,7 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(_screen(_Lane([1.0, 2.0], play=_Play(2, 0, 0)))._end_effect_kind(), "donda")
         self.assertEqual(_screen(_Lane([1.0, 2.0], play=_Play(1, 1, 0)))._end_effect_kind(), "fullcombo")
         self.assertEqual(_screen(_Lane([1.0, 2.0], play=_Play(1, 0, 1)))._end_effect_kind(), "clear")
-        self.assertIsNone(_screen(_Lane([1.0, 2.0], play=_Play(1, 0, 1)), need=2)._end_effect_kind())
+        self.assertEqual(_screen(_Lane([1.0, 2.0], play=_Play(1, 0, 1)), need=2)._end_effect_kind(), "failed")
         self.assertIsNone(_screen(_Lane([]))._end_effect_kind())
 
     def test_starts_after_delay_and_sounds_once(self):

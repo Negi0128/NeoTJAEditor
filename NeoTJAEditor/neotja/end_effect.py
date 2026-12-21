@@ -39,6 +39,7 @@ ART = {
     "star": "9_End/Clear/Star.png",
     "fc_loop": "9_End/FullCombo/FullCombo_Loop.png",
     "clear_chara": "9_End/Clear/Clear_Chara.png",
+    "failed_loop": "9_End/ClearFailed/Clear_Failed1.png",
 }
 
 #: バチ(左の子)の動き。(f, 左上 x, 左上 y)。間は直線でつなぐ。
@@ -83,7 +84,17 @@ START_DELAY = 1.8
 
 #: 演出の声(skin 内の相対パス。skin_map が TNDE の ogg をデコードして置く)。
 SOUND = {"donda": "9_End/DondaFullCombo.wav", "fullcombo": "9_End/FullCombo.wav",
-         "clear": "9_End/Clear.wav"}
+         "clear": "9_End/Clear.wav", "failed": "9_End/Failed.wav"}
+
+#: クリア失敗。TNDE が描き上げてある26コマ(600x230)を30コマ/秒で流し、
+#: そのあとは Clear_Failed1(倒れたバチが揺れる3段、各150)を繰り返す。
+FAILED_FRAMES = ("9_End/ClearFailed/%d.png", 26)
+#: コマの左上(TNDE の座標)。横はレーンの中央、縦は1コマ目の立ったバチの
+#: 足元をドンダフルコンボの立ち位置(y=343)に合わせた。
+FAILED_X, FAILED_Y = CENTER_X - 300, 145
+#: Loop の1段がコマのどこに重なるか(26コマ目と文字が1画素も違わずに重なる位置)。
+FAILED_LOOP_DX, FAILED_LOOP_Y, FAILED_LOOP_H = -3, 47, 150
+FAILED_LOOP_STEP = 5
 
 #: フルコンボ。TNDE が描き上げてある66コマ(950x320)を30コマ/秒で流し、
 #: そのあとは最後のコマに Loop(扇と文字だけの3段、各155)を重ねて光らせる。
@@ -109,7 +120,7 @@ def load_cached(skin_dir):
 
 
 _NEEDS = {"donda": ("gold", "bachi", "text"), "fullcombo": ("fc",),
-          "clear": ("clear_chara", "clear_text")}
+          "clear": ("clear_chara", "clear_text"), "failed": ("failed",)}
 
 
 def prepare(art):
@@ -133,6 +144,34 @@ def draw(p, art, kind, el):
         draw_fullcombo(p, art, el)
     elif kind == "clear":
         draw_clear(p, art, el)
+    elif kind == "failed":
+        draw_failed(p, art, el)
+
+
+def draw_failed(p, art, el):
+    """クリア失敗(魂ゲージがクリアに届かなかった)。el は演出の頭からの秒。"""
+    if el < 0:
+        return
+    frames = art.get("failed")
+    if not frames:
+        return
+    k = int(el * FPS)
+    p.save()
+    p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+    p.translate(0, LANE_DY)
+    try:
+        last = len(frames) - 1
+        loop = art.get("failed_loop")
+        if k > last and loop is not None:
+            row = ((k - last - 1) // FAILED_LOOP_STEP) % 3
+            p.drawPixmap(QRectF(FAILED_X + FAILED_LOOP_DX, FAILED_Y + FAILED_LOOP_Y,
+                                600, FAILED_LOOP_H), loop,
+                         QRectF(0, row * FAILED_LOOP_H, 600, FAILED_LOOP_H))
+        else:
+            p.drawPixmap(QRectF(FAILED_X, FAILED_Y, 600, 230), frames[min(k, last)],
+                         QRectF(0, 0, 600, 230))
+    finally:
+        p.restore()
 
 
 def draw_fullcombo(p, art, el):
@@ -173,7 +212,7 @@ def load(skin_dir):
             if not pm.isNull():
                 art[key] = pm
     for key, (pat, n) in (("paper_in", PAPER_IN), ("paper_loop", PAPER_LOOP),
-                          ("fc", FC_FRAMES)):
+                          ("fc", FC_FRAMES), ("failed", FAILED_FRAMES)):
         frames = []
         for i in range(n):
             pm = QPixmap(os.path.join(skin_dir, pat % i))
