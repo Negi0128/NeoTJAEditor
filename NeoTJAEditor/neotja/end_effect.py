@@ -61,6 +61,13 @@ _FAN_AT = (39.2, 39.8, 40.5, 41.5, 42.5)
 
 BACHI_W, BACHI_H = 151, 168
 FAN_W = 221
+#: 開ききった「祝」の扇を、縦だけ 100% ↔ 105% で伸び縮みさせて仰いでいる
+#: ように見せる(利用者の指定 2026-12-22)。下端(持ち手)を固定。
+#: 0.125秒で1往復(30fps で 3.75コマ)。開ききってから3往復ぶんは止めておく。
+FAN_H = 143
+FAN_STRETCH = 0.05
+FAN_SQUASH_PERIOD = 0.125 * 30.0
+FAN_STILL_CYCLES = 3
 
 #: 演出の長さ(秒)。この後は最後の絵のまま。
 DURATION = 160 / FPS
@@ -675,6 +682,14 @@ def draw_clear(p, art, el):
         p.restore()
 
 
+def _fan_scale(f):
+    """「祝」の扇の縦の倍率。開ききって3往復ぶんは 1.0、そのあと 1.0 ↔ 1.05。"""
+    t = f - _FAN_AT[-1] - FAN_STILL_CYCLES * FAN_SQUASH_PERIOD
+    if t <= 0:
+        return 1.0
+    return 1.0 + FAN_STRETCH * (1 - math.cos(2 * math.pi * t / FAN_SQUASH_PERIOD)) / 2
+
+
 def draw_donda(p, art, el):
     """ドンダフルコンボ。el は演出の頭からの秒。"""
     if el < 0:
@@ -692,8 +707,11 @@ def draw_donda(p, art, el):
         _clear_text(d, f)
         if f >= 37:
             i = bisect_right(_FAN_AT, f)
-            d.draw("fan_l", 380, 197, src=QRectF(FAN_W * i, 0, FAN_W, 143))
-            d.draw("fan_r", 2 * CENTER_X - 380 - FAN_W, 197, src=QRectF(FAN_W * i, 0, FAN_W, 143))
+            src = QRectF(FAN_W * i, 0, FAN_W, FAN_H)
+            h = FAN_H * _fan_scale(f)
+            top = 197 + FAN_H - h
+            d.draw("fan_l", 380, top, src=src, h=h)
+            d.draw("fan_r", 2 * CENTER_X - 380 - FAN_W, top, src=src, h=h)
         if f >= 34:
             tx = CENTER_X - 327.5
             d.draw("rainbow", tx, 184, 0.76 * _clip((f - 34) / 3))
