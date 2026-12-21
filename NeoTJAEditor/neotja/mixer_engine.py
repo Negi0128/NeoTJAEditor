@@ -375,6 +375,7 @@ class MixerCore:
             op = cmd[0]
             if op == "seek":
                 self._apply_seek(cmd[1])
+                self._fade_end_voices()
                 # 沈んだままシーク先の頭を小さく出さない。飛んだ先の音は
                 # 直前の音とつながっていないので、掛けていた減衰も持ち越さない。
                 self._lim_gain = 1.0
@@ -385,6 +386,7 @@ class MixerCore:
                 self._lim_gain = 1.0
             elif op == "pause":
                 self.playing = False
+                self._fade_end_voices()
             elif op == "rate":
                 self.rate = max(0.25, min(2.0, float(cmd[1])))
             elif op == "vol":
@@ -463,6 +465,21 @@ class MixerCore:
         self._metro_cursor = bisect.bisect_left(self.metro_times, t)
 
     # ---- ボイス生成 ----
+    def _fade_end_voices(self):
+        """曲の終わりの演出の声(bank の "end_*")を、追い出しと同じ短い
+        フェードで消す。止めた・シークしたときに呼ぶ。
+
+        効果音は止めても最後まで鳴らす作り(打音の余韻をぶつっと切らない)
+        だが、終わりの声は4〜7秒あるので、止めたあとも鳴り続けてしまう。"""
+        ends = [pcm for k, pcm in self.bank.items()
+                if isinstance(k, str) and k.startswith("end_") and pcm is not None]
+        if not ends:
+            return
+        fade = max(1, int(self.device_sr * _EVICT_FADE_SEC))
+        for v in self.voices:
+            if v[4] == 0 and any(v[0] is pcm for pcm in ends):
+                v[4] = fade
+
     def _spawn(self, pcm: np.ndarray, offset: int, is_metro: bool):
         """ボイスを1本足す。要素は [pcm, 読み位置, メトロノームか, 開始の遅れ,
         フェードの残り(0 = フェードしていない)]。"""
