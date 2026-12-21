@@ -289,12 +289,13 @@ CLEAR_W, CLEAR_H = 334, 84
 #: 1文字目が出るコマと、文字の間隔(コマ。約0.04秒)。
 _LETTER_F0 = 15.0
 _LETTER_STEP = 1.25
-#: 1文字の出方。出た瞬間は少し浮いていて、2コマ後(約0.07秒)にいちばん高く、
-#: 7コマ後(約0.23秒)に元の位置へ収まる。アーケードは大きくもなるが、Neo は
-#: 上へのポップだけにする(利用者の指定 2026-12-22)。
+#: 1文字の出方。足元を軸に**縦にだけ**引き伸ばされて出て、2コマ後(約0.07秒)に
+#: いちばん伸び、7コマ後(約0.23秒)に元の形へ縮んで収まる。アーケードの録画で
+#: 文字の上端は約15px(480p)上がるのに下端と幅はほとんど変わらない = 上への
+#: 引き伸ばし(利用者の指定 2026-12-22「上に引き伸ばされる感じ」)。
 _LETTER_PEAK, _LETTER_SETTLE = 2.0, 7.0
-_LETTER_SCALE = 0.0
-_LETTER_LIFT = 10.0
+_LETTER_STRETCH = 0.4                  # いちばん伸びたときの縦の倍率 - 1
+_LETTER_LIFT = 3.0                     # 足元のわずかな浮き
 #: 文字を分ける境目(塗りの色のかたまりの中心の x)。ク|リ|ア|成|功。
 _LETTER_CUTS = (60, 125, 187, 257)
 _CLEAR_WHITE = (29.0, 34.0)
@@ -385,30 +386,30 @@ def split_letters(pm):
 
 
 def _letter_pose(u):
-    """文字が出てから u コマ目の (不透明度, 大きさ, 浮き)。"""
+    """文字が出てから u コマ目の (不透明度, 縦の倍率, 浮き)。"""
     alpha = _clip((u + 1.0) / 1.5)
     if u <= _LETTER_PEAK:
         env = 0.8 + 0.2 * _clip((u + 1.0) / (_LETTER_PEAK + 1.0))
     else:
         v = _clip((u - _LETTER_PEAK) / (_LETTER_SETTLE - _LETTER_PEAK))
         env = 1.0 - v * v * (3 - 2 * v)
-    return alpha, 1.0 + _LETTER_SCALE * env, _LETTER_LIFT * env
+    return alpha, 1.0 + _LETTER_STRETCH * env, _LETTER_LIFT * env
 
 
 def _clear_letters(d, f, x, y, fade, white):
-    """1文字ずつ跳ねながら出す。文字は足元の中心を軸に大きくなって浮く。"""
+    """1文字ずつ出す。文字は足元を軸に上へ引き伸ばされてから縮んで収まる。"""
     letters = d.art.get("clear_letters")
     if letters is None:
         letters = d.art["clear_letters"] = split_letters(d.art["clear_text"])
     p = d.p
     for i, (top, wh, cx, bottom) in enumerate(letters):
-        alpha, scale, lift = _letter_pose(f - (_LETTER_F0 + _LETTER_STEP * i))
+        alpha, stretch, lift = _letter_pose(f - (_LETTER_F0 + _LETTER_STEP * i))
         a = alpha * fade
         if a <= 0:
             continue
         p.save()
         p.translate(QPointF(x + cx, y + bottom - lift))
-        p.scale(scale, scale)
+        p.scale(1.0, stretch)
         p.translate(QPointF(-cx, -bottom))
         p.setOpacity(d.base * a)
         p.drawPixmap(0, 0, top)
