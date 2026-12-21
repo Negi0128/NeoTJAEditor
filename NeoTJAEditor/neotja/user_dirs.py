@@ -34,6 +34,8 @@ SUBDIRS = {
     "jackets": "ジャケット",
     # DAW で音源を上書きする前の控え(利用者の指定 2026-12-04)。
     "audio_backups": "音源の控え",
+    # 利用者が入れたプラグイン(neotja/plugins.py)。
+    "plugins": "プラグイン",
 }
 #: 置き場所を差し替える環境変数。
 ENV_VAR = "NEOTJA_USER_DIR"

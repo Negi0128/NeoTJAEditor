@@ -45,9 +45,12 @@ _SETTINGS_KEYS = (
     "record_output_dir", "record_last_dir",
     # 録画の音量。"auto"(大きい曲を下げる)か "keep"(そのまま)。
     "record_loudness",
-    # 録画に曲の終わりの演出の声を入れるか。
+    # クリア演出を始める位置("bar" / "note")と、クリアボイスを鳴らすか
+    # (再生と録画で共通)。
     "record_end_effect_anchor",
     "clear_voice_enabled",
+    # プラグイン(neotja/plugins.py): 有効/無効・確かめた中身の指紋・各自の設定。
+    "plugins",
     # 録画の背景の「既定にする」で覚えた見た目(絵の道は入れない)。
     # 一覧と default_settings() の**両方**に要る — 片方だけだと
     # 次の起動で読み戻せない(上の record_output_dir が実際にそうなっていた)。
@@ -114,6 +117,7 @@ def default_settings() -> dict:
         "record_end_effect_anchor": "bar",
         # 再生中のクリアボイス(曲の終わりの演出の声)を鳴らすか。
         "clear_voice_enabled": True,
+        "plugins": {},
         # 録画の背景の既定(「既定にする」で入る)。空なら覚えていない。
         "rec_bg_default": {},
         # 録画の背景。値の形(整数か小数か)は録画の窓が書き込む形に合わせる —

@@ -575,8 +575,14 @@ class MainWindow(QMainWindow):
         self._build_central_layout()
         self._build_preview_dock()
         self._build_statusbar()
+        from neotja import plugins as plugins_mod
+        self.plugin_manager = plugins_mod.PluginManager(
+            self, self.config_data,
+            save_cb=lambda: settings_mod.save_settings(self.config_data))
         self._build_menu()
         self._bind_shortcuts()
+        # プラグインは画面が全部できてから読む(エディタ等に触るため)。
+        QTimer.singleShot(0, self._load_plugins)
 
         self.editor.textChanged.connect(self._on_text_changed)
         self.editor.cursorPositionChanged.connect(self._update_status)
@@ -2382,8 +2388,13 @@ class MainWindow(QMainWindow):
         # v15 で外した。旧 Player(別 exe)は配らなくなり、再生画面は右ペインに
         # 埋め込みで常にあるため(v15-design/PLAYER_REDESIGN.md 6章)。
 
+        # プラグインが足したコマンドの置き場。コマンドが1つも無いあいだは隠れる。
+        self._menu_plugins = mb.addMenu("プラグイン")
+        self.plugin_manager.attach_menu(self._menu_plugins)
+
         sm = mb.addMenu("設定")
         sm.addAction("環境設定...", self.open_settings)
+        sm.addAction("プラグイン設定...", self.open_plugin_settings)
         mb.addAction("バージョン変更", self.open_version_change)
 
         hm = mb.addMenu("ヘルプ")
@@ -6180,6 +6191,16 @@ class MainWindow(QMainWindow):
         if d is not None:
             d.update(self.config_data.get("discord_presence", True),
                      self.config_data.get("discord_show_editing", True))
+
+    def _load_plugins(self):
+        try:
+            self.plugin_manager.load_all()
+        except Exception:  # noqa: BLE001
+            pass        # プラグインの不具合でアプリの起動を止めない
+
+    def open_plugin_settings(self):
+        from neotja.dialogs.plugin_dialog import PluginDialog
+        PluginDialog(self, self.plugin_manager).exec()
 
     def open_settings(self):
         from neotja.dialogs.settings_dialog import SettingsDialog
