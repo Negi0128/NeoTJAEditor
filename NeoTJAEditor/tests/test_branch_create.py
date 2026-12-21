@@ -20,7 +20,7 @@ class BranchCreateTest(unittest.TestCase):
     def test_all_routes_keep_time_and_balloons(self):
         new, block = _make(BASE, 1, 2, "p", "70", "90", section=True)
         self.assertTrue(block.startswith("#SECTION\n#BRANCHSTART p,70,90\n#N\n7008,"))
-        self.assertIn("BALLOON:5,6\n", new)
+        self.assertIn("BALLOON:5,5,5,6\n", new)
         old = AN.build_preview_timeline(BASE, None, "Oni")
         for lv in "NEM":
             pre = AN.build_preview_timeline(new, None, "Oni", branch_level=lv)
@@ -43,8 +43,6 @@ class BranchCreateTest(unittest.TestCase):
             _make(BASE, 0, 0, "p", "90", "70")          # 玄人 > 達人
         with self.assertRaises(ValueError):
             _make(BASE, 0, 0, "p", "a", "70")
-        with self.assertRaises(ValueError):
-            _make(BASE, 1, 1, "p", "1", "2", copy=("E", "M"))   # 風船を一部だけ写す
         roll = BASE.replace("7008,\n#BPM", "7000,\n0800,\n#BPM")
         with self.assertRaises(ValueError):
             _make(roll, 1, 1, "p", "1", "2")              # 終わりをまたぐ
@@ -53,6 +51,19 @@ class BranchCreateTest(unittest.TestCase):
         new, _b = _make(BASE, 0, 0, "p", "1", "2")
         with self.assertRaises(ValueError):
             _make(new, 0, 0, "p", "1", "2")               # すでにある分岐
+
+    def test_partial_copy_counts_in_text_order(self):
+        new, _b = _make(BASE, 1, 1, "p", "1", "2", copy=("E", "M"))
+        self.assertIn("BALLOON:5,5,6\n", new)
+        for lv in "NEM":
+            pre = AN.build_preview_timeline(new, None, "Oni", branch_level=lv)
+            hits = [b[-1] for b in pre["balloons"]]
+            self.assertEqual(hits, [6] if lv == "N" else [5, 6], lv)
+        # 作譜の「何番目の風船か」も本文の順(達人を流していても普通・玄人を数える)。
+        rng = AN.course_line_range(new, "Oni")
+        with note_edit.editing_branch("M"):
+            items = note_edit.chart_items(new, note_edit.course_body_span(new, rng))
+        self.assertEqual([it["ord"] for it in items if it["ord"] is not None], [1, 2])
 
     def test_no_copy_drops_balloon_counts(self):
         new, _b = _make(BASE, 1, 1, "p", "1", "2", copy=())

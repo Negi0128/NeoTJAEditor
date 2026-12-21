@@ -361,6 +361,10 @@ class TJACourseAnalyzer:
             for c in line:
                 if c in "0123456789":
                     if not branch_active:
+                        if c in "79":
+                            # 流さない系統の風船も BALLOON: の番号は進める
+                            # (譜面の頭から本文の順に割り当てる)。
+                            events.append(("BSKIP", c))
                         continue
                     events.append(("NOTE", c))
                 elif c == ",":
@@ -412,6 +416,8 @@ class TJACourseAnalyzer:
                     measure_val = ev[1]
                 elif ev[0] == "#DELAY":
                     total_time += ev[1]
+                elif ev[0] == "BSKIP":
+                    b_idx += 1
                 elif ev[0] == "NOTE":
                     # `#BPMCHANGE 0` でも落ちないよう curr_bpm > 0 を見る
                     # (直下の空小節加算 / build_preview_timeline と同じ防御)。
@@ -436,6 +442,8 @@ class TJACourseAnalyzer:
                         balloon_start_time = total_time
                         hits = balloon_defs[b_idx] if b_idx < len(balloon_defs) else 0
                         balloons_info.append({"duration": 0.0, "hits": hits})
+                        b_idx += 1
+                    elif c == "9":
                         b_idx += 1
                     elif c == "8":
                         if roll_start_time is not None:
@@ -1473,6 +1481,10 @@ class TJACourseAnalyzer:
                         branch_start = None
                     chosen = None
             if blk in ("N", "E", "M", "?") and blk != chosen:
+                # BALLOON: は譜面の頭から本文の順に割り当てる(利用者の指定
+                # 2026-12-22)。流さない系統の風船・くす玉も番号だけは進める。
+                balloon_idx += sum(1 for t, v in m_events
+                                   if t == "NOTE" and v in ("7", "9"))
                 # 選ばれていない系統の小節。時間も音符も数えない。
                 # **命令も効かせない。** 系統ごとに #BPMCHANGE を書いてある
                 # 譜面で、流していない系統の BPM が残ったまま次の系統へ入り、

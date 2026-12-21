@@ -335,6 +335,11 @@ def generate_chart_image(content: str, selected_label: str, courses: list,
                     slots.append({'variants': variants})
         branch_buf = {}
 
+    # BALLOON: は譜面の頭から、本文に出てくる順に割り当てる(分岐の系統も
+    # 書いてある順にすべて数える。利用者の指定 2026-12-22)。小節ごとに、
+    # その小節の最初の風船・くす玉が何番目かを控える(id(小節の行) → 番号)。
+    bal_seen = 0
+    bal_base = {}
     for line in target_course["data"]:
         line = line.split("//")[0].strip()
         if not line:
@@ -382,6 +387,8 @@ def generate_chart_image(content: str, selected_label: str, courses: list,
             parts = line.split(',')
             for i, part in enumerate(parts):
                 if part:
+                    bal_base.setdefault(id(cur_m_lines), bal_seen)
+                    bal_seen += sum(1 for ch in part if ch in '79')
                     cur_m_lines.append(('notes', part))
                 if i < len(parts) - 1:
                     if in_branch and cur_branch:
@@ -490,7 +497,11 @@ def generate_chart_image(content: str, selected_label: str, courses: list,
         variants = slots[m_idx]['variants'] if m_idx < len(slots) else {None: rm}
         m_data['is_branch'] = (None not in variants)
         bnotes = {}
+        bords = {}
         for _br, _lines in variants.items():
+            _b0 = bal_base.get(id(_lines), 0)
+            bords[_br] = [_b0 + i for i in range(sum(
+                1 for _t, _v in _lines if _t == 'notes' for ch in _v if ch in '79'))]
             _tot = sum(len(v) for t, v in _lines if t == 'notes')
             _ni, _lst = 0, []
             for _t, _v in _lines:
@@ -504,6 +515,7 @@ def generate_chart_image(content: str, selected_label: str, courses: list,
                         _ni += 1
             bnotes[_br] = _lst
         m_data['bnotes'] = bnotes
+        m_data['bords'] = bords
 
         m_data['num'] = current_num
         m_data['den'] = current_den
@@ -617,17 +629,21 @@ def generate_chart_image(content: str, selected_label: str, courses: list,
         # 分岐がある小節は系統ごとに、無い小節は単独(branch=None)で積む。
         for br, blist in m['bnotes'].items():
             ar = active_rolls.get(br)
+            ords = iter(m.get('bords', {}).get(br, ()))
             for frac, c in blist:
                 b = m_start + frac * m_len
                 if c in '567':
                     ar = {'r_type': c, 'start_beat': b}
                     active_rolls[br] = ar
-                    events_note.append({'beat': b, 'note': c, 'branch': br})
+                    events_note.append({'beat': b, 'note': c, 'branch': br,
+                                        'ord': next(ords, None) if c == '7' else None})
                 elif c == '8' and ar:
                     events_roll.append({'r_type': ar['r_type'], 'start_beat': ar['start_beat'],
                                         'end_beat': b, 'branch': br})
                     active_rolls[br] = ar = None
                 elif c in '12349':
+                    if c == '9':
+                        next(ords, None)
                     events_note.append({'beat': b, 'note': c, 'branch': br})
 
     for _br, _ar in active_rolls.items():
@@ -655,7 +671,10 @@ def generate_chart_image(content: str, selected_label: str, courses: list,
     balloon_idx = balloon_skip
     for n in events_note:
         if n['note'] == '7':
-            n['hits'] = balloon_defs[balloon_idx] if balloon_idx < len(balloon_defs) else 0
+            o = n.get('ord')
+            if o is None:
+                o = balloon_idx
+            n['hits'] = balloon_defs[o] if o < len(balloon_defs) else 0
             balloon_idx += 1
 
     # 左から重ねるため、時間を反転

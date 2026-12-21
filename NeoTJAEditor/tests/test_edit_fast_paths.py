@@ -51,7 +51,17 @@ def _old_chart_items(text, body):
     ordinal = 0
     spans = note_edit._scan_measure_spans(
         text, body, note_edit._edit_branch, note_edit._edit_branch_path)
+    # BALLOON: は本文の順(流さない系統の風船も番号を進める)。
+    every = note_edit._scan_measure_spans(text, body, None, None)
+    seen, before = 0, {}
+    for a, b in every:
+        before[a] = seen
+        for p in parse_measure_lines(text[a:b]):
+            if p["type"] == "measure":
+                seen += p["notes"].count("7") + p["notes"].count("9")
+                break
     for m, (a, b) in enumerate(spans):
+        ordinal = before.get(a, ordinal)
         notes = ""
         for p in parse_measure_lines(text[a:b]):
             if p["type"] == "measure":

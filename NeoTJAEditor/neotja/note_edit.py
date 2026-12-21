@@ -800,6 +800,34 @@ def _measure_notes(text, span):
     return got
 
 
+def _balloon_bases(text, body, spans):
+    """分岐を絞って数えているとき、小節の頭 → そこまでに本文に出てきた
+    風船・くす玉の数。絞っていなければ None(頭から数えれば同じ)。"""
+    if _edit_branch is None or body is None:
+        return None
+    global _bases_memo
+    memo_text, memo_body, memo_val = _bases_memo
+    if memo_text is text and memo_body == body:
+        return memo_val
+    # measure_spans の覚えは1つだけなので、ここは直に数える(覚えを
+    # 上書きすると、次の編集で系統ごとの数え直しが走って重くなる)。
+    every = _scan_measure_spans(text, body, None, None)
+    if len(every) == len(spans):
+        val = None
+    else:
+        val, n = {}, 0
+        for span in every:
+            val[span[0]] = n
+            notes = _measure_notes(text, span)
+            n += notes.count("7") + notes.count("9")
+    _bases_memo = (text, body, val)
+    return val
+
+
+#: _balloon_bases の直前の結果 (本文, body, 結果)。
+_bases_memo = (None, None, None)
+
+
 def chart_items(text, body):
     """本文の音符を時間順に返す。0 と終端 8 は項目にしない(8 は長い音符に入る)。
 
@@ -809,11 +837,18 @@ def chart_items(text, body):
       tail  … 長い音符の終端 8 の住所。終端が無ければ None
       k0/k1 … 始まり/終わりの位置キー。普通の音符は k0 == k1
       ord   … 風船・くす玉なら BALLOON: の何番目の値か(0始まり)
+
+    BALLOON: は譜面の頭から本文の順に割り当てる(利用者の指定 2026-12-22)。
+    分岐があれば、流していない系統の風船・くす玉も番号を進める。
     """
     items = []
     open_long = None
     ordinal = 0
-    for m, span in enumerate(measure_spans(text, body)):
+    spans = measure_spans(text, body)
+    bases = _balloon_bases(text, body, spans)
+    for m, span in enumerate(spans):
+        if bases is not None:
+            ordinal = bases.get(span[0], ordinal)
         notes = _measure_notes(text, span)
         if not notes.strip("0"):
             continue                    # 空の小節(0 は項目にしない)

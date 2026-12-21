@@ -130,17 +130,15 @@ def make_branch(text, course_range, spans, m0, m1, kind, x="", y="",
     block = "".join(parts)
     new = text[:start] + block + text[end:]
 
-    # BALLOON: は系統ごとに頭から数える(Neo の解析・TJAPlayer3 系と同じ。
-    # 流していない系統の風船は数えない)。3つとも写せばどの系統も同じ並びに
-    # なるので BALLOON: はそのまま。どれも写さなければ範囲の打数を抜く。
-    # 一部だけ写すと系統ごとに並びが変わり、BALLOON: 1行では書けない。
+    # BALLOON: は譜面の頭から本文の順に割り当てる(利用者の指定 2026-12-22)。
+    # 範囲の風船・くす玉の打数を、写した系統の数だけ並べ直す(写さなければ抜く)。
     k = sum(1 for ch in _notes_of(chunk) if ch in "79")
-    n = sum(1 for key, _n in ROUTES if key in copy)
-    if k and 0 < n < len(ROUTES):
-        raise ValueError("風船・くす玉のある範囲は、3つとも写すか、どれも写さないでください。")
-    if k and n == 0:
+    if k:
+        n = sum(1 for key, _n in ROUTES if key in copy)
         idx = sum(1 for ch in _notes_of(text[body[0]:start]) if ch in "79")
         vals = note_edit.balloon_values(text, course_range)
-        del vals[idx:idx + k]
+        while len(vals) < idx + k:
+            vals.append("0")
+        vals[idx:idx + k] = vals[idx:idx + k] * n
         new = note_edit.set_balloon_values(new, course_range, vals)
     return new, block
