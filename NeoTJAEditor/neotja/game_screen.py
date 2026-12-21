@@ -42,6 +42,7 @@ except ImportError:  # 同上。native な窓の版が作れないだけ。
     QOpenGLWindow = None
 
 from neotja import chara as chara_mod
+from neotja import end_effect
 from neotja import gauge as gauge_mod
 from neotja import settings as settings_mod
 from neotja import theme
@@ -1761,6 +1762,9 @@ class _GameScreenBase:
         self._gauge = None
         self._gauge_pulse = None
         self._clear_time = None
+        # 演出の頭を通ったら呼ぶもの(声を鳴らす)。preview_dock が渡す。
+        self._end_sound_cb = None
+        self._end_fx_prev = None
         # 演奏モード(オート OFF)で、叩いた結果のゲージがクリアに届いた時刻。
         # (どの PlayState で採ったか, 時刻)。届いていなければ時刻は None。
         self._play_clear = (None, None)
@@ -2865,6 +2869,7 @@ class _GameScreenBase:
             self._clear_time = self.chart_preview.note_time(self._gauge.notes_to_clear)
         except Exception:  # noqa: BLE001
             self._clear_time = None
+        self._end_fx_prev = None
         # 4体目の踊り子が出る時刻。出す/出さないの判定そのものは
         # _draw_gauge と同じ ratio(= GaugeModel.ratio(叩いた数))で行うので、
         # ここで求めるのは跳ねて出てくる演出の起点だけ。同じ GaugeModel から
@@ -4294,6 +4299,68 @@ class _GameScreenBase:
                                       box[1])
         return self._bg_light_cut
 
+    # --- 曲の終わりの演出 ---------------------------------------------------
+    def set_end_sound_cb(self, cb):
+        """演出の頭を通ったときに cb(種類) を呼ぶ。GLScreenHost は書き込みを
+        中へ流さないので、属性ではなくこの関数で渡す。"""
+        self._end_sound_cb = cb
+
+    def _song_end_time(self):
+        """譜面の最後の打つもの(音符・連打の終わり・風船が割れる時刻)。無ければ None。"""
+        cp = self.chart_preview
+        ends = []
+        times = getattr(cp, "_note_times", None) or []
+        if times:
+            ends.append(times[-1])
+        for name in ("_rolls", "_balloons", "_kusudamas"):
+            for span in getattr(cp, name, None) or ():
+                try:
+                    ends.append(float(span[1]))
+                except (TypeError, ValueError, IndexError):
+                    pass
+        return max(ends) if ends else None
+
+    def _end_effect_kind(self):
+        """どの演出を出すか。いまはドンダフルコンボ(全部良)だけで、それ以外は None。
+
+        オート(再生モード)は全部良なので常にドンダフルコンボ。演奏モードは
+        叩いた記録で決める。"""
+        cp = self.chart_preview
+        if cp.total_notes() <= 0:
+            return None
+        play = cp.play_state()
+        if play is None:
+            return "donda"
+        if play.ok == 0 and play.bad == 0 and play.good >= cp.total_notes():
+            return "donda"
+        return None
+
+    def _draw_end_effect(self, p, now):
+        # 毎コマ求める(音符1つの手早い書き換えは set_chart を通らないので、
+        # 覚えておくと古くなる)。並びの末尾を見るだけなので軽い。
+        end = self._song_end_time()
+        if end is None:
+            return
+        el = now - (end + end_effect.START_DELAY)
+        prev, self._end_fx_prev = self._end_fx_prev, el
+        if el < 0.0:
+            return
+        kind = self._end_effect_kind()
+        if kind is None:
+            return
+        art = end_effect.load_cached(settings_mod.skin_dir())
+        if not end_effect.ready(art, kind):
+            return
+        # 再生中に頭をまたいだコマでだけ声を出す(シークで飛び込んだときは出さない)。
+        cb = self._end_sound_cb
+        if (cb is not None and prev is not None and prev < 0.0 <= el < 0.5
+                and getattr(self.chart_preview, "_playing", False)):
+            try:
+                cb(kind)
+            except Exception:  # noqa: BLE001
+                pass
+        end_effect.draw_donda(p, art, el)
+
     # --- クリア(ノルマ到達)後の背景 -----------------------------------------
     def _clear_elapsed(self, now):
         """クリアに届いてから何秒たったか。まだ届いていなければ None。
@@ -4585,6 +4652,11 @@ class _GameScreenBase:
         p.setClipRect(*SOUL_FLY_RECT)
         self._draw_lane_front(p)
         p.restore()
+
+        # --- 曲の終わりの演出(TNDE の 9_End)。レーンと HUD の上に被せる ---
+        # 軽量・作譜では出さない(新しい演出は軽量に出さない決め事)。
+        if not self._compact and not self._lite:
+            self._draw_end_effect(p, now)
 
         # --- 画面の中の知らせ(再生速度・等速モード・打音 ほか) ---
         # レーン側も同じ文字を自分の上の余白へ描くが、**本家レイアウトでは

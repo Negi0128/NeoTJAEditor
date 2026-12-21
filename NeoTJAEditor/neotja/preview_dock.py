@@ -1973,6 +1973,8 @@ class PreviewDock(QDockWidget):
             lane_widget=self.chart_preview, embedded=self._embedded,
         )
         self.game_preview_window.set_pane_cb(self._update_pane_host)
+        # 曲の終わりの演出の声。画面が頭を通ったときに呼ぶ。
+        self.game_screen.set_end_sound_cb(self._play_end_sound)
         self.game_preview_window.set_overlay_cb(self._on_overlay_visible)
         if self._embedded:
             self.game_preview_window.refit()
@@ -2595,6 +2597,32 @@ class PreviewDock(QDockWidget):
             w.setFocus(Qt.OtherFocusReason)
             return w
         return None
+
+    def _play_end_sound(self, kind):
+        """曲の終わりの演出の声(TNDE の Sounds をデコードした wav)を1回鳴らす。
+
+        ミキサーのときだけ。初回に読んで "end_<種類>" に積み、以降は鳴らすだけ。
+        打音の ON/OFF(F1)は見ない — 譜面の打音ではないため。"""
+        audio = getattr(self, "audio", None)
+        core = getattr(audio, "core", None)
+        if core is None:
+            return
+        from neotja import end_effect
+        rel = end_effect.SOUND.get(kind)
+        if not rel:
+            return
+        slot = "end_" + kind
+        loaded = self.__dict__.setdefault("_end_sound_loaded", {})
+        if slot not in loaded:
+            from neotja import settings as _settings
+            from neotja.mixer_engine import _load_sfx_or_none
+            path = os.path.join(str(_settings.skin_dir()), rel)
+            pcm = _load_sfx_or_none(path, audio.device_sr) if os.path.exists(path) else None
+            loaded[slot] = pcm is not None
+            if pcm is not None:
+                core.post(("sfx", slot, pcm))
+        if loaded[slot]:
+            core.post(("ui_now", slot))
 
     def _update_pane_host(self):
         """ペインを画面の中へ入れるか、下部パネルへ戻すかを決め直す。

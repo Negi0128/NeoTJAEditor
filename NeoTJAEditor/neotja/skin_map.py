@@ -1054,6 +1054,34 @@ for _folder, _prefix in (("Great", "HitGreat"), ("Good", "HitGood"),
         }
 
 
+# --- 曲の終わりの演出(9_End)。ドンダフルコンボ ---------------------------
+# 旧 skin には無い追加素材(KIND_COUNTS には数えない)。neotja/end_effect.py が読む。
+_END = "TNDE-R/Graphics/5_Game/9_End/"
+for _rel in ("DondaFullCombo/BackGold.png", "DondaFullCombo/Bachi.png",
+             "DondaFullCombo/Bachi_God.png", "DondaFullCombo/Bachi_Flush.png",
+             "DondaFullCombo/Bachi_God_Flush.png", "DondaFullCombo/Donda_Text.png",
+             "DondaFullCombo/Donda_Text_Effect.png",
+             "DondaFullCombo/Donda_Text_Rainbow_Effect.png",
+             "DondaFullCombo/Fan/L.png", "DondaFullCombo/Fan/R.png",
+             "Clear/Clear_Text_End.png", "Clear/Star.png"):
+    SKIN_MAP["9_End/" + _rel] = {
+        "kind": KIND_COPY, "source": _END + _rel,
+        "rect": None, "exact": True, "note": None,
+    }
+for _folder, _n in (("In", 65), ("Loop", 50)):
+    for _i in range(_n):
+        _rel = "Paper/%s/%d.png" % (_folder, _i)
+        SKIN_MAP["9_End/" + _rel] = {
+            "kind": KIND_COPY, "source": _END + _rel,
+            "rect": None, "exact": True, "note": None,
+        }
+SKIN_MAP["9_End/DondaFullCombo.wav"] = {
+    "kind": KIND_DECODE, "source": "TNDE-R/Sounds/Donda Full Combo.ogg",
+    "rect": None, "exact": True,
+    "note": "ドンダフルコンボの声。演出の頭で1回鳴らす。",
+}
+
+
 #: 種別ごとの件数(生成時点の実測値)。合計は skin/ の全ファイル数と一致する。
 #: これは「旧 skin/ を System から作り直せるか」を数えたもので、あとから
 #: **足した**素材(Bg_down_Clear.png / 2_Dancer/Normal/*.png)はここに数えない。旧 skin に無かった
