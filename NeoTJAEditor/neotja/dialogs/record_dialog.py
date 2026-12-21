@@ -320,6 +320,15 @@ class RecordDialog(QDialog):
         # 終わったら残りは無音で、画面はそのまま流れる。
         self._full_end_sec = recorder.full_record_end(
             self._preview, offset, song_seconds)
+        # ふつうの1本の画面で録るときは曲の終わりの演出が映るので、演出が
+        # 終わるまで(声が鳴り終わるまで)は録る。以前の終わりだと演出の途中で
+        # 切れていた(利用者の指定 2026-12-22)。
+        tail_note = f"譜面の終わり + 1 小節 {recorder.record_tail_seconds(self._preview):.1f} 秒"
+        fx = (recorder.end_effect_start(self._preview, offset)
+              if self._layout == "game" and recorder.end_effect_available() else None)
+        if fx is not None and fx + recorder.END_EFFECT_RECORD_SEC > self._full_end_sec:
+            self._full_end_sec = fx + recorder.END_EFFECT_RECORD_SEC
+            tail_note = "曲の終わりの演出の終わり"
 
         layout = QVBoxLayout(self)
         course = self._preview.get("course_label") or self._preview.get("course_key") or "-"
@@ -327,7 +336,7 @@ class RecordDialog(QDialog):
             f"対象コース: {course}    曲の長さ: {song_seconds:.1f} 秒"
             f"    譜面の長さ: {self._chart_end_sec:.1f} 秒"
             f"    録画: {self._full_end_sec:.1f} 秒まで"
-            f"(譜面の終わり + 1 小節 {recorder.record_tail_seconds(self._preview):.1f} 秒)")
+            f"({tail_note})")
         head.setStyleSheet("font-weight: bold;")
         layout.addWidget(head)
 

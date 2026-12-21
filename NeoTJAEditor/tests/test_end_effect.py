@@ -180,5 +180,15 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(len(nz), 100 + 50)
 
 
+    def test_effect_start_from_chart_data(self):
+        from neotja import recorder
+        data = {"notes": [(5.0, "1", 120, 1.0)], "rolls": [(6.0, 7.5, 120, 1.0)],
+                "balloons": [(8.0, 20.0, 120, 1.0, 10)], "balloon_hit_speed": 10}
+        # 風船は 10打 ÷ 秒速10 = 1秒で割れる(9.0)。連打の終わり(7.5)より遅い。
+        self.assertAlmostEqual(recorder.end_effect_start(data, 0.5),
+                               9.0 + end_effect.START_DELAY - 0.5)
+        self.assertIsNone(recorder.end_effect_start({"notes": []}, 0.0))
+
+
 if __name__ == "__main__":
     unittest.main()

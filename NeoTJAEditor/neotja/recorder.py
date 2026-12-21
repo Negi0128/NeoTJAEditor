@@ -280,6 +280,50 @@ def full_record_end(preview_data, offset, song_seconds):
     return max(0.0, chart) + record_tail_seconds(preview_data)
 
 
+#: 曲の終わりの演出を最後まで見せるのに要る長さ(秒、演出の頭から)。
+#: 録画(オート)で出るドンダフルコンボの声(TNDE の Donda Full Combo.ogg)が
+#: 7.5秒あるので、それが鳴り終わるまで。
+END_EFFECT_RECORD_SEC = 7.6
+
+
+def end_effect_start(preview_data, offset):
+    """曲の終わりの演出が始まる音源時刻。打つものが無ければ None。
+
+    ゲーム画面(GameScreen._song_end_time)と同じ決まり: 最後の音符・連打の
+    終わり・風船とくす玉が割れる時刻のいちばん遅いところから START_DELAY 後。
+    録画のダイアログを開いた時点ではまだ画面が無いので、譜面データから求める。"""
+    from neotja import end_effect
+    from neotja.tja_analyzer import balloon_pop_spans, balloon_speed_of
+    data = preview_data or {}
+    ends = []
+    for n in data.get("notes") or ():
+        try:
+            ends.append(float(n[0]))
+        except (TypeError, ValueError, IndexError):
+            pass
+    speed = max(1.0, balloon_speed_of(data))
+    spans = list(data.get("rolls") or ())
+    for key in ("balloons", "kusudamas"):
+        spans += balloon_pop_spans(data.get(key) or [], speed)
+    for sp in spans:
+        try:
+            ends.append(float(sp[1]))
+        except (TypeError, ValueError, IndexError):
+            pass
+    if not ends:
+        return None
+    return max(ends) + end_effect.START_DELAY - float(offset)
+
+
+def end_effect_available():
+    """手元のスキンに演出(ドンダフルコンボ)の絵があるか。無ければ演出は出ない。"""
+    from neotja import end_effect
+    from neotja import settings as settings_mod
+    base = str(settings_mod.skin_dir())
+    return all(os.path.isfile(os.path.join(base, end_effect.ART[k]))
+               for k in ("gold", "bachi", "text"))
+
+
 def make_offline_widget(preview_data, offset, se_text_enabled=True):
     """録画専用の画面を1つ、画面外に組み立てる。
 
