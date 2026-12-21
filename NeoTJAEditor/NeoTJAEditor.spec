@@ -10,6 +10,21 @@ from neotja.constants import VERSION          # noqa: E402
 import imageio_ffmpeg
 from PyInstaller.utils.hooks import collect_submodules
 
+# プラグイン(neotja/plugins.py)が使えるよう、アプリ本体が使っていなくても
+# 入れておく標準の部品(利用者の指定 2026-12-22)。プラグインは exe の外の
+# .py なので、PyInstaller はここに書かないと拾わない。
+_plugin_stdlib = [
+    'csv', 'random', 'statistics', 'fractions', 'decimal', 'math', 'cmath',
+    'bisect', 'heapq', 'itertools', 'functools', 'operator', 'collections',
+    'collections.abc', 'dataclasses', 'enum', 'typing', 'copy', 'string',
+    'textwrap', 'difflib', 'unicodedata', 'datetime', 'calendar', 'time',
+    'json', 'pathlib', 'glob', 'fnmatch', 'shutil', 'tempfile', 'zipfile',
+    'io', 'struct', 'array', 'wave', 'base64', 'hashlib', 'uuid', 'pprint',
+    'html', 'html.parser', 'xml.etree.ElementTree', 'configparser',
+    'urllib.parse', 'webbrowser', 'colorsys', 'contextlib', 'traceback',
+    'logging', 'gzip', 'bz2', 'lzma', 'sqlite3', 'secrets', 'locale',
+]
+
 # ---------------------------------------------------------------------------
 # exe 縮小用の除外リスト。
 #
@@ -140,7 +155,7 @@ a = Analysis(
         'PySide6.QtWidgets',
         'PySide6.QtMultimedia',
         'imageio_ffmpeg',
-    ] + _token_imports + collect_submodules('yt_dlp'),
+    ] + _token_imports + collect_submodules('yt_dlp') + _plugin_stdlib,
     hookspath=[],
     hooksconfig={},
     # **PySide6 より先に**記録の仕掛けを掛ける。ここに書いたものは
