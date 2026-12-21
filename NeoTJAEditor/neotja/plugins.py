@@ -260,6 +260,20 @@ class PluginAPI:
             return None
         return cur.selectedText().replace("\u2029", "\n")
 
+    def cursor_line(self):
+        """カーソルのある行(0 始まり)。"""
+        return self._editor().textCursor().blockNumber()
+
+    def selection_lines(self):
+        """選んでいる範囲の (最初の行, 最後の行)(0 始まり)。選んでいなければ None。"""
+        cur = self._editor().textCursor()
+        if not cur.hasSelection():
+            return None
+        doc = self._editor().document()
+        a = doc.findBlock(cur.selectionStart()).blockNumber()
+        b = doc.findBlock(cur.selectionEnd()).blockNumber()
+        return min(a, b), max(a, b)
+
     def replace_selection(self, text):
         """選んでいる所を置き換える(「元に戻す」1回で戻る)。選んでいなければ
         カーソルの位置へ入れる。"""

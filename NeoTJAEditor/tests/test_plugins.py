@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QPlainTextEdit
 from neotja import plugins as P
 
 app = QApplication.instance() or QApplication([])
-SAMPLE = Path(__file__).resolve().parent.parent / "plugin_samples" / "don_ka_swap"
+SAMPLE = Path(__file__).resolve().parent.parent / "plugin_samples" / "detarame"
 
 
 def _write(folder, pid="demo", code="def setup(neo):\n    pass\n", **extra):
@@ -130,28 +130,32 @@ class ManagerTest(unittest.TestCase):
             self.assertIn("ZeroDivisionError", info.error)
             self.assertFalse(menu.menuAction().isVisible())
 
-    def test_sample_swaps_selection_and_unloads(self):
+    def test_sample_loads_and_unloads(self):
         with tempfile.TemporaryDirectory() as d:
             import shutil
-            shutil.copytree(SAMPLE, Path(d) / "don_ka_swap")
+            shutil.copytree(SAMPLE, Path(d) / "detarame")
             win, _cfg, mgr, menu = _manager(d)
-            _enable(mgr, "don_ka_swap")
+            _enable(mgr, "detarame")
             info = mgr.load_all()[0]
             self.assertTrue(info.loaded, info.error)
-            self.assertTrue(menu.menuAction().isVisible())
-            ed = win.editor
-            ed.setPlainText("#START\n1234,\nBPM:120\n#END")
-            cur = ed.textCursor()
-            cur.movePosition(QTextCursor.Start)
-            cur.movePosition(QTextCursor.End, QTextCursor.KeepAnchor)
-            ed.setTextCursor(cur)
-            menu.actions()[0].trigger()
-            self.assertEqual(ed.toPlainText(), "#START\n2143,\nBPM:120\n#END")
-            ed.undo()                                   # 1回で戻る
-            self.assertEqual(ed.toPlainText(), "#START\n1234,\nBPM:120\n#END")
+            self.assertEqual([a.text() for a in menu.actions()], ["でたらめ"])
             mgr.unload_all()
             self.assertEqual(menu.actions(), [])
             self.assertFalse(menu.menuAction().isVisible())
+
+    def test_set_text_is_one_undo_step(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(Path(d) / "t", pid="t", code=(
+                "def setup(neo):\n"
+                "    neo.add_command('x', lambda: neo.set_text(neo.get_text().upper()))\n"))
+            win, _cfg, mgr, menu = _manager(d)
+            _enable(mgr, "t")
+            mgr.load_all()
+            win.editor.setPlainText("abc\ndef")
+            menu.actions()[0].trigger()
+            self.assertEqual(win.editor.toPlainText(), "ABC\nDEF")
+            win.editor.undo()
+            self.assertEqual(win.editor.toPlainText(), "abc\ndef")
 
     def test_plugin_settings_are_per_plugin(self):
         with tempfile.TemporaryDirectory() as d:
@@ -162,6 +166,60 @@ class ManagerTest(unittest.TestCase):
             mgr.load_all()
             mgr.load_all()
             self.assertEqual(cfg[P.CFG_KEY]["data"]["s"]["n"], 2)
+
+
+def _sample_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("detarame_sample", str(SAMPLE / "main.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class DetarameTest(unittest.TestCase):
+    CHART = "\n".join([
+        "TITLE:t", "COURSE:Oni", "#START",
+        "1000100010001000,",                 # 1
+        "2020202020202020, // こめ",          # 2
+        "#MEASURE 3/4",
+        "100100100100,",                     # 3 (3/4)
+        "#MEASURE 4/4",
+        "5000000000000008,",                 # 4 (連打)
+        "#BRANCHSTART p,1,2",
+        "#N", "1111,",                       # 5
+        "#E", "2222,",                       # 5
+        "#M", "3333,",                       # 5
+        "#BRANCHEND",
+        "1010,1010,",                        # 6, 7 (同じ行に2小節)
+        "#END"])
+
+    def test_numbers_match_neo_and_branch_counts_once(self):
+        m = _sample_module()
+        lines = self.CHART.split("\n")
+        ms = m.parse_measures(lines, *m.find_course(lines, 0))
+        self.assertEqual([x.number for x in ms], [1, 2, 3, 4, 5, 5, 5, 6, 7])
+
+    def test_rewrites_only_safe_4_4_measures(self):
+        import random
+        m = _sample_module()
+        new, done, skipped, _n = m.rewrite(self.CHART, 0, 1, 7, m.DEFAULT_WEIGHTS,
+                                           random.Random(3))
+        out = new.split("\n")
+        self.assertEqual(done, 4)                       # 1, 2, 6, 7
+        for ln in (3, 4):
+            body = out[ln].split(",")[0]
+            self.assertEqual(len(body), 16)
+            self.assertTrue(set(body) <= set("120"))
+        self.assertTrue(out[4].endswith(", // こめ"))  # コメントは残る
+        six, seven = out[17].split(",")[:2]
+        self.assertEqual((len(six), len(seven)), (16, 16))
+        self.assertEqual(out[6], "100100100100,")      # 3/4 は残す
+        self.assertEqual(out[8], "5000000000000008,")  # 連打は残す
+        self.assertEqual(out[11], "1111,")             # 分岐の中は残す
+        reasons = dict(skipped)
+        self.assertIn("4/4", reasons[3])
+        self.assertIn("連打", reasons[4])
+        self.assertIn("分岐", reasons[5])
 
 
 if __name__ == "__main__":

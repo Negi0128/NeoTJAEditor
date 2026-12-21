@@ -37,6 +37,8 @@ def teardown(neo):   # 任意。止めるときに呼ばれる
 | `neo.get_text()` / `neo.set_text(文字)` | 譜面の文字全部を読む / 置き換える |
 | `neo.get_selection()` | 選んでいる文字(無ければ None) |
 | `neo.replace_selection(文字)` | 選んでいる所を置き換える |
+| `neo.cursor_line()` | カーソルのある行(0 始まり) |
+| `neo.selection_lines()` | 選んでいる範囲の (最初の行, 最後の行)(無ければ None) |
 | `neo.message(文字)` / `neo.ask(文字)` | お知らせ / はい・いいえ |
 | `neo.settings` / `neo.save_settings()` | このプラグイン専用の設定(dict) |
 | `neo.plugin_dir` | このプラグインのフォルダ |
@@ -44,6 +46,12 @@ def teardown(neo):   # 任意。止めるときに呼ばれる
 | `neo.main_window` | アプリの中身(大きな改造用。版が変わると壊れることがある) |
 
 書き換えはどれも「元に戻す」1回で戻ります。
+窓(入力欄など)が要るときは PySide6 をそのまま使って作れます。
+
+## お手本
+
+`detarame/`(でたらめ)は、指定した小節を 16分の 1・2・0 でたらめ譜面に
+作り直します。小節番号を聞く窓・譜面の読み方・書き換え・設定の使い方の例です。
 
 ## 入れ方
 
