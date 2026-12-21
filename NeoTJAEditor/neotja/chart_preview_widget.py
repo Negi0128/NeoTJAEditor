@@ -542,6 +542,9 @@ class ChartPreviewWidget(QWidget):
         self._span_starts = ([], [], [])
         self._live_spans = []
         self._bar_times = []
+        # この譜面時刻から先は小節線を引かない(曲の終わりの演出のあいだ)。
+        # ゲーム画面がレーンを描く直前に入れ、描き終えたら None に戻す。
+        self._bars_hidden_from = None
         self._bar_bpms = []
         self._bar_scrolls = []
         self._bar_visible = []
@@ -4959,6 +4962,9 @@ class ChartPreviewWidget(QWidget):
         # below), so skipping a hidden entry here is purely cosmetic. ---
         lo_bar = bisect.bisect_left(self._bar_times, t_past)
         hi_bar = bisect.bisect_right(self._bar_times, t_future)
+        hid = self._bars_hidden_from
+        if hid is not None and now >= hid:
+            hi_bar = lo_bar
         # チェックポイントの小節線は黄色で強調する(アンカーの代替)。
         # チェックポイントは音源時刻なので、小節の譜面時刻から OFFSET を引いて
         # 突き合わせる。

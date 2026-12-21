@@ -4339,6 +4339,40 @@ class _GameScreenBase:
             return "clear"
         return "failed"
 
+    def end_effect_cue(self):
+        """曲の終わりの演出が始まる時刻(音源の秒)と種類。出さないなら None。
+
+        動画の書き出しが、演出の声を音声のどこへ置くかを決めるのに使う。
+        描くかどうかの決まり(簡易表示・小さい画面では出さない)は
+        paint_screen と同じにしてある。"""
+        if self._compact or self._lite:
+            return None
+        end = self._song_end_time()
+        kind = self._end_effect_kind() if end is not None else None
+        if kind is None:
+            return None
+        offset = float(getattr(self.chart_preview, "_offset", 0.0) or 0.0)
+        return kind, end + end_effect.START_DELAY - offset
+
+    def _end_effect_start(self):
+        """演出が始まる譜面時刻。演出を出さない(出せない)なら None。
+
+        絵の読み込みは見ない — 読むのは演出の手前(_draw_end_effect の
+        prepare)に任せ、ここは読み済みのときだけ答える。曲の頭で重い
+        読み込みを始めないため。"""
+        if self._compact or self._lite:
+            return None
+        end = self._song_end_time()
+        if end is None:
+            return None
+        art = end_effect.cached(settings_mod.skin_dir())
+        if art is None:
+            return None
+        kind = self._end_effect_kind()
+        if kind is None or not end_effect.ready(art, kind):
+            return None
+        return end + end_effect.START_DELAY
+
     def _draw_end_effect(self, p, now):
         # 毎コマ求める(音符1つの手早い書き換えは set_chart を通らないので、
         # 覚えておくと古くなる)。並びの末尾を見るだけなので軽い。
@@ -4646,7 +4680,13 @@ class _GameScreenBase:
         cp = self.chart_preview
         p.setClipRect(LANE_X, LANE_Y, cp.width(), cp.height())
         p.translate(LANE_X, LANE_Y)
-        cp.paint_lane(p)
+        # 曲の終わりの演出が出ているあいだは小節線を引かせない。レーンだけを
+        # 描く画面(ゲーム画面を通らない)には残らないよう、描いたら戻す。
+        cp._bars_hidden_from = self._end_effect_start()
+        try:
+            cp.paint_lane(p)
+        finally:
+            cp._bars_hidden_from = None
         p.restore()
 
         # --- レーンより手前に出すもの ---

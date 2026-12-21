@@ -637,6 +637,36 @@ def render_audio(song_pcm, hit_times, hit_kinds, *, start_sec, end_sec,
     return out
 
 
+def end_voice_path(kind):
+    """曲の終わりの演出の声(スキンの取り出し先にある wav)。無ければ ""。"""
+    from neotja import end_effect
+    from neotja import settings as settings_mod
+    rel = end_effect.SOUND.get(kind or "")
+    if not rel:
+        return ""
+    path = os.path.join(str(settings_mod.skin_dir()), rel)
+    return path if os.path.isfile(path) else ""
+
+
+def mix_end_voice(audio, path, at_sec, start_sec, sfx_volume=0.9,
+                  sample_rate=SAMPLE_RATE):
+    """出来上がった音声(start_sec から始まる (N, 2))の at_sec に声を足す。
+
+    実機は打音と同じミキサーのボイスとして鳴らしている(音量は sfx_volume)
+    ので、ここでも同じ倍率で足す。録る範囲からはみ出すぶんは切る。"""
+    if not path or audio is None or audio.size == 0:
+        return audio
+    pcm = _load_sfx_or_none(path, sample_rate)
+    if pcm is None or pcm.shape[0] == 0:
+        return audio
+    i0 = int(round((float(at_sec) - float(start_sec)) * sample_rate))
+    a0, p0 = max(0, i0), max(0, -i0)
+    n = min(audio.shape[0] - a0, pcm.shape[0] - p0)
+    if n > 0:
+        audio[a0:a0 + n] += pcm[p0:p0 + n] * np.float32(sfx_volume)
+    return audio
+
+
 #: 録画の音量「自動」の目安。平均の音量(LUFS)と、音のピークの上限(dBTP)。
 LOUDNESS_TARGET = -14.0
 PEAK_LIMIT = -1.0
@@ -2095,9 +2125,12 @@ def prepare_recording(*, preview_data, offset, song_path, start_sec=0.0,
                       song_volume=0.8, sfx_volume=0.9, hit_sounds=True,
                       cancel=None, want_mips=False,
                       lead_sec=RECORD_LEAD_SEC, multi_previews=None,
-                      multi_muted=(), auto_loudness=False):
+                      multi_muted=(), auto_loudness=False, end_voice=None):
     """曲を読み、音声を作り、RecordingPlan を返す。**Qt には触らない**ので
     ワーカースレッドから呼んでよい(GUI スレッドから呼んでも同じ結果)。
+
+    end_voice=(声の wav, 音源の秒) なら、曲の終わりの演出の声をそこへ混ぜる
+    (画面の演出と同じ瞬間。GUI スレッドで GameScreen.end_effect_cue から求めて渡す)。
 
     auto_loudness なら、出来上がった音(曲 + 打音)を丸ごと測り、大きすぎる
     ぶんだけ全体を同じだけ下げる(loudness_gain_db)。途中で音量は変わらない。
@@ -2167,6 +2200,9 @@ def prepare_recording(*, preview_data, offset, song_path, start_sec=0.0,
                          song_volume=song_volume, sfx_volume=sfx_volume,
                          hit_sounds=hit_sounds, cancel=cancel,
                          hit_gain=hit_gain)
+    if end_voice:
+        mix_end_voice(audio, end_voice[0], end_voice[1], start_sec,
+                      sfx_volume=sfx_volume)
     tmp_dir = tempfile.mkdtemp(prefix="neotja_rec_")
     audio_path = os.path.join(tmp_dir, "audio.f32")
     with open(audio_path, "wb") as f:

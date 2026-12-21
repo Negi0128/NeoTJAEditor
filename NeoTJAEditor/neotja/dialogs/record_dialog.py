@@ -385,6 +385,13 @@ class RecordDialog(QDialog):
         self.chk_hit.setChecked(True)
         form.addRow("", self.chk_hit)
 
+        # 曲の終わりの演出(ドンダフルコンボ等)の声。画面に演出が出る録り方
+        # (ふつうの1本の画面)のときだけ効く。
+        self.chk_end_voice = QCheckBox("曲の終わりの声を入れる")
+        self.chk_end_voice.setChecked(bool(
+            main_window.config_data.get("record_end_voice", True)))
+        form.addRow("", self.chk_end_voice)
+
         self.cb_loud = QComboBox()
         self.cb_loud.addItem("自動（-14 LUFS）", "auto")
         self.cb_loud.addItem("そのまま", "keep")
@@ -1050,6 +1057,7 @@ class RecordDialog(QDialog):
         # 指定が黙って上書きされ、戻す手立てが無くなるため。
         cfg["record_last_dir"] = os.path.dirname(out)
         cfg["record_loudness"] = self.cb_loud.currentData()
+        cfg["record_end_voice"] = self.chk_end_voice.isChecked()
         # 背景の設定は Player と共有する。**自分のキーだけ**書き戻す。
         bg = self._bg_now()
         if self._chart_path:
@@ -1122,7 +1130,8 @@ class RecordDialog(QDialog):
             # 同時再生なら、並べた難易度ぶんの打音を画面と同じに合流させる。
             multi_previews=(self._multi_previews
                             if self._layout == "multi" else None),
-            multi_muted=tuple(self._multi_muted))
+            multi_muted=tuple(self._multi_muted),
+            end_voice=self._end_voice())
         # 書き戻すのは覚えている設定(bg)、本番に渡すのは _bg_used
         # (同時再生なら背景なし)。
         self._pending = (out, q, self._bg_used())
@@ -1138,6 +1147,25 @@ class RecordDialog(QDialog):
                          cancel=token.cancel,
                          discard=lambda plan: plan.discard(),
                          on_cancelled=self._on_prep_cancelled)
+
+    def _end_voice(self):
+        """録画に混ぜる曲の終わりの声 (wav, 音源の秒)。入れないなら None。
+
+        画面(録画用ウィジェット)が「いつ・どの演出を出すか」を答えるので、
+        声も絵と同じ瞬間に置ける。GUI スレッドで求め、数値だけ裏へ渡す。"""
+        if not self.chk_end_voice.isChecked() or self._widget is None:
+            return None
+        cue_fn = getattr(self._widget, "end_effect_cue", None)
+        if cue_fn is None:
+            return None
+        try:
+            cue = cue_fn()
+        except Exception:  # noqa: BLE001
+            return None
+        if not cue:
+            return None
+        path = recorder.end_voice_path(cue[0])
+        return (path, float(cue[1])) if path else None
 
     def _start_task(self, attr, fn, on_ok, on_ng, cancel=None, discard=None,
                     on_cancelled=None):
@@ -1279,7 +1307,8 @@ class RecordDialog(QDialog):
     def _set_running(self, running):
         # 画質も止めておく。始めた時点の値で走っているので、途中で変えられると
         # 表示と中身が食い違って見える。
-        for wdg in (self.chk_hit, self.cb_loud, self.ed_title, self.ed_path,
+        for wdg in (self.chk_hit, self.chk_end_voice, self.cb_loud,
+                    self.ed_title, self.ed_path,
                     self.sp_start, self.sp_end,
                     self.cb_quality):
             if wdg is not None:            # 小節が無いときは範囲の入力欄も無い

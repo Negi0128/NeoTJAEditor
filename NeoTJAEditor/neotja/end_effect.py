@@ -124,6 +124,11 @@ def load_cached(skin_dir):
     return art
 
 
+def cached(skin_dir):
+    """読み込み済みなら load_cached と同じもの、まだなら None(読みに行かない)。"""
+    return _CACHE.get(str(skin_dir))
+
+
 _NEEDS = {"donda": ("gold", "bachi", "text"), "fullcombo": ("fc",),
           "clear": ("clear_chara", "clear_text"), "failed": ("failed",)}
 

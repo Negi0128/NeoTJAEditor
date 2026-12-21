@@ -79,6 +79,7 @@ class _Lane:
         self._kusudamas = []
         self._play = play
         self._playing = playing
+        self._offset = 0.0
 
     def total_notes(self):
         return len(self._note_times)
@@ -89,8 +90,9 @@ class _Lane:
 
 def _screen(lane, need=1):
     s = types.SimpleNamespace(chart_preview=lane, _end_fx_prev=None, _end_sound_cb=None,
-                              _gauge=_Gauge(need))
-    for name in ("_song_end_time", "_end_effect_kind", "_draw_end_effect", "set_end_sound_cb"):
+                              _gauge=_Gauge(need), _compact=False, _lite=False)
+    for name in ("_song_end_time", "_end_effect_kind", "_draw_end_effect", "set_end_sound_cb",
+                 "end_effect_cue", "_end_effect_start"):
         setattr(s, name, types.MethodType(getattr(gs_mod._GameScreenBase, name), s))
     return s
 
@@ -134,6 +136,48 @@ class ScreenTest(unittest.TestCase):
             s._draw_end_effect(None, start - 0.1)
             s._draw_end_effect(None, start + 0.1)
         self.assertEqual(heard, [])
+
+
+class RecordTest(unittest.TestCase):
+    """動画の書き出し: 声を置く時刻と、混ぜ方。"""
+
+    def test_cue_is_effect_start_in_audio_time(self):
+        lane = _Lane([10.0])
+        lane._offset = 0.5                       # 譜面時刻 = 音源時刻 + OFFSET
+        kind, at = _screen(lane).end_effect_cue()
+        self.assertEqual(kind, "donda")
+        self.assertAlmostEqual(at, 10.0 + end_effect.START_DELAY - 0.5)
+
+    def test_no_cue_on_small_screens(self):
+        s = _screen(_Lane([10.0]))
+        s._lite = True
+        self.assertIsNone(s.end_effect_cue())
+        self.assertIsNone(s._end_effect_start())
+
+    def test_bars_hide_only_when_art_is_loaded(self):
+        s = _screen(_Lane([10.0]))
+        with mock.patch.object(end_effect, "cached", return_value=None):
+            self.assertIsNone(s._end_effect_start())
+        with mock.patch.object(end_effect, "cached", return_value=_dummy_art()):
+            self.assertAlmostEqual(s._end_effect_start(), 10.0 + end_effect.START_DELAY)
+
+    def test_mix_places_voice_at_time_and_volume(self):
+        import numpy as np
+        from neotja import recorder
+        sr = recorder.SAMPLE_RATE
+        voice = np.ones((100, 2), dtype=np.float32)
+        audio = np.zeros((sr * 2, 2), dtype=np.float32)
+        with mock.patch.object(recorder, "_load_sfx_or_none", return_value=voice):
+            recorder.mix_end_voice(audio, "x.wav", at_sec=-2.0, start_sec=-3.0,
+                                   sfx_volume=0.5)
+            # 録る範囲からはみ出すぶんは切る(落ちない)。
+            recorder.mix_end_voice(audio, "x.wav", at_sec=-1.0 - 50.0 / sr,
+                                   start_sec=-3.0, sfx_volume=1.0)
+        nz = np.nonzero(audio[:, 0])[0]
+        self.assertEqual(nz[0], sr)
+        self.assertAlmostEqual(float(audio[sr, 0]), 0.5)
+        self.assertEqual(nz[-1], audio.shape[0] - 1)
+        self.assertEqual(len(nz), 100 + 50)
 
 
 if __name__ == "__main__":
