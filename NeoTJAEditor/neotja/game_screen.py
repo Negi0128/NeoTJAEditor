@@ -702,17 +702,37 @@ BACKGROUND_TOP_COLOR = "#000000"
 #    実機は跳ねながら一回転するが、その絵は Normal/ の16コマには無いので
 #    (TNDE には別に 2_Dancer/In/2 の31コマがある)、こちらは上下の跳ねだけで
 #    真似る。
-# 踊り子は既定で出さない。動きが本家と違うという作者の判断で一旦しまった。
-# 実装(素材の読み込み・立ち位置・出てくる演出・コマ送りの重み)と、実機
-# キャプチャから測った値はすべて下に残してあるので、True にすれば戻る。
-SHOW_DANCERS = False
+# 2026-12-22: TNDE の3組(法被の子2人と猫 / 白い犬 / 赤い犬)を使い分け、
+# 出てくるときは TNDE の登場(In)の31コマを流すようにして戻した(利用者の指定)。
+SHOW_DANCERS = True
 DANCER_FRAMES = 16
-DANCER_CELL_W, DANCER_CELL_H = 213, 306
-#: 素材の中の「体の中心 x」と「足元 y」。ここを画面の立ち位置に合わせる。
-DANCER_ANCHOR_IN_CELL = (106, 267)
+#: 登場(In)のコマ数と速さ。31コマを 60コマ/秒で流す(約0.52秒)。
+DANCER_IN_FRAMES = 31
+DANCER_IN_FPS = 60.0
+#: 立ち位置ごとの (組, 組の中の何体目)。左から順。
+#: 組 1 は3体が1枚の絵に入っているので、真ん中の3か所に1体ずつ切り分けて
+#: 立たせる。33%で左端に白い犬(2)、クリアで右端に赤い犬(3)が加わる。
+DANCER_SLOT_SETS = ((2, 0), (1, 0), (1, 1), (1, 2), (3, 0))
+#: 絵の中の「体の中心 x」と「足元 y」(組・踊り/登場ごと)。ここを立ち位置に
+#: 合わせる。組 1 は3体ぶんの中心を持つ。
+DANCER_ANCHOR = {
+    (1, "Normal"): ((145, 354, 566), (307, 307, 307)),
+    (1, "In"): ((94, 301, 516), (392, 398, 389)),
+    (2, "Normal"): ((106,), (267,)),
+    (3, "Normal"): ((111,), (259,)),
+    (2, "In"): ((80,), (279,)),
+    (3, "In"): ((80,), (279,)),
+}
+#: 組 1 を3体へ切り分ける x の境目。腕が伸び縮みするので、踊りは1体目と
+#: 2体目の境目がコマごとに違う(2体目と3体目の境目は 488 で動かない)。
+DANCER_SET1_SPLIT_NORMAL = (275, 280, 274, 281, 246, 225, 236, 232,
+                            242, 242, 229, 254, 281, 238, 246, 275)
+DANCER_SET1_SPLIT_NORMAL_2 = 488
+DANCER_SET1_SPLIT_IN = (189, 440)
 #: 立ち位置(中心 x)。左から順。
 DANCER_SLOT_X = (215, 417, 628, 844, 1053)
 #: 最初から居る3体 / 33% で増える1体 / クリアで増える1体。
+#: 最初の3体も曲の頭(最初の小節)で登場する。
 DANCER_SLOTS_INITIAL = (1, 2, 3)
 DANCER_SLOT_AT_RATIO = 0
 DANCER_SLOT_AT_CLEAR = 4
@@ -720,7 +740,7 @@ DANCER_SLOT_AT_CLEAR = 4
 DANCER_JOIN_RATIO = 0.33
 #: 足元を置く y。フッターの上端に合わせる(実機もここで脚が切れる)。
 DANCER_FEET_Y = FOOTER_Y
-DANCER_SCALE = 1.0
+
 #: 16コマを何拍で1周するか。実機の 48コマ = 2拍 に合わせる。
 DANCER_BEATS_PER_LOOP = 4.0
 #: BPM が読めないときのコマ送り(秒/1周)。BPM150 の 2拍 = 0.8 秒。
@@ -743,12 +763,6 @@ DANCER_HOLD_FRAMES = (0, 8)      # 長く止まるコマ
 DANCER_HOLD_WEIGHT = 4.5         # 止めは通常の何倍の長さか(実測 19/4.3 ≒ 4.4)
 DANCER_LOOP_SEC = 121.0 / 60.0   # 1周(秒)。実測 2.017 秒
 DANCER_USE_BEATS = False         # True にすると拍に同期させる(下の拍数で1周)
-#: 出てくるときの跳ね。かかる時間 / 出はじめの沈み / 行き過ぎる高さ /
-#: 頂点が来る位置(0..1)。
-DANCER_IN_SEC = 0.20
-DANCER_IN_DROP = 230.0
-DANCER_IN_RISE = 32.0
-DANCER_IN_PEAK = 0.55
 
 # --- クリア(ノルマ到達)後の背景 -----------------------------------------
 # 実機キャプチャ(G:\Captures\CBK譜面ジャーのお部屋\超人\2026-08-26 12-41-48.mp4、
@@ -1772,6 +1786,7 @@ class _GameScreenBase:
         # 4体目の踊り子が出る時刻(魂ゲージが DANCER_JOIN_RATIO に届く音符の
         # 時刻)と、時刻→累計拍の対応表。どちらも set_chart が作る。
         self._dancer_join_time = None
+        self._dancer_start_time = None
         self._beat_marks = None
         self._course_key = None
         self._course_sym = None
@@ -2616,38 +2631,50 @@ class _GameScreenBase:
 
     # --- 下背景の踊り子 -------------------------------------------------
     def _load_dancer(self):
-        """skin/2_Dancer/Normal/0..15.png を読む。1枚でも欠けたら None。
+        """踊り子の絵の置き場(skin/2_Dancer)。無ければ None(踊り子は出さない)。
 
-        素材(213x306)は中身の周りに透明な余白が広く、そのまま貼ると1体
-        あたり 65000 画素ぶんのアルファ合成になる。5体×毎フレームで効いて
-        くるので、読んだところで中身の矩形まで刈り込んで、貼る位置のずれを
-        添えて持つ。刈り込んだ結果は 160x230 前後 = 面積で 4割ほど減る。
-        戻り値は [(絵, 画布の中でその絵が始まる x, 同 y), ...]。"""
+        141枚あるので一度には読まない。使うコマを最初に描くとき _dancer_cel で
+        読んで刈り込み、覚えておく。"""
         if not SHOW_DANCERS:
             return None
-        base = os.path.join(str(settings_mod.skin_dir()), "2_Dancer", "Normal")
-        out = []
-        for i in range(DANCER_FRAMES):
-            path = os.path.join(base, "%d.png" % i)
-            if not os.path.exists(path):
-                return None
-            pm = QPixmap(path)
-            if pm.isNull():
-                return None
-            box = self._opaque_box(pm)
-            if box is not None:
-                x0, y0, x1, y1 = box
-                pm = pm.copy(QRect(x0, y0, x1 - x0 + 1, y1 - y0 + 1))
+        base = os.path.join(str(settings_mod.skin_dir()), "2_Dancer")
+        if not os.path.isfile(os.path.join(base, "1", "Normal", "0.png")):
+            return None
+        return {"base": base}
+
+    def _dancer_cel(self, dset, mode, frame, part):
+        """1体ぶんの絵 (絵, 立ち位置からの x, 足元からの y)。読めなければ None。
+
+        組 1 は3体が1枚に入っているので、part 番目の1体だけを x の境目で切り
+        出す。どれも中身の矩形まで刈り込んでおく(透明な余白まで毎フレーム
+        合成しないため)。"""
+        cache = self._dancer
+        key = (dset, mode, frame, part)
+        if key in cache:
+            return cache[key]
+        cache[key] = None
+        path = os.path.join(cache["base"], str(dset), mode, "%d.png" % frame)
+        pm = QPixmap(path) if os.path.isfile(path) else QPixmap()
+        if pm.isNull():
+            return None
+        xs, feet = DANCER_ANCHOR[(dset, mode)]
+        ax, ay = xs[part], feet[part]
+        left, right = 0, pm.width()
+        if dset == 1:
+            if mode == "In":
+                cuts = (0,) + DANCER_SET1_SPLIT_IN + (pm.width(),)
             else:
-                x0, y0 = 0, 0
-            if abs(DANCER_SCALE - 1.0) > 1e-6:
-                pm = pm.scaled(max(1, int(round(pm.width() * DANCER_SCALE))),
-                               max(1, int(round(pm.height() * DANCER_SCALE))),
-                               Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-                x0 = int(round(x0 * DANCER_SCALE))
-                y0 = int(round(y0 * DANCER_SCALE))
-            out.append((pm, x0, y0))
-        return out
+                cuts = (0, DANCER_SET1_SPLIT_NORMAL[frame % DANCER_FRAMES],
+                        DANCER_SET1_SPLIT_NORMAL_2, pm.width())
+            left, right = cuts[part], cuts[part + 1]
+            pm = pm.copy(QRect(left, 0, right - left, pm.height()))
+        box = self._opaque_box(pm)
+        if box is None:
+            return None
+        x0, y0, x1, y1 = box
+        pm = pm.copy(QRect(x0, y0, x1 - x0 + 1, y1 - y0 + 1))
+        cache[key] = cel = (pm, left + x0 - ax, y0 - ay)
+        return cel
 
     @staticmethod
     def _opaque_box(pm):
@@ -2703,34 +2730,18 @@ class _GameScreenBase:
         t0, b0, bpm = marks[i]
         return b0 + (now - t0) * bpm / 60.0
 
-    @staticmethod
-    def _dancer_rise(el):
-        """出てくるときの跳ねで、立ち位置からどれだけ縦にずれるか(正=下)。
-
-        実機は画面の下から跳び出して、立ち位置より少し上まで行ってから
-        落ちてくる。出はじめはフッターに隠れる高さ(DANCER_IN_DROP)から
-        一気に上がるので、行きは強めに緩ませる。"""
-        if el is None or el >= DANCER_IN_SEC:
-            return 0.0
-        u = max(0.0, el) / DANCER_IN_SEC
-        if u < DANCER_IN_PEAK:
-            q = u / DANCER_IN_PEAK
-            return DANCER_IN_DROP + (-DANCER_IN_RISE - DANCER_IN_DROP) * (
-                1.0 - (1.0 - q) ** 3)
-        q = (u - DANCER_IN_PEAK) / max(1e-6, 1.0 - DANCER_IN_PEAK)
-        return -DANCER_IN_RISE * (1.0 - q * q)
-
     def _draw_dancers(self, p, now, ratio):
         """下背景の踊り子を5体まで描く。
 
-        コマ送りは等間隔ではない(DANCER_HOLD_FRAMES の覚書を参照)。
+        出てきてから DANCER_IN_FRAMES コマは TNDE の登場(In)を流し、そのあとは
+        踊り(Normal)。踊りのコマ送りは等間隔ではない(DANCER_HOLD_FRAMES の
+        覚書を参照)。
 
         クリアすると下背景は金色のクリア背景に変わって左へ流れるが、踊り子は
         流れに乗らずその場で踊る。**呼ぶのはクリア背景を貼ったあと**
-        (_draw_bg_clear より手前)。足元はフッターの上端に置くので、跳ねて
-        出てくる途中の脚はフッターに隠す = 帯の中だけに切って描く。"""
-        frames = self._dancer
-        if frames is None:
+        (_draw_bg_clear より手前)。足元はフッターの上端に置き、登場で跳ねる
+        途中の体はレーンの下〜フッターの帯の中だけに切って描く。"""
+        if self._dancer is None:
             return
         self._ensure_dancer_table()
         beats = self._beats_at(now)
@@ -2738,14 +2749,10 @@ class _GameScreenBase:
             phase = beats / max(1e-6, DANCER_BEATS_PER_LOOP)
         else:
             phase = now / max(1e-6, DANCER_LOOP_SEC)
-        pm, sx, sy = frames[self._dancer_frame(phase)]
-        ax, ay = DANCER_ANCHOR_IN_CELL
-        # 立ち位置(中心x, 足元y)から、刈り込んだ絵の左上へ。
-        bx = sx - int(round(ax * DANCER_SCALE))
-        by = sy - int(round(ay * DANCER_SCALE))
+        dance = self._dancer_frame(phase)
         p.save()
         p.setClipRect(QRect(0, BG_DOWN_Y, SCREEN_W, FOOTER_Y - BG_DOWN_Y))
-        for slot in range(len(DANCER_SLOT_X)):
+        for slot, (dset, part) in enumerate(DANCER_SLOT_SETS):
             if slot == DANCER_SLOT_AT_RATIO:
                 if ratio < DANCER_JOIN_RATIO:
                     continue
@@ -2757,10 +2764,18 @@ class _GameScreenBase:
             elif slot not in DANCER_SLOTS_INITIAL:
                 continue
             else:
-                t0 = None
-            dy = self._dancer_rise(None if t0 is None else now - t0)
-            blit_sprite(p, DANCER_SLOT_X[slot] + bx, DANCER_FEET_Y + by + dy,
-                        pm, self._dpr)
+                t0 = self._dancer_start_time
+            k = None if t0 is None else int(math.floor((now - t0) * DANCER_IN_FPS))
+            if k is not None and k < 0:
+                continue                 # まだ出てきていない
+            if k is not None and k < DANCER_IN_FRAMES:
+                cel = self._dancer_cel(dset, "In", k, part)
+            else:
+                cel = self._dancer_cel(dset, "Normal", dance, part)
+            if cel is None:
+                continue
+            pm, dx, dy = cel
+            blit_sprite(p, DANCER_SLOT_X[slot] + dx, DANCER_FEET_Y + dy, pm, self._dpr)
         p.restore()
 
     def _build_gauge_pulse(self):
@@ -2882,6 +2897,12 @@ class _GameScreenBase:
             self._dancer_join_time = self.chart_preview.note_time(need)
         except Exception:  # noqa: BLE001
             self._dancer_join_time = None
+        # 最初の3体が登場する時刻 = 最初の小節線(譜面時刻)。
+        try:
+            bars = (preview_data or {}).get("bar_times") or []
+            self._dancer_start_time = float(min(b[0] for b in bars)) if bars else None
+        except (TypeError, ValueError, IndexError):
+            self._dancer_start_time = None
         # 踊りは拍で送るので、時刻→累計拍の表を先に作っておく。
         self._beat_marks = self._build_beat_marks(preview_data)
         self._course_key = course_key or (preview_data or {}).get("course_key")

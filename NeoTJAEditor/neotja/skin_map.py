@@ -741,45 +741,7 @@ SKIN_MAP = {
         {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/1_Chara/1P/Normal/98.png", "rect": None, "exact": True, "note": None},
     "1_Chara/Normal/99.png":
         {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/1_Chara/1P/Normal/99.png", "rect": None, "exact": True, "note": None},
-    # --- 下背景の踊り子 -------------------------------------------------
-    # 旧 skin/ には無かった素材で、これも「skin を再現する」ではなく**足す**
-    # ためのもの(なので exact は False、下の KIND_COUNTS / TOTAL にも
-    # 数えていない)。TNDE の 2_Dancer/Normal/ には 1〜3 の3組が入っていて、
-    # そのうち作者の指定で **2 の犬の踊り子**を使う。16コマ(0..15)・全コマ
-    # 213x306 の同寸で、中身は 0.png で (30,45)-(190,267)。置き場所と
-    # コマ送りの速さは game_screen.py の DANCER_* に置いてある。
-    "2_Dancer/Normal/0.png":
-        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/2_Dancer/Normal/2/0.png", "rect": None, "exact": False, "note": "下背景の踊り子(犬)16コマのうち 0。旧 skin には無い追加素材。"},
-    "2_Dancer/Normal/1.png":
-        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/2_Dancer/Normal/2/1.png", "rect": None, "exact": False, "note": None},
-    "2_Dancer/Normal/10.png":
-        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/2_Dancer/Normal/2/10.png", "rect": None, "exact": False, "note": None},
-    "2_Dancer/Normal/11.png":
-        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/2_Dancer/Normal/2/11.png", "rect": None, "exact": False, "note": None},
-    "2_Dancer/Normal/12.png":
-        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/2_Dancer/Normal/2/12.png", "rect": None, "exact": False, "note": None},
-    "2_Dancer/Normal/13.png":
-        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/2_Dancer/Normal/2/13.png", "rect": None, "exact": False, "note": None},
-    "2_Dancer/Normal/14.png":
-        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/2_Dancer/Normal/2/14.png", "rect": None, "exact": False, "note": None},
-    "2_Dancer/Normal/15.png":
-        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/2_Dancer/Normal/2/15.png", "rect": None, "exact": False, "note": None},
-    "2_Dancer/Normal/2.png":
-        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/2_Dancer/Normal/2/2.png", "rect": None, "exact": False, "note": None},
-    "2_Dancer/Normal/3.png":
-        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/2_Dancer/Normal/2/3.png", "rect": None, "exact": False, "note": None},
-    "2_Dancer/Normal/4.png":
-        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/2_Dancer/Normal/2/4.png", "rect": None, "exact": False, "note": None},
-    "2_Dancer/Normal/5.png":
-        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/2_Dancer/Normal/2/5.png", "rect": None, "exact": False, "note": None},
-    "2_Dancer/Normal/6.png":
-        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/2_Dancer/Normal/2/6.png", "rect": None, "exact": False, "note": None},
-    "2_Dancer/Normal/7.png":
-        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/2_Dancer/Normal/2/7.png", "rect": None, "exact": False, "note": None},
-    "2_Dancer/Normal/8.png":
-        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/2_Dancer/Normal/2/8.png", "rect": None, "exact": False, "note": None},
-    "2_Dancer/Normal/9.png":
-        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/2_Dancer/Normal/2/9.png", "rect": None, "exact": False, "note": None},
+    # 下背景の踊り子は辞書のあと(SKIN_MAP["2_Dancer/..."] の繰り返し)に置く。
     "Background.png":
         {"kind": KIND_COMPOSE, "source": None, "rect": None, "exact": False,
         "size": (1280, 316),
@@ -1053,6 +1015,22 @@ for _folder, _prefix in (("Great", "HitGreat"), ("Good", "HitGood"),
             "rect": None, "exact": True, "note": None,
         }
 
+
+# --- 下背景の踊り子(TNDE の 2_Dancer) -------------------------------------
+# 旧 skin/ には無い**足す**素材(exact は False、KIND_COUNTS にも数えない)。
+# TNDE には3組あり、どれも踊り(Normal 16コマ)と登場(In 31コマ)を持つ。
+#   1 … 法被の子2人と猫の3体が1枚に入った絵(Normal 667x307 / In 600x427)
+#   2 … 白い犬(Normal 213x306 / In 160x307)
+#   3 … 赤い犬(同上)
+# 置き場所・コマ送り・切り分けは game_screen.py の DANCER_* に置いてある。
+for _set in (1, 2, 3):
+    for _mode, _n in (("Normal", 16), ("In", 31)):
+        for _i in range(_n):
+            SKIN_MAP["2_Dancer/%d/%s/%d.png" % (_set, _mode, _i)] = {
+                "kind": KIND_COPY,
+                "source": "TNDE-R/Graphics/5_Game/2_Dancer/%s/%d/%d.png" % (_mode, _set, _i),
+                "rect": None, "exact": False, "note": None,
+            }
 
 # --- 曲の終わりの演出(9_End)。ドンダフルコンボ・フルコンボ ---------------------------
 # 旧 skin には無い追加素材(KIND_COUNTS には数えない)。neotja/end_effect.py が読む。
