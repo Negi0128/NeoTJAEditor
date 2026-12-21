@@ -44,7 +44,7 @@ def new_file_text(title: str = "") -> str:
     return text
 
 
-VALID_MEASURE_COUNTS = {1, 2, 3, 4, 6, 8, 12, 16, 20, 24, 32, 48, 64, 96, 128, 192, 256}
+VALID_MEASURE_COUNTS = {1, 2, 3, 4, 6, 8, 12, 16, 20, 24, 32, 40, 48, 80, 64, 96, 128, 192, 256}
 
 
 # --- NeoTJAPlayer の遊び方 --------------------------------------------
