@@ -41,6 +41,17 @@ MANIFEST_KEYS = ("id", "name", "version", "author", "description", "api")
 _ID_RE = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
 #: 設定(config_data)の置き場所。
 CFG_KEY = "plugins"
+#: neo.on() で待てる出来事と、関数が受け取る引数。
+#: before_save / before_export は関数が False を返すと取りやめる。
+EVENTS = {
+    "file_opened": "path",
+    "before_save": "path",
+    "after_save": "path",
+    "play_started": "seconds",
+    "play_stopped": "seconds",
+    "before_export": "path",
+    "chart_updated": "data",
+}
 
 
 def plugins_dir(create=True):
@@ -210,6 +221,9 @@ class PluginAPI:
         self._manager = manager
         self._info = info
         self._commands = []          # (QAction)
+        self._handlers = {}          # 出来事 -> [関数]
+        self._panels = []            # (窓, QAction)
+        self._settings_factory = None
         self.app_version = VERSION
         self.api_version = API_VERSION
         self.plugin_dir = str(info.path)
@@ -223,6 +237,31 @@ class PluginAPI:
     def add_command(self, label, func, shortcut=None):
         """メニュー「プラグイン」に項目を足す。func() は引数なし。"""
         return self._manager._add_command(self, label, func, shortcut)
+
+    def on(self, event, func):
+        """出来事を待つ。func(**引数)。引数は EVENTS のとおり
+        (例: neo.on("after_save", lambda path: ...))。
+        before_save / before_export で False を返すと、保存・書き出しを取りやめる。"""
+        if event not in EVENTS:
+            raise ValueError(f"知らない出来事です: {event}(使えるもの: {', '.join(EVENTS)})")
+        self._handlers.setdefault(event, []).append(func)
+
+    def add_panel(self, title, widget):
+        """自分の窓(パネル)を足す。メニュー「プラグイン」の title で出し入れする。
+        widget は QWidget。窓を返す。"""
+        return self._manager._add_panel(self, title, widget)
+
+    def set_settings_page(self, factory):
+        """プラグイン設定の画面に「設定...」を出す。factory(parent) は QWidget を返す。
+        閉じるときに neo.save_settings() が呼ばれる。"""
+        self._settings_factory = factory
+
+    def status(self, text, msec=5000):
+        """窓の下の行に短く出す。"""
+        try:
+            self.main_window.statusBar().showMessage(str(text), int(msec))
+        except Exception:  # noqa: BLE001
+            pass
 
     def message(self, text, title=None):
         from PySide6.QtWidgets import QMessageBox
@@ -396,6 +435,17 @@ class PluginManager:
                 except Exception:  # noqa: BLE001
                     info.error = _short_tb()
         if api is not None:
+            for win, act in api._panels:
+                try:
+                    if self._menu is not None:
+                        self._menu.removeAction(act)
+                    act.deleteLater()
+                    win.close()
+                    win.deleteLater()
+                except Exception:  # noqa: BLE001
+                    pass
+            api._panels = []
+            api._handlers = {}
             for act in api._commands:
                 try:
                     if self._menu is not None:
@@ -424,8 +474,65 @@ class PluginManager:
 
     def _sync_menu(self):
         if self._menu is not None:
-            has = any(info.api is not None and info.api._commands for info in self.plugins)
+            has = any(info.api is not None and (info.api._commands or info.api._panels)
+                      for info in self.plugins)
             self._menu.menuAction().setVisible(has)
+
+    def emit(self, event, **kw):
+        """出来事を全部のプラグインへ配る。プラグインの例外は外へ出さない。
+        戻り値: False を返した関数があれば False(取りやめの合図)。"""
+        if not self.plugins:
+            return True
+        return all(r is not False for r in _emit_impl(self, event, kw))
+
+    def _add_panel(self, api, title, widget):
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QAction
+        from PySide6.QtWidgets import QVBoxLayout, QWidget
+
+        class _Panel(QWidget):
+            def closeEvent(self, ev):          # ×で閉じたらメニューの印も外す
+                act.blockSignals(True)
+                act.setChecked(False)
+                act.blockSignals(False)
+                super().closeEvent(ev)
+
+        act = QAction(str(title), self.main_window)
+        act.setCheckable(True)
+        win = _Panel(self.main_window, Qt.Tool)
+        win.setWindowTitle(f"{title} — {api._info.name}")
+        lay = QVBoxLayout(win)
+        lay.setContentsMargins(6, 6, 6, 6)
+        lay.addWidget(widget)
+        act.toggled.connect(lambda on: win.setVisible(on))
+        api._panels.append((win, act))
+        if self._menu is not None:
+            self._menu.addAction(act)
+        self._sync_menu()
+        return win
+
+    def open_settings_page(self, info, parent=None):
+        """プラグインの「設定...」。factory が無ければ何もしない。"""
+        api = info.api
+        if api is None or api._settings_factory is None:
+            return
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox, QVBoxLayout
+        dlg = QDialog(parent or self.main_window)
+        dlg.setWindowTitle(f"{info.name} の設定")
+        lay = QVBoxLayout(dlg)
+        try:
+            lay.addWidget(api._settings_factory(dlg))
+        except Exception:  # noqa: BLE001
+            info.error = _short_tb()
+            QMessageBox.warning(parent or self.main_window, "プラグイン設定",
+                                f"設定の画面を作れませんでした。\n\n{info.error}")
+            return
+        box = QDialogButtonBox(QDialogButtonBox.Close)
+        box.button(QDialogButtonBox.Close).setText("閉じる")
+        box.rejected.connect(dlg.reject)
+        lay.addWidget(box)
+        dlg.exec()
+        api.save_settings()
 
     def _add_command(self, api, label, func, shortcut=None):
         from PySide6.QtGui import QAction, QKeySequence
@@ -451,6 +558,26 @@ class PluginManager:
             self._menu.addAction(act)
         self._sync_menu()
         return act
+
+
+def _emit_impl(manager, event, kw):
+    results = []
+    for info in list(manager.plugins):
+        api = info.api
+        if api is None:
+            continue
+        for func in list(api._handlers.get(event, ())):
+            try:
+                results.append(func(**kw))
+            except Exception:  # noqa: BLE001
+                info.error = _short_tb()
+                try:
+                    manager.main_window.statusBar().showMessage(
+                        f"プラグイン「{info.name}」の {event} でエラーが起きました"
+                        "(プラグイン設定で内容を見られます)", 8000)
+                except Exception:  # noqa: BLE001
+                    pass
+    return results
 
 
 def _short_tb(limit=6):

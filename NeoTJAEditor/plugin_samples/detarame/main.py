@@ -176,7 +176,37 @@ def _ask_range(neo, default, total):
     return min(a.value(), b.value()), max(a.value(), b.value())
 
 
+def _settings_page(neo):
+    """プラグイン設定の「設定...」に出す画面。1・2・0 の出やすさ。"""
+    def make(parent):
+        from PySide6.QtWidgets import QFormLayout, QLabel, QSpinBox, QWidget
+        w = QWidget(parent)
+        form = QFormLayout(w)
+        form.addRow(QLabel("でたらめで並べるときの出やすさ(数が大きいほど多く出る)"))
+        weights = dict(DEFAULT_WEIGHTS)
+        weights.update(neo.settings.get("weights") or {})
+        for key, label in (("1", "1 ドン"), ("2", "2 カッ"), ("0", "0 休み")):
+            sp = QSpinBox()
+            sp.setRange(0, 10)
+            sp.setValue(int(round(float(weights.get(key, 1)))))
+
+            def changed(v, k=key):
+                cur = dict(DEFAULT_WEIGHTS)
+                cur.update(neo.settings.get("weights") or {})
+                cur[k] = float(v)
+                if sum(cur.values()) <= 0:
+                    cur = dict(DEFAULT_WEIGHTS)
+                neo.settings["weights"] = cur
+
+            sp.valueChanged.connect(changed)
+            form.addRow(label, sp)
+        return w
+    return make
+
+
 def setup(neo):
+    neo.set_settings_page(_settings_page(neo))
+
     def run():
         text = neo.get_text()
         lines = text.split("\n")
@@ -201,7 +231,10 @@ def setup(neo):
         rng = _ask_range(neo, default, total)
         if rng is None:
             return
-        weights = neo.settings.get("weights") or DEFAULT_WEIGHTS
+        weights = dict(DEFAULT_WEIGHTS)
+        weights.update(neo.settings.get("weights") or {})
+        if sum(max(0.0, float(v)) for v in weights.values()) <= 0:
+            weights = dict(DEFAULT_WEIGHTS)
         new, done, skipped, _total = rewrite(text, line_no, rng[0], rng[1], weights)
         if done:
             neo.set_text(new)

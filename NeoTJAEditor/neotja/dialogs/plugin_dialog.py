@@ -43,9 +43,11 @@ class PluginDialog(QDialog):
         b_del.clicked.connect(self._delete)
         b_reload = QPushButton("読み直す")
         b_reload.clicked.connect(self._reload)
+        self.b_settings = QPushButton("設定...")
+        self.b_settings.clicked.connect(self._open_settings)
         b_folder = QPushButton("フォルダを開く")
         b_folder.clicked.connect(lambda: plugins_mod.open_folder(self._mgr.base()))
-        for b in (b_add, b_del, b_reload, b_folder):
+        for b in (self.b_settings, b_add, b_del, b_reload, b_folder):
             b.setAutoDefault(False)
             row.addWidget(b)
         row.addStretch(1)
@@ -90,6 +92,9 @@ class PluginDialog(QDialog):
 
     def _show_detail(self, row):
         info = self._info_at(row)
+        self.b_settings.setEnabled(bool(
+            info is not None and info.api is not None
+            and info.api._settings_factory is not None))
         if info is None:
             return
         lines = [info.name]
@@ -133,6 +138,12 @@ class PluginDialog(QDialog):
             self._mgr.set_enabled(info, False)
         self._mgr.load_all()
         self._fill(info.id)
+
+    def _open_settings(self):
+        info = self._info_at(self.list.currentRow())
+        if info is not None:
+            self._mgr.open_settings_page(info, self)
+            self._show_detail(self.list.currentRow())
 
     def _add_zip(self):
         path, _ = QFileDialog.getOpenFileName(

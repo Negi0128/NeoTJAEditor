@@ -1086,6 +1086,11 @@ class RecordDialog(QDialog):
         if not self._space_ok(out):
             return
 
+        pm = getattr(self._mw, "plugin_manager", None)
+        if pm is not None and not pm.emit("before_export", path=out):
+            QMessageBox.information(self, "動画を書き出す", "プラグインが書き出しを取りやめました。")
+            return
+
         # 見積もりの捨て描きが残っていたら止める。同じウィジェットを本番の描画と
         # 取り合ってしまい、offline モードの入り切りもぶつかる。
         self._cancel_measure()

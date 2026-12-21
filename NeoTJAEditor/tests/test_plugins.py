@@ -168,6 +168,64 @@ class ManagerTest(unittest.TestCase):
             self.assertEqual(cfg[P.CFG_KEY]["data"]["s"]["n"], 2)
 
 
+class EventsPanelTest(unittest.TestCase):
+    CODE = (
+        "from PySide6.QtWidgets import QLabel\n"
+        "seen = []\n"
+        "def setup(neo):\n"
+        "    neo.on('after_save', lambda path: seen.append(path))\n"
+        "    neo.on('before_save', lambda path: not path.endswith('.lock'))\n"
+        "    neo.add_panel('ぱねる', QLabel('x'))\n"
+        "    neo.set_settings_page(lambda parent: QLabel('s', parent))\n")
+
+    def test_events_reach_plugin_and_false_cancels(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(Path(d) / "e", pid="e", code=self.CODE)
+            _win, _cfg, mgr, menu = _manager(d)
+            _enable(mgr, "e")
+            info = mgr.load_all()[0]
+            self.assertTrue(info.loaded, info.error)
+            self.assertTrue(mgr.emit("after_save", path="a.tja"))
+            self.assertEqual(info.module.seen, ["a.tja"])
+            self.assertTrue(mgr.emit("before_save", path="a.tja"))
+            self.assertFalse(mgr.emit("before_save", path="a.lock"))
+            self.assertTrue(mgr.emit("file_opened", path="x"))      # 待っていない出来事
+
+    def test_handler_error_is_kept(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(Path(d) / "e", pid="e",
+                   code="def setup(neo):\n    neo.on('chart_updated', lambda data: 1/0)\n")
+            _win, _cfg, mgr, _m = _manager(d)
+            _enable(mgr, "e")
+            info = mgr.load_all()[0]
+            self.assertTrue(mgr.emit("chart_updated", data={}))
+            self.assertIn("ZeroDivisionError", info.error)
+
+    def test_unknown_event_is_an_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(Path(d) / "e", pid="e", code="def setup(neo):\n    neo.on('nope', print)\n")
+            _win, _cfg, mgr, _m = _manager(d)
+            _enable(mgr, "e")
+            self.assertIn("知らない出来事", mgr.load_all()[0].error)
+
+    def test_panel_toggles_and_goes_away_on_unload(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write(Path(d) / "e", pid="e", code=self.CODE)
+            _win, _cfg, mgr, menu = _manager(d)
+            _enable(mgr, "e")
+            info = mgr.load_all()[0]
+            act = menu.actions()[0]
+            self.assertEqual(act.text(), "ぱねる")
+            win, _a = info.api._panels[0]
+            act.setChecked(True)
+            self.assertTrue(win.isVisible())
+            win.close()
+            self.assertFalse(act.isChecked())                       # ×で閉じたら印も外れる
+            self.assertIsNotNone(info.api._settings_factory)
+            mgr.unload_all()
+            self.assertEqual(menu.actions(), [])
+
+
 def _sample_module():
     import importlib.util
     spec = importlib.util.spec_from_file_location("detarame_sample", str(SAMPLE / "main.py"))

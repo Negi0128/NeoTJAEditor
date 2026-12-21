@@ -583,6 +583,10 @@ class MainWindow(QMainWindow):
         self._bind_shortcuts()
         # プラグインは画面が全部できてから読む(エディタ等に触るため)。
         QTimer.singleShot(0, self._load_plugins)
+        try:
+            self.preview_dock.audio.playingChanged.connect(self._plugins_playing)
+        except Exception:  # noqa: BLE001
+            pass
 
         self.editor.textChanged.connect(self._on_text_changed)
         self.editor.cursorPositionChanged.connect(self._update_status)
@@ -3071,6 +3075,9 @@ class MainWindow(QMainWindow):
             self._preview_branch_level, self._preview_branch_path)
         self.preview_dock.refresh_from_content(content, self.current_file, metronome_clicks, preview_data, course_stats)
         self._shown_preview = (content, preview_data, metronome_clicks)
+        pm = getattr(self, "plugin_manager", None)
+        if pm is not None:
+            pm.emit("chart_updated", data=preview_data)
         # 今組み立てた条件を控える。この直後にカーソル移動で走る
         # _update_metronome_schedule が、同じ条件なら丸ごと省けるようにする。
         self._preview_key = self._current_preview_key(cursor_line)
@@ -3392,6 +3399,15 @@ class MainWindow(QMainWindow):
         self._open_path(path)
 
     def _open_path(self, path):
+        """_open_path_impl のあと、開けていればプラグインへ file_opened を配る。"""
+        r = self._open_path_impl(path)
+        pm = getattr(self, "plugin_manager", None)
+        if pm is not None and self.current_file and os.path.normcase(
+                os.path.abspath(self.current_file)) == os.path.normcase(os.path.abspath(path)):
+            pm.emit("file_opened", path=self.current_file)
+        return r
+
+    def _open_path_impl(self, path):
         """指定パスの TJA を読み込んでエディタに反映する。ダイアログ経由の
         open_file、ドラッグ&ドロップ、最近使ったファイルの共通処理。呼び出し側
         で未保存確認(_unsaved_check)を済ませておくこと。"""
@@ -3488,6 +3504,19 @@ class MainWindow(QMainWindow):
             raise
 
     def save_file(self):
+        """上書き保存(プラグインの before_save / after_save を挟む)。中身は
+        _save_file_impl。"""
+        pm = getattr(self, "plugin_manager", None)
+        if pm is not None and self.current_file:
+            if not pm.emit("before_save", path=self.current_file):
+                self.statusBar().showMessage("プラグインが保存を取りやめました", 6000)
+                return False
+        ok = self._save_file_impl()
+        if ok and pm is not None and self.current_file:
+            pm.emit("after_save", path=self.current_file)
+        return ok
+
+    def _save_file_impl(self):
         """上書き保存。cp932 で表せない文字が含まれる場合は書き込まず、何が
         問題かを知らせて利用者に判断してもらう。戻り値は「保存できたか」で、
         _unsaved_check はこれを見て終了/破棄を中止する。"""
@@ -6191,6 +6220,16 @@ class MainWindow(QMainWindow):
         if d is not None:
             d.update(self.config_data.get("discord_presence", True),
                      self.config_data.get("discord_show_editing", True))
+
+    def _plugins_playing(self, playing):
+        pm = getattr(self, "plugin_manager", None)
+        if pm is None or not pm.plugins:
+            return
+        try:
+            sec = self.preview_dock.audio.position() / 1000.0
+        except Exception:  # noqa: BLE001
+            sec = 0.0
+        pm.emit("play_started" if playing else "play_stopped", seconds=sec)
 
     def _load_plugins(self):
         try:

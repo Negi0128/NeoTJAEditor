@@ -40,12 +40,32 @@ def teardown(neo):   # 任意。止めるときに呼ばれる
 | `neo.cursor_line()` | カーソルのある行(0 始まり) |
 | `neo.selection_lines()` | 選んでいる範囲の (最初の行, 最後の行)(無ければ None) |
 | `neo.message(文字)` / `neo.ask(文字)` | お知らせ / はい・いいえ |
+| `neo.status(文字)` | 窓の下の行に短く出す |
+| `neo.on(出来事, 関数)` | 出来事を待つ(下の表) |
+| `neo.add_panel(題, QWidget)` | 自分の窓を足す。メニュー「プラグイン」で出し入れ |
+| `neo.set_settings_page(作る関数)` | プラグイン設定の「設定...」に出す画面。作る関数(parent) は QWidget を返す |
 | `neo.settings` / `neo.save_settings()` | このプラグイン専用の設定(dict) |
 | `neo.plugin_dir` | このプラグインのフォルダ |
 | `neo.app_version` / `neo.api_version` | Neo の版 / API の版 |
 | `neo.main_window` | アプリの中身(大きな改造用。版が変わると壊れることがある) |
 
 書き換えはどれも「元に戻す」1回で戻ります。
+
+### 出来事(neo.on)
+
+| 出来事 | 関数が受け取るもの | |
+|---|---|---|
+| `file_opened` | `path` | 譜面を開いた |
+| `before_save` | `path` | 保存する前。`False` を返すと保存を取りやめる |
+| `after_save` | `path` | 保存した |
+| `play_started` / `play_stopped` | `seconds` | 再生を始めた / 止めた(音源の秒) |
+| `before_export` | `path` | 動画を書き出す前。`False` で取りやめる |
+| `chart_updated` | `data` | 譜面が変わってプレビューを組み直した(解析結果の dict) |
+
+```python
+def setup(neo):
+    neo.on("after_save", lambda path: neo.status(f"保存しました: {path}"))
+```
 窓(入力欄など)が要るときは PySide6 をそのまま使って作れます。
 
 ## お手本
