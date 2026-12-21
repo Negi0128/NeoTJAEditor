@@ -46,7 +46,6 @@ _SETTINGS_KEYS = (
     # 録画の音量。"auto"(大きい曲を下げる)か "keep"(そのまま)。
     "record_loudness",
     # 録画に曲の終わりの演出の声を入れるか。
-    "record_end_voice",
     "record_end_effect_anchor",
     "clear_voice_enabled",
     # 録画の背景の「既定にする」で覚えた見た目(絵の道は入れない)。
@@ -111,7 +110,6 @@ def default_settings() -> dict:
         # 勝手には変わらない(空 = 前回使った場所 / TJA と同じフォルダ)。
         "record_output_dir": "",
         "record_loudness": "auto",
-        "record_end_voice": True,
         # 曲の終わりの演出を始める位置。"bar" = 最終小節の後 / "note" = 最終ノーツの後。
         "record_end_effect_anchor": "bar",
         # 再生中のクリアボイス(曲の終わりの演出の声)を鳴らすか。

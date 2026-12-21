@@ -392,7 +392,7 @@ class RecordDialog(QDialog):
         # (ふつうの1本の画面)のときだけ効く。
         self.chk_end_voice = QCheckBox("クリアボイスを入れる")
         self.chk_end_voice.setChecked(bool(
-            main_window.config_data.get("record_end_voice", True)))
+            main_window.config_data.get("clear_voice_enabled", True)))
         form.addRow("", self.chk_end_voice)
 
         # 曲の終わりの演出を始める位置。画面に演出が出る録り方のときだけ。
@@ -1102,7 +1102,12 @@ class RecordDialog(QDialog):
         # 指定が黙って上書きされ、戻す手立てが無くなるため。
         cfg["record_last_dir"] = os.path.dirname(out)
         cfg["record_loudness"] = self.cb_loud.currentData()
-        cfg["record_end_voice"] = self.chk_end_voice.isChecked()
+        # クリアボイスは下の設定欄の切り替えと同じ1つの設定(利用者の指定
+        # 2026-12-22: 片方を切ったら両方切れる)。ボタンの見た目も揃える。
+        cfg["clear_voice_enabled"] = self.chk_end_voice.isChecked()
+        btn = getattr(getattr(self._mw, "preview_dock", None), "btn_clear_voice", None)
+        if btn is not None and btn.isChecked() != cfg["clear_voice_enabled"]:
+            btn.setChecked(cfg["clear_voice_enabled"])
         cfg["record_end_effect_anchor"] = self._end_anchor
         # 背景の設定は Player と共有する。**自分のキーだけ**書き戻す。
         bg = self._bg_now()
