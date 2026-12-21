@@ -492,6 +492,8 @@ def split_letters(pm):
 #: 点は隣の文字に取られるので矩形で戻す(ドの濁点・ダの濁点・2つ目のンの点)。
 #: 1文字目が出るコマ(TNDE で文字が出るコマ)。
 _DONDA_LETTER_F0 = 37.0
+#: ポップの長さ(クリア成功の何倍か)。約0.47秒で収まる(利用者の指定 2026-12-22)。
+_DONDA_POP_LENGTH = 2.0
 _DONDA_CUTS = (90, 155, 205, 290, 357, 432, 480, 563, 594)
 _DONDA_SPLIT_AT = (205, 432)
 _DONDA_PINS = ((60, 20, 90, 56, 1, 0), (200, 20, 232, 64, 3, 2),
@@ -544,9 +546,12 @@ def _grow_labels(lab, visible):
     return lab
 
 
-def _letter_pose(u):
-    """文字が出てから u コマ目の (不透明度, 縦の倍率, 浮き)。"""
+def _letter_pose(u, length=1.0):
+    """文字が出てから u コマ目の (不透明度, 縦の倍率, 浮き)。
+
+    length は伸び縮みにかける長さの倍率(出てくるときの薄さは変えない)。"""
     alpha = _clip((u + 1.0) / 1.5)
+    u = (u + 1.0) / length - 1.0
     if u <= _LETTER_PEAK:
         env = 0.8 + 0.2 * _clip((u + 1.0) / (_LETTER_PEAK + 1.0))
     else:
@@ -556,14 +561,14 @@ def _letter_pose(u):
 
 
 def _pop_letters(d, letters, f0, f, x, y, fade, over=0.0, over_add=False,
-                 step=_LETTER_STEP):
+                 step=_LETTER_STEP, length=1.0):
     """1文字ずつ出す。文字は足元を軸に上へ引き伸ばされてから縮んで収まる。
 
     letters は ([下の絵, 重ねる絵], 足元の中心 x, 足元 y) の並び。重ねる絵
     (白く光る版)は over の濃さで、over_add なら足し算で重ねる。"""
     p = d.p
     for i, (pms, cx, bottom) in enumerate(letters):
-        alpha, stretch, lift = _letter_pose(f - (f0 + step * i))
+        alpha, stretch, lift = _letter_pose(f - (f0 + step * i), length)
         a = alpha * fade
         if a <= 0:
             continue
@@ -700,7 +705,8 @@ def draw_donda(p, art, el):
                 # 「ドンダフルコンボ!!」は全部の文字が一度に、クリア成功と同じ
                 # 形(上へ引き伸ばされて縮む)でポップする(利用者の指定 2026-12-22)。
                 _pop_letters(d, letters, _DONDA_LETTER_F0, f, tx, 184, 1.0,
-                             bright, over_add=True, step=0.0)
+                             bright, over_add=True, step=0.0,
+                             length=_DONDA_POP_LENGTH)
                 d.draw("rainbow", tx, 184, bright * 0.45, add=True)
         _stars(d, f)
         _bachi(d, f)
