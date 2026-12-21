@@ -286,12 +286,16 @@ def full_record_end(preview_data, offset, song_seconds):
 END_EFFECT_RECORD_SEC = 7.6
 
 
-def end_effect_start(preview_data, offset):
+def end_effect_start(preview_data, offset, anchor="bar"):
     """曲の終わりの演出が始まる音源時刻。打つものが無ければ None。
 
     ゲーム画面(GameScreen._song_end_time)と同じ決まり: 最後の音符・連打の
     終わり・風船とくす玉が割れる時刻のいちばん遅いところから START_DELAY 後。
-    録画のダイアログを開いた時点ではまだ画面が無いので、譜面データから求める。"""
+    録画のダイアログを開いた時点ではまだ画面が無いので、譜面データから求める。
+
+    anchor が "bar"(既定)なら、最終小節が終わる時刻(打つものがそれより
+    後ろまで伸びていればそちら)。"note" なら上の「最後の打つものから
+    START_DELAY 後」。GameScreen._end_effect_time と同じ決まり。"""
     from neotja import end_effect
     from neotja.tja_analyzer import balloon_pop_spans, balloon_speed_of
     data = preview_data or {}
@@ -312,7 +316,21 @@ def end_effect_start(preview_data, offset):
             pass
     if not ends:
         return None
-    return max(ends) + end_effect.START_DELAY - float(offset)
+    return end_effect_time(max(ends), chart_end_seconds(data, 0.0, fallback=None),
+                           anchor) - float(offset)
+
+
+def end_effect_time(last_hit, chart_end, anchor="bar"):
+    """曲の終わりの演出が始まる譜面時刻。
+
+    last_hit は最後の打つもの(音符・連打の終わり・風船が割れる時刻)。
+    "bar": 最終小節の終わり(chart_end)。それより打つものが後ろなら打つもの。
+    "note": 最後の打つものから START_DELAY 後(TNDE の録画で測った間)。
+    chart_end が分からないときは "note" と同じ。"""
+    from neotja import end_effect
+    if anchor != "note" and chart_end is not None:
+        return max(float(chart_end), float(last_hit))
+    return float(last_hit) + end_effect.START_DELAY
 
 
 def end_effect_available():

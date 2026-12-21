@@ -323,22 +323,18 @@ class RecordDialog(QDialog):
         # ふつうの1本の画面で録るときは曲の終わりの演出が映るので、演出が
         # 終わるまで(声が鳴り終わるまで)は録る。以前の終わりだと演出の途中で
         # 切れていた(利用者の指定 2026-12-22)。
-        tail_note = f"譜面の終わり + 1 小節 {recorder.record_tail_seconds(self._preview):.1f} 秒"
-        fx = (recorder.end_effect_start(self._preview, offset)
-              if self._layout == "game" and recorder.end_effect_available() else None)
-        if fx is not None and fx + recorder.END_EFFECT_RECORD_SEC > self._full_end_sec:
-            self._full_end_sec = fx + recorder.END_EFFECT_RECORD_SEC
-            tail_note = "曲の終わりの演出の終わり"
+        # 演出の始まりは「最終小節の後」(既定)か「最終ノーツの後」を選べる
+        # (利用者の指定 2026-12-22)。選び直すと録画の終わりも変わる。
+        self._song_seconds_for_head = song_seconds
+        self._base_full_end_sec = self._full_end_sec
+        anchor = main_window.config_data.get("record_end_effect_anchor", "bar")
+        self._end_anchor = anchor if anchor in ("bar", "note") else "bar"
 
         layout = QVBoxLayout(self)
-        course = self._preview.get("course_label") or self._preview.get("course_key") or "-"
-        head = QLabel(
-            f"対象コース: {course}    曲の長さ: {song_seconds:.1f} 秒"
-            f"    譜面の長さ: {self._chart_end_sec:.1f} 秒"
-            f"    録画: {self._full_end_sec:.1f} 秒まで"
-            f"({tail_note})")
-        head.setStyleSheet("font-weight: bold;")
-        layout.addWidget(head)
+        self._head = QLabel()
+        self._head.setStyleSheet("font-weight: bold;")
+        layout.addWidget(self._head)
+        self._recalc_full_end()
 
         form = QFormLayout()
 
@@ -400,6 +396,17 @@ class RecordDialog(QDialog):
         self.chk_end_voice.setChecked(bool(
             main_window.config_data.get("record_end_voice", True)))
         form.addRow("", self.chk_end_voice)
+
+        # 曲の終わりの演出を始める位置。画面に演出が出る録り方のときだけ。
+        self.cb_end_anchor = QComboBox()
+        self.cb_end_anchor.addItem("最終小節の後", "bar")
+        self.cb_end_anchor.addItem("最終ノーツの後", "note")
+        self.cb_end_anchor.setCurrentIndex(max(0, self.cb_end_anchor.findData(self._end_anchor)))
+        self.cb_end_anchor.currentIndexChanged.connect(self._on_end_anchor_changed)
+        if self._layout == "game":
+            form.addRow("終わりの演出", self.cb_end_anchor)
+        else:
+            self.cb_end_anchor.setVisible(False)
 
         self.cb_loud = QComboBox()
         self.cb_loud.addItem("自動（-14 LUFS）", "auto")
@@ -779,7 +786,9 @@ class RecordDialog(QDialog):
         if self._layout == "wave":
             return recorder.make_offline_wave_widget(
                 self._preview, self._offset, mips=None, se_text_enabled=se)
-        return recorder.make_offline_widget(self._preview, self._offset, se)
+        w = recorder.make_offline_widget(self._preview, self._offset, se)
+        w.end_effect_anchor = self._end_anchor
+        return w
 
     # ------------------------------------------------------------------
     # 書き出す区間
@@ -827,6 +836,35 @@ class RecordDialog(QDialog):
         # ときだけ、区間に合わせて名前を付け直す。
         if self.ed_path.text() == self._auto_path:
             self._rename_path()
+
+    def _recalc_full_end(self):
+        """演出の始まりの選び方に合わせて、曲全体の録画の終わりと見出しを決め直す。
+
+        ふつうの1本の画面で録るときは曲の終わりの演出が映るので、演出が
+        終わるまで(声が鳴り終わるまで)は録る(利用者の指定 2026-12-22)。"""
+        self._full_end_sec = self._base_full_end_sec
+        tail_note = f"譜面の終わり + 1 小節 {recorder.record_tail_seconds(self._preview):.1f} 秒"
+        fx = (recorder.end_effect_start(self._preview, self._offset, self._end_anchor)
+              if self._layout == "game" and recorder.end_effect_available() else None)
+        if fx is not None and fx + recorder.END_EFFECT_RECORD_SEC > self._full_end_sec:
+            self._full_end_sec = fx + recorder.END_EFFECT_RECORD_SEC
+            tail_note = "曲の終わりの演出の終わり"
+        course = self._preview.get("course_label") or self._preview.get("course_key") or "-"
+        self._head.setText(
+            f"対象コース: {course}    曲の長さ: {self._song_seconds_for_head:.1f} 秒"
+            f"    譜面の長さ: {self._chart_end_sec:.1f} 秒"
+            f"    録画: {self._full_end_sec:.1f} 秒まで"
+            f"({tail_note})")
+
+    def _on_end_anchor_changed(self):
+        self._end_anchor = self.cb_end_anchor.currentData() or "bar"
+        w = getattr(self, "_widget", None)
+        if w is not None and hasattr(w, "end_effect_anchor"):
+            w.end_effect_anchor = self._end_anchor
+        self._recalc_full_end()
+        if self.sp_start is None:
+            self.lbl_range.setText(f"曲全体（0 〜 {self._full_end_sec:.1f} 秒）")
+        self._update_range_label()
 
     def _update_range_label(self):
         """「12 〜 40 小節（23.4 〜 78.1 秒 / 54.7 秒間）」を出す。"""
@@ -1067,6 +1105,7 @@ class RecordDialog(QDialog):
         cfg["record_last_dir"] = os.path.dirname(out)
         cfg["record_loudness"] = self.cb_loud.currentData()
         cfg["record_end_voice"] = self.chk_end_voice.isChecked()
+        cfg["record_end_effect_anchor"] = self._end_anchor
         # 背景の設定は Player と共有する。**自分のキーだけ**書き戻す。
         bg = self._bg_now()
         if self._chart_path:
@@ -1316,7 +1355,7 @@ class RecordDialog(QDialog):
     def _set_running(self, running):
         # 画質も止めておく。始めた時点の値で走っているので、途中で変えられると
         # 表示と中身が食い違って見える。
-        for wdg in (self.chk_hit, self.chk_end_voice, self.cb_loud,
+        for wdg in (self.chk_hit, self.chk_end_voice, self.cb_end_anchor, self.cb_loud,
                     self.ed_title, self.ed_path,
                     self.sp_start, self.sp_end,
                     self.cb_quality):

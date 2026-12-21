@@ -47,6 +47,7 @@ _SETTINGS_KEYS = (
     "record_loudness",
     # 録画に曲の終わりの演出の声を入れるか。
     "record_end_voice",
+    "record_end_effect_anchor",
     # 録画の背景の「既定にする」で覚えた見た目(絵の道は入れない)。
     # 一覧と default_settings() の**両方**に要る — 片方だけだと
     # 次の起動で読み戻せない(上の record_output_dir が実際にそうなっていた)。
@@ -110,6 +111,8 @@ def default_settings() -> dict:
         "record_output_dir": "",
         "record_loudness": "auto",
         "record_end_voice": True,
+        # 曲の終わりの演出を始める位置。"bar" = 最終小節の後 / "note" = 最終ノーツの後。
+        "record_end_effect_anchor": "bar",
         # 録画の背景の既定(「既定にする」で入る)。空なら覚えていない。
         "rec_bg_default": {},
         # 録画の背景。値の形(整数か小数か)は録画の窓が書き込む形に合わせる —

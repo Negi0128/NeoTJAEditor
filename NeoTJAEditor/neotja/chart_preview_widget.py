@@ -542,6 +542,8 @@ class ChartPreviewWidget(QWidget):
         self._span_starts = ([], [], [])
         self._live_spans = []
         self._bar_times = []
+        # 最終小節が終わる譜面時刻(曲の終わりの演出の起点)。無ければ None。
+        self._chart_end = None
         # この譜面時刻から先は小節線を引かない(曲の終わりの演出のあいだ)。
         # ゲーム画面がレーンを描く直前に入れ、描き終えたら None に戻す。
         self._bars_hidden_from = None
@@ -2690,6 +2692,11 @@ class ChartPreviewWidget(QWidget):
         self._branch_state_times = [t for t, _lv in merged]
         bars = sorted(data.get("bar_times") or [])
         self._bar_times = [t for t, _, _, _ in bars]
+        try:
+            from neotja.recorder import chart_end_seconds
+            self._chart_end = chart_end_seconds(data, 0.0, fallback=None)
+        except Exception:  # noqa: BLE001
+            self._chart_end = None
         self._bar_bpms = [bpm for _, bpm, _, _ in bars]
         self._bar_scrolls = [sc for _, _, sc, _ in bars]
         self._bar_visible = [vis for _, _, _, vis in bars]

@@ -1823,6 +1823,9 @@ class _GameScreenBase:
         self._clear_time = None
         # 演出の頭を通ったら呼ぶもの(声を鳴らす)。preview_dock が渡す。
         self._end_sound_cb = None
+        # 曲の終わりの演出をいつ始めるか。"bar" = 最終小節の後(既定)、
+        # "note" = 最後の打つものの後。録画のダイアログだけが "note" を選べる。
+        self.end_effect_anchor = "bar"
         self._end_fx_prev = None
         # 演奏モード(オート OFF)で、叩いた結果のゲージがクリアに届いた時刻。
         # (どの PlayState で採ったか, 時刻)。届いていなければ時刻は None。
@@ -4464,6 +4467,16 @@ class _GameScreenBase:
                     pass
         return max(ends) if ends else None
 
+    def _end_effect_time(self, end=None):
+        """演出が始まる譜面時刻(end_effect_anchor による)。打つものが無ければ None。"""
+        if end is None:
+            end = self._song_end_time()
+        if end is None:
+            return None
+        from neotja.recorder import end_effect_time
+        return end_effect_time(end, getattr(self.chart_preview, "_chart_end", None),
+                               self.end_effect_anchor)
+
     def _end_effect_kind(self):
         """どの演出を出すか。全部良ならドンダフルコンボ、不可なしならフルコンボ、
         魂ゲージがクリアに届いていればクリア、届いていなければクリア失敗。
@@ -4491,12 +4504,12 @@ class _GameScreenBase:
         paint_screen と同じにしてある。"""
         if self._compact or self._lite:
             return None
-        end = self._song_end_time()
-        kind = self._end_effect_kind() if end is not None else None
+        t0 = self._end_effect_time()
+        kind = self._end_effect_kind() if t0 is not None else None
         if kind is None:
             return None
         offset = float(getattr(self.chart_preview, "_offset", 0.0) or 0.0)
-        return kind, end + end_effect.START_DELAY - offset
+        return kind, t0 - offset
 
     def _end_effect_start(self):
         """演出が始まる譜面時刻。演出を出さない(出せない)なら None。
@@ -4515,7 +4528,7 @@ class _GameScreenBase:
         kind = self._end_effect_kind()
         if kind is None or not end_effect.ready(art, kind):
             return None
-        return end + end_effect.START_DELAY
+        return self._end_effect_time(end)
 
     def _draw_end_effect(self, p, now):
         # 毎コマ求める(音符1つの手早い書き換えは set_chart を通らないので、
@@ -4523,13 +4536,13 @@ class _GameScreenBase:
         end = self._song_end_time()
         if end is None:
             return
-        el = now - (end + end_effect.START_DELAY)
+        el = now - self._end_effect_time(end)
         prev, self._end_fx_prev = self._end_fx_prev, el
         if el < 0.0:
-            # 最後の打つものから0.6秒たったら(もう音符は流れていない)、
-            # 絵の読み込みと文字の切り分けを先に済ませておく。演出の頭で
-            # 0.3秒ほど止まって見えるのを防ぐ。
-            if el > -(end_effect.START_DELAY - 0.6):
+            # 最後の打つものを過ぎたら(もう音符は流れていない)、絵の読み込みと
+            # 文字の切り分けを先に済ませておく。演出の頭で0.3秒ほど止まって
+            # 見えるのを防ぐ。
+            if now > end + 0.6 or el > -0.3:
                 end_effect.prepare(end_effect.load_cached(settings_mod.skin_dir()))
             return
         kind = self._end_effect_kind()

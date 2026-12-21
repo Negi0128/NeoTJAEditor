@@ -90,9 +90,10 @@ class _Lane:
 
 def _screen(lane, need=1):
     s = types.SimpleNamespace(chart_preview=lane, _end_fx_prev=None, _end_sound_cb=None,
-                              _gauge=_Gauge(need), _compact=False, _lite=False)
+                              _gauge=_Gauge(need), _compact=False, _lite=False,
+                              end_effect_anchor="bar")
     for name in ("_song_end_time", "_end_effect_kind", "_draw_end_effect", "set_end_sound_cb",
-                 "end_effect_cue", "_end_effect_start"):
+                 "end_effect_cue", "_end_effect_start", "_end_effect_time"):
         setattr(s, name, types.MethodType(getattr(gs_mod._GameScreenBase, name), s))
     return s
 
@@ -188,6 +189,26 @@ class RecordTest(unittest.TestCase):
         self.assertAlmostEqual(recorder.end_effect_start(data, 0.5),
                                9.0 + end_effect.START_DELAY - 0.5)
         self.assertIsNone(recorder.end_effect_start({"notes": []}, 0.0))
+
+    def test_effect_starts_after_last_bar_by_default(self):
+        """既定は最終小節の後。録画では最終ノーツの後(+START_DELAY)も選べる。"""
+        from neotja import recorder
+        # BPM 120 の 4/4 で最後の小節が 8.0 から → 終わりは 10.0。
+        data = {"notes": [(8.5, "1", 120, 1.0)],
+                "bar_times": [(0.0, 120.0, 1.0, True), (8.0, 120.0, 1.0, True)]}
+        self.assertAlmostEqual(recorder.end_effect_start(data, 0.5), 10.0 - 0.5)
+        self.assertAlmostEqual(recorder.end_effect_start(data, 0.5, "note"),
+                               8.5 + end_effect.START_DELAY - 0.5)
+        # 打つものが最終小節より後ろへはみ出すことは無いが、念のため後ろを取る。
+        self.assertAlmostEqual(recorder.end_effect_time(11.0, 10.0, "bar"), 11.0)
+
+    def test_screen_uses_chart_end(self):
+        lane = _Lane([8.5])
+        lane._chart_end = 10.0
+        s = _screen(lane)
+        self.assertAlmostEqual(s._end_effect_time(), 10.0)
+        s.end_effect_anchor = "note"
+        self.assertAlmostEqual(s._end_effect_time(), 8.5 + end_effect.START_DELAY)
 
 
 if __name__ == "__main__":
