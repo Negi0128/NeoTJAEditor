@@ -1,0 +1,315 @@
+"""合作の「同時に書く」ための土台(利用者の指定 2026-12-22)。
+
+ペン1本(collab.py の元の作り)では書く人が常に1人なので、差し替えを
+届いた順に当てるだけでずれなかった。同時に書くと、AさんとBさんが
+**同じ本文を見て**別々に差し替えを作るので、後から当てる方の位置が
+ずれる。そこで **ホストが順番を決める**(ホストの本文が正):
+
+    ゲスト: 差し替えを作る → 手元に当てる → 「rev 番の本文に対して」と
+            添えてホストへ。返事(ack)が来るまで次のぶんは溜めておく。
+    ホスト: 届いた差し替えを、それより後にホストが当てたぶんに合わせて
+            ずらし(transform)、当てて、番号を1つ進めて全員へ配る。
+    ゲスト: 他人の差し替えが届いたら、まだ返事の来ていない自分のぶんと
+            互いにずらし合ってから当てる。
+
+1つの差し替えは (位置, 消す数, 入れる文字)。小節ごとの保護(3秒)があるので
+同じ所を2人が同時に触ることはまずないが、起きても本文は壊れない
+(両方の文字が残る)ようにしてある。
+"""
+from __future__ import annotations
+
+import re
+
+#: 1つの差し替え(操作)は本文の頭から終わりまでを並べたもの:
+#:   正の数 n = n 文字そのまま / 文字列 = そこへ入れる / 負の数 -n = n 文字消す
+#: 本文の長さぶんを必ず覆う(そうでないと ずらしの計算が合わない)。
+
+
+def _push(out, c):
+    """隣と同じ種類ならまとめる。"""
+    if c == 0 or c == "":
+        return
+    if out:
+        last = out[-1]
+        if isinstance(c, str) and isinstance(last, str):
+            out[-1] = last + c
+            return
+        if isinstance(c, int) and isinstance(last, int) and (c > 0) == (last > 0):
+            out[-1] = last + c
+            return
+    out.append(c)
+
+
+def from_edit(length, pos, rm, ins):
+    """「pos から rm 文字を消して ins を入れる」を操作にする。length は前の長さ。"""
+    pos = max(0, min(int(pos), length))
+    rm = max(0, min(int(rm), length - pos))
+    out = []
+    _push(out, pos)
+    _push(out, -rm)
+    _push(out, ins)
+    _push(out, length - pos - rm)
+    return out
+
+
+def base_length(op):
+    return sum(abs(c) for c in op if isinstance(c, int))
+
+
+def apply(text, op):
+    if base_length(op) != len(text):
+        raise ValueError("操作の長さが本文と合いません")
+    out, i = [], 0
+    for c in op:
+        if isinstance(c, str):
+            out.append(c)
+        elif c > 0:
+            out.append(text[i:i + c])
+            i += c
+        else:
+            i -= c
+    return "".join(out)
+
+
+def apply_all(text, ops):
+    for op in ops:
+        text = apply(text, op)
+    return text
+
+
+def to_edits(op):
+    """操作を、前から順に当てる (pos, rm, ins) の並びにする(画面の本文用)。"""
+    edits, pos = [], 0
+    for c in op:
+        if isinstance(c, str):
+            edits.append((pos, 0, c))
+            pos += len(c)
+        elif c > 0:
+            pos += c
+        else:
+            edits.append((pos, -c, ""))
+    return edits
+
+
+def transform(a, b):
+    """同じ本文に対する a と b から (a', b') を作る。
+    apply(apply(t, a), b') == apply(apply(t, b), a')。同じ位置の挿入は a が前。"""
+    a1, b1 = [], []
+    ia, ib = iter(a), iter(b)
+    x, y = next(ia, None), next(ib, None)
+    while x is not None or y is not None:
+        if isinstance(x, str):
+            _push(a1, x)
+            _push(b1, len(x))
+            x = next(ia, None)
+            continue
+        if isinstance(y, str):
+            _push(a1, len(y))
+            _push(b1, y)
+            y = next(ib, None)
+            continue
+        if x is None or y is None:
+            raise ValueError("長さの合わない操作です")
+        if x > 0 and y > 0:
+            n = min(x, y)
+            _push(a1, n)
+            _push(b1, n)
+            x, y = x - n, y - n
+        elif x < 0 and y < 0:
+            n = min(-x, -y)
+            x, y = x + n, y + n
+        elif x < 0 < y:
+            n = min(-x, y)
+            _push(a1, -n)
+            x, y = x + n, y - n
+        else:                       # x > 0 > y
+            n = min(x, -y)
+            _push(b1, -n)
+            x, y = x - n, y + n
+        if x == 0:
+            x = next(ia, None)
+        if y == 0:
+            y = next(ib, None)
+    return a1, b1
+
+
+def transform_list(ops, other):
+    """ops(順に当てる並び)と other を互いにずらす。ops が前。
+    返り値: (other のあとに当てる ops', ops のあとに当てる other')"""
+    out = []
+    for op in ops:
+        op2, other = transform(op, other)
+        out.append(op2)
+    return out, other
+
+
+def _rev_transform(mine, other):
+    """other(先に順番の付いたもの)を前、mine(並び)を後ろにしてずらす。
+    返り値: (mine のあとに当てる other', other のあとに当てる mine')"""
+    out = []
+    for op in mine:
+        other2, op2 = transform(other, op)
+        out.append(op2)
+        other = other2
+    return other, out
+
+
+class Server:
+    """ホスト側の順番係。本文(text)と、当てた差し替えの記録を持つ。"""
+
+    def __init__(self, text=""):
+        self.text = text
+        self.rev = 0
+        self.log = []               # [(rev, 書いた人, [ops])]
+
+    def local(self, ops, who=""):
+        """ホスト自身が書いた(本文はもう変わっている前提で記録だけ)。"""
+        self.rev += 1
+        self.log.append((self.rev, who, list(ops)))
+        self._trim()
+        return self.rev
+
+    def receive(self, ops, base, who):
+        """ゲストの ops(base 番の本文に対するもの)をずらして当てる。
+        返り値: (当てた ops, 新しい rev)。古すぎて合わせられなければ None。"""
+        if base > self.rev:
+            return None
+        later = [e for e in self.log if e[0] > base]
+        if len(later) != self.rev - base:
+            return None             # 記録が足りない(古すぎる)→ 丸ごと送り直し
+        ops = [list(o) for o in ops]
+        for _rev, _who, other_ops in later:
+            for other in other_ops:
+                # 先に順番の付いた other が前、届いたばかりの ops が後ろ。
+                _other2, ops = _rev_transform(ops, other)
+        self.text = apply_all(self.text, ops)
+        self.rev += 1
+        self.log.append((self.rev, who, ops))
+        self._trim()
+        return ops, self.rev
+
+    def _trim(self, keep=2000):
+        if len(self.log) > keep:
+            del self.log[:len(self.log) - keep]
+
+
+class Client:
+    """ゲスト側。返事待ち(outstanding)と溜め(buffer)を持つ。"""
+
+    def __init__(self, text="", rev=0):
+        self.text = text
+        self.rev = rev
+        self.outstanding = None     # 送って返事待ちの [ops]
+        self.buffer = []            # 返事待ちのあいだに書いたぶん
+
+    def reset(self, text, rev):
+        self.text, self.rev = text, rev
+        self.outstanding, self.buffer = None, []
+
+    def local(self, op):
+        """自分が書いた(手元はもう変わっている)。送るものがあれば (ops, base)。"""
+        self.text = apply(self.text, op)
+        if self.outstanding is None:
+            self.outstanding = [list(op)]
+            return list(self.outstanding), self.rev
+        self.buffer.append(list(op))
+        return None
+
+    def ack(self, rev):
+        """自分のぶんが当たった。次に送るものがあれば (ops, base)。"""
+        self.rev = rev
+        self.outstanding = None
+        if self.buffer:
+            self.outstanding, self.buffer = self.buffer, []
+            return list(self.outstanding), self.rev
+        return None
+
+    def remote(self, ops, rev):
+        """他人のぶんが届いた。手元に当てる ops を返す。"""
+        out = []
+        for op in ops:
+            op = list(op)
+            # ホストで順番が付いた op が前、まだ届いていない自分のぶんが後ろ。
+            if self.outstanding:
+                op, self.outstanding = _rev_transform(self.outstanding, op)
+            if self.buffer:
+                op, self.buffer = _rev_transform(self.buffer, op)
+            out.append(op)
+        self.text = apply_all(self.text, out)
+        self.rev = rev
+        return out
+
+
+# ----------------------------------------------------------------------
+# 小節の住所(保護・担当で使う)
+# ----------------------------------------------------------------------
+_COURSE_RE = re.compile(r"^\s*COURSE\s*:\s*(.*?)\s*$", re.I)
+
+
+def measure_index(text):
+    """本文の各行が、どのコースの何小節目か。
+
+    戻り: [(course, measure) or None] を行ごとに。course は COURSE: の値
+    (無ければ "")、measure は 1 始まり。#START〜#END の外は None。
+    分岐(#N/#E/#M)は Neo の小節番号と同じく1回ぶんで数える。
+    """
+    out = []
+    course = ""
+    inside = False
+    count = 0
+    pending = False            # 小節の途中(まだ「,」が来ていない)
+    branch_base = branch_max = 0
+    in_branch = False
+    for line in text.split("\n"):
+        body = line.split("//")[0]
+        head = body.strip()
+        up = head.upper()
+        m = _COURSE_RE.match(body)
+        if m and not inside:
+            course = m.group(1)
+            out.append(None)
+            continue
+        if up.startswith("#START"):
+            inside, count, pending = True, 0, False
+            out.append(None)
+            continue
+        if up.startswith("#END"):
+            inside = False
+            out.append(None)
+            continue
+        if not inside:
+            out.append(None)
+            continue
+        if up.startswith("#BRANCHSTART"):
+            in_branch = True
+            branch_base = branch_max = count
+        elif up.startswith("#BRANCHEND"):
+            in_branch = False
+            count = max(count, branch_max)
+        elif in_branch and up in ("#N", "#E", "#M"):
+            branch_max = max(branch_max, count)
+            count = branch_base
+            pending = False
+        # この行が属する小節(行の頭の時点で、まだ閉じていない小節)。
+        first = count + 1
+        if not head.startswith("#"):
+            for ch in body:
+                if ch == ",":
+                    count += 1
+                    pending = False
+                elif ch.isdigit():
+                    pending = True
+        out.append((course, max(1, first)))
+    return out
+
+
+def measures_touched(text, pos, rm):
+    """text の [pos, pos+rm] にかかる小節の住所の集合。"""
+    idx = measure_index(text)
+    a = text.count("\n", 0, max(0, pos))
+    b = text.count("\n", 0, max(0, min(len(text), pos + rm)))
+    keys = set()
+    for ln in range(a, b + 1):
+        if 0 <= ln < len(idx) and idx[ln] is not None:
+            keys.add(idx[ln])
+    return keys

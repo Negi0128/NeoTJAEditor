@@ -4368,6 +4368,13 @@ class MainWindow(QMainWindow):
             return None
         new = res["text"]
         after_op = new
+        if cs is not None and cs.is_free():
+            p0, e0, _n0 = note_edit.text_diff_range(text, new)
+            who = self._collab_locked_for(text, p0, e0 - p0)
+            if who:
+                self.statusBar().showMessage(
+                    "合作: この小節は %s が書いています(少し待つと書けます)" % who, 4000)
+                return None
         # 置き換えは「操作そのもの」と「末尾の空の小節」の2段に分ける。
         # まとめて1回の差分にすると、打った所から譜面の終わりまでが丸ごと
         # 置き換わり(色の塗り直しも全部)、密な譜面では秒単位で止まる。
@@ -4378,7 +4385,9 @@ class MainWindow(QMainWindow):
         # なので、ほかの1音と同じく少し後の解析で画面に出れば足りる。
         # 以前は同期でやっていたため、開いて最初の1音で 3 秒止まっていた
         # (密な譜面。実測 2026-11-14)。
-        if self.config_data.get("chart_edit_tail_measure", True):
+        # 同時に書くときは足さない(みんなが同時に足すと空の小節が並ぶ)。
+        if (self.config_data.get("chart_edit_tail_measure", True)
+                and not (cs is not None and cs.is_free())):
             rng2 = (rng[0], rng[1] + new.count(chr(10)) - text.count(chr(10)))
             tail = note_edit.ensure_trailing_measure(new, rng2)
             if tail is not None:
@@ -5159,6 +5168,9 @@ class MainWindow(QMainWindow):
         cs.songProgress.connect(self._collab_song_progress)
         cs.songReceived.connect(self._collab_song_arrived)
         cs.playbackReceived.connect(self._collab_take_playback)
+        cs.opsReceived.connect(self._collab_take_ops)
+        cs.locksChanged.connect(self._collab_lock_check)
+        self.editor.cursorPositionChanged.connect(self._collab_lock_check)
         # 編集者の再生/一時停止を配る。
         self.preview_dock.audio.playingChanged.connect(
             self._collab_send_playback)
@@ -5202,7 +5214,7 @@ class MainWindow(QMainWindow):
         # 次からの初期値にする。
         self.config_data["collab_name"] = name
         settings_mod.save_settings(self.config_data)
-        return (name, dlg.code())
+        return (name, dlg.code(), dlg.edit_mode())
 
     def _collab_default_name(self):
         """名前の欄に最初から入れておくもの。"""
@@ -5279,7 +5291,7 @@ class MainWindow(QMainWindow):
             return
         cs = self.collab()
         cs.name = got[0]
-        code = cs.start_host()
+        code = cs.start_host(mode=got[2] or "pen")
         if not code:
             return
         # 合作フォルダへ写した音源を、入ってきた人へ送れるようにする。
@@ -5761,6 +5773,69 @@ class MainWindow(QMainWindow):
             # 本文に見えない字が混ざるので、必ず戻す。
             ins = c.selectedText().replace(" ", "\n")
         cs.send_patch(pos, removed, ins)
+        if cs.is_free():
+            # 書いた小節を守る(最後の入力から3秒)。
+            from neotja import collab_ot
+            from neotja.text_pos import from_qt
+            now = self.editor.toPlainText()
+            p = from_qt(now, pos)
+            cs.lock_measures(collab_ot.measures_touched(now, p, len(ins)))
+
+    def _collab_take_ops(self, ops):
+        """同時に書く: 他人の書き換え(順番どおりにずらし済み)を当てる。"""
+        from neotja import collab_ot
+        from neotja.text_pos import to_qt
+        doc = self.editor.document()
+        cur = self.editor.toPlainText()
+        self._collab_applying = True
+        try:
+            c = QTextCursor(doc)
+            c.beginEditBlock()
+            for op in ops:
+                for pos, rm, ins in collab_ot.to_edits(op):
+                    a = to_qt(cur, pos)
+                    b = to_qt(cur, pos + rm)
+                    c.setPosition(a)
+                    c.setPosition(b, QTextCursor.KeepAnchor)
+                    c.insertText(ins)
+                    cur = cur[:pos] + ins + cur[pos + rm:]
+            c.endEditBlock()
+        finally:
+            self._collab_applying = False
+        self.setWindowModified(True)
+        self._collab_lock_check()
+
+    _collab_lock_who = ""
+
+    def _collab_locked_for(self, text, pos, rm):
+        """text の [pos, pos+rm](Python の文字数)にかかる小節を、ほかの人が
+        守っていればその人の名前。"""
+        cs = self._collab
+        if cs is None or not cs.is_free():
+            return ""
+        from neotja import collab_ot
+        return cs.locked_by_other(collab_ot.measures_touched(text, pos, rm))
+
+    def _collab_lock_check(self):
+        """同時に書く: カーソルの小節をほかの人が書いている間は打てなくする。"""
+        cs = self._collab
+        if cs is None or not cs.is_free():
+            if self._collab_lock_who:
+                self._collab_lock_who = ""
+                self.editor.setReadOnly(cs is not None and not cs.holds_pen())
+            return
+        from neotja.text_pos import from_qt
+        text = self.editor.toPlainText()
+        tc = self.editor.textCursor()
+        a = from_qt(text, tc.selectionStart())
+        b = from_qt(text, tc.selectionEnd())
+        who = self._collab_locked_for(text, a, b - a)
+        if who != self._collab_lock_who:
+            self._collab_lock_who = who
+            self.editor.setReadOnly(bool(who))
+            if who:
+                self.statusBar().showMessage(
+                    "合作: この小節は %s が書いています(少し待つと書けます)" % who, 4000)
 
     #: いま「相手に代わって」書いているか。立っているあいだは、自分が
     #: 編集者でなくても書いたぶんを配る(_collab_on_change)。
