@@ -494,6 +494,8 @@ def split_letters(pm):
 _DONDA_LETTER_F0 = 37.0
 #: ポップの長さ(クリア成功の何倍か)。約0.47秒で収まる(利用者の指定 2026-12-22)。
 _DONDA_POP_LENGTH = 2.0
+#: いちばん伸びたときの縦の倍率 - 1(クリア成功は 0.4。利用者の指定で控えめに)。
+_DONDA_POP_STRETCH = 0.25
 _DONDA_CUTS = (90, 155, 205, 290, 357, 432, 480, 563, 594)
 _DONDA_SPLIT_AT = (205, 432)
 _DONDA_PINS = ((60, 20, 90, 56, 1, 0), (200, 20, 232, 64, 3, 2),
@@ -546,7 +548,7 @@ def _grow_labels(lab, visible):
     return lab
 
 
-def _letter_pose(u, length=1.0):
+def _letter_pose(u, length=1.0, stretch=_LETTER_STRETCH):
     """文字が出てから u コマ目の (不透明度, 縦の倍率, 浮き)。
 
     length は伸び縮みにかける長さの倍率(出てくるときの薄さは変えない)。"""
@@ -557,24 +559,24 @@ def _letter_pose(u, length=1.0):
     else:
         v = _clip((u - _LETTER_PEAK) / (_LETTER_SETTLE - _LETTER_PEAK))
         env = 1.0 - v * v * (3 - 2 * v)
-    return alpha, 1.0 + _LETTER_STRETCH * env, _LETTER_LIFT * env
+    return alpha, 1.0 + stretch * env, _LETTER_LIFT * env
 
 
 def _pop_letters(d, letters, f0, f, x, y, fade, over=0.0, over_add=False,
-                 step=_LETTER_STEP, length=1.0):
+                 step=_LETTER_STEP, length=1.0, stretch=_LETTER_STRETCH):
     """1文字ずつ出す。文字は足元を軸に上へ引き伸ばされてから縮んで収まる。
 
     letters は ([下の絵, 重ねる絵], 足元の中心 x, 足元 y) の並び。重ねる絵
     (白く光る版)は over の濃さで、over_add なら足し算で重ねる。"""
     p = d.p
     for i, (pms, cx, bottom) in enumerate(letters):
-        alpha, stretch, lift = _letter_pose(f - (f0 + step * i), length)
+        alpha, sy, lift = _letter_pose(f - (f0 + step * i), length, stretch)
         a = alpha * fade
         if a <= 0:
             continue
         p.save()
         p.translate(QPointF(x + cx, y + bottom - lift))
-        p.scale(1.0, stretch)
+        p.scale(1.0, sy)
         p.translate(QPointF(-cx, -bottom))
         p.setOpacity(d.base * a)
         p.drawPixmap(0, 0, pms[0])
@@ -706,7 +708,8 @@ def draw_donda(p, art, el):
                 # 形(上へ引き伸ばされて縮む)でポップする(利用者の指定 2026-12-22)。
                 _pop_letters(d, letters, _DONDA_LETTER_F0, f, tx, 184, 1.0,
                              bright, over_add=True, step=0.0,
-                             length=_DONDA_POP_LENGTH)
+                             length=_DONDA_POP_LENGTH,
+                             stretch=_DONDA_POP_STRETCH)
                 d.draw("rainbow", tx, 184, bright * 0.45, add=True)
         _stars(d, f)
         _bachi(d, f)
