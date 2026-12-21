@@ -95,10 +95,11 @@ FAILED_X, FAILED_Y = CENTER_X - 300, 145
 #: Loop の1段がコマのどこに重なるか(26コマ目と文字が1画素も違わずに重なる位置)。
 FAILED_LOOP_DX, FAILED_LOOP_Y, FAILED_LOOP_H = -3, 47, 150
 FAILED_LOOP_STEP = 5
-#: Loop の中で文字が占める矩形(Loop の1段の座標。x 136..470, y 23..105)。
-#: 文字は動かさない(利用者の指定 2026-12-22)ので、この中は26コマ目の
-#: 止まった文字を出し、Loop からは外側(倒れたバチ)だけを使う。
-FAILED_TEXT_BOX = (136, 23, 335, 83)
+#: Loop で文字が通る縦の帯(Loop の1段の座標 x 132..476。3段目の文字は x=474 まで出る)。2・3段目は文字が
+#: 下へずれて描かれているので、帯は上下いっぱいに取る。文字は動かさない
+#: (利用者の指定 2026-12-22)ので、この帯は26コマ目の止まった絵を出し、
+#: Loop からは帯の外の倒れたバチだけを使う。
+FAILED_TEXT_X0, FAILED_TEXT_X1 = 132, 476
 
 #: フルコンボ。TNDE が描き上げてある66コマ(950x320)を30コマ/秒で流し、
 #: そのあとは最後のコマに Loop(扇と文字だけの3段、各155)を重ねて光らせる。
@@ -169,18 +170,19 @@ def draw_failed(p, art, el):
         if k > last and loop is not None:
             row = ((k - last - 1) // FAILED_LOOP_STEP) % 3
             lx, ly = FAILED_X + FAILED_LOOP_DX, FAILED_Y + FAILED_LOOP_Y
-            bx, by, bw, bh = FAILED_TEXT_BOX
-            text = QRect(int(round(lx + bx)), int(round(ly + by)), bw, bh)
-            # 文字: 26コマ目のまま(Loop の1段目と1画素も違わない絵)。
+            x0 = int(round(lx + FAILED_TEXT_X0))
+            x1 = int(round(lx + FAILED_TEXT_X1))
+            band = QRect(x0, int(FAILED_Y) - 1, x1 - x0, 232)
+            # 文字の帯: 26コマ目のまま(Loop の1段目と1画素も違わない絵)。
             p.save()
-            p.setClipRect(text)
+            p.setClipRect(band)
             p.drawPixmap(QRectF(FAILED_X, FAILED_Y, 600, 230), frames[last],
                          QRectF(0, 0, 600, 230))
             p.restore()
-            # 倒れたバチ: Loop の文字の矩形より外だけ。
+            # 倒れたバチ: 帯の外だけ。
             p.save()
             outer = QRect(int(round(lx)), int(round(ly)), 600, FAILED_LOOP_H)
-            p.setClipRegion(QRegion(outer).subtracted(QRegion(text)))
+            p.setClipRegion(QRegion(outer).subtracted(QRegion(band)))
             p.drawPixmap(QRectF(lx, ly, 600, FAILED_LOOP_H), loop,
                          QRectF(0, row * FAILED_LOOP_H, 600, FAILED_LOOP_H))
             p.restore()
