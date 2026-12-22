@@ -680,6 +680,8 @@ class MainWindow(QMainWindow):
         self._toolbar_button(self.toolbar_top, "密度グラフ",
                              self.open_density_graph)
         self._toolbar_button(self.toolbar_top, "ヘルプ", self.open_help)
+        self.btn_launcher = self._toolbar_button(
+            self.toolbar_top, "ランチャーに戻る", self.back_to_launcher)
         # 合作中だけ右端に出す。押すとルームの窓を出す/しまう。
         # 手前のすき間には、まだ見ていないいちばん新しいチャットを1行出す
         # (利用者の指定 2026-12-24)。
@@ -950,6 +952,18 @@ class MainWindow(QMainWindow):
         self.start_screen.set_recent(self.config_data.get("recent_files", []))
         self.toolbar_top.hide()
         self.central_stack.setCurrentIndex(0)
+
+    def back_to_launcher(self):
+        """上の〔ランチャーに戻る〕。譜面を閉じて起動画面へ。
+
+        未保存・合作中の確認は「開く」と同じ。閉じたあとは起動した直後と
+        同じ状態(ひな型だけ)にする — 前の譜面を裏に残すと、次に開くときに
+        もう一度保存を聞かれたり、裏で鳴り続けたりする。"""
+        if self.is_start_screen_visible() or not self._unsaved_check():
+            return
+        self.preview_dock._on_stop()
+        self.new_file(confirm=False)
+        self._show_start_screen()
 
     def _leave_start_screen(self):
         """起動画面を片付けて分割画面へ。開く/新規作成が決まったときに呼ぶ。
