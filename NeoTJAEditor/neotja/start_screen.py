@@ -488,9 +488,7 @@ class StartScreen(QWidget):
     player_requested = Signal()
     settings_requested = Signal()
     #: NeoTJA MultiEditor(合作)の「ルームを作る」「招待コードで入る」
-    #: 新規作成でルームを作る / 手元の TJA を写してルームを作る / 入る
-    multi_new_requested = Signal()
-    multi_copy_requested = Signal()
+    multi_create_requested = Signal()
     multi_join_requested = Signal()
     #: NeoTJA Dani Player(段位道場)
     dani_requested = Signal()
@@ -646,18 +644,16 @@ class StartScreen(QWidget):
         self.dani_locked = False
         self.set_dani_locked(True)
         right.addSpacing(22)
-        # 合作はルームの中だけで完結させる(利用者の指定 2026-12-22): 新しく
-        # 作るか、手元の TJA を写して持ち込む。最近使った項目とは混ぜない。
+        # 合作はルームの中だけで完結させる(利用者の指定 2026-12-22)。入口は
+        # 作るか入るかの2つだけで、使う TJA は待合室で選ぶ(同 2026-12-23)。
         right.addLayout(self._side_head("MULTI", icon_path(False)))
         right.addSpacing(18)
-        self.btn_multi_new = QPushButton("新規作成")
-        self.btn_multi_new.clicked.connect(self.multi_new_requested)
-        self.btn_multi_copy = QPushButton("TJA を持ち込む…")
-        self.btn_multi_copy.clicked.connect(self.multi_copy_requested)
-        self.btn_multi_join = QPushButton("招待コードを貼る…")
+        self.btn_multi_create = QPushButton("ルームを作成")
+        self.btn_multi_create.clicked.connect(self.multi_create_requested)
+        self.btn_multi_join = QPushButton("ルームに入室")
         self.btn_multi_join.clicked.connect(self.multi_join_requested)
         right.addWidget(self._card(
-            "ルーム", [self.btn_multi_new, self.btn_multi_copy, self.btn_multi_join]))
+            "ルーム", [self.btn_multi_create, self.btn_multi_join]))
         right.addStretch(1)
         body.addLayout(right, 2)
 

@@ -912,8 +912,7 @@ class MainWindow(QMainWindow):
         self.start_screen.settings_requested.connect(self.open_settings)
         self.start_screen.file_dropped.connect(self._open_dropped)
         self.start_screen.player_requested.connect(self._show_player)
-        self.start_screen.multi_new_requested.connect(self.multi_new_room)
-        self.start_screen.multi_copy_requested.connect(self.multi_copy_room)
+        self.start_screen.multi_create_requested.connect(self.multi_new_room)
         self.start_screen.multi_join_requested.connect(self.collab_join)
         self.start_screen.set_player_locked(not self.player_unlocked())
         # 同居 Player(neotja/player/host.py)。初めて「Player を起動」を
