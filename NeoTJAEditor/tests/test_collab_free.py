@@ -28,6 +28,42 @@ def _type_at(win, needle, text):
 
 
 class FreeEditTest(unittest.TestCase):
+    def _check_rights(self, host, guest, hs, gs):
+        """許可の無い人の制限 → 許可すると外れる(利用者の指定 2026-12-23)。"""
+        same = lambda: guest.editor.toPlainText() == host.editor.toPlainText()
+        first = host.editor.toPlainText()
+        self.assertTrue(guest._collab_limited)
+        self.assertTrue(guest.editor.isReadOnly())
+        self.assertFalse(guest.fld_title.isEnabled())
+        self.assertFalse(host._collab_limited)
+        # どの口から来ても(小節の削除・BPM・歌詞)、手元で戻して配らない。
+        c = guest.editor.textCursor()
+        c.setPosition(first.index("4000,"))
+        guest.editor.setTextCursor(c)
+        guest._measure_op("del")
+        self.assertTrue(_wait(lambda: guest.editor.toPlainText() == first))
+        for line in ("#BPMCHANGE 200\n", "#LYRIC あ\n"):
+            _type_at(guest, "4000,", line)
+            self.assertTrue(_wait(lambda: guest.editor.toPlainText() == first))
+        _wait(lambda: False, 0.2)
+        self.assertEqual(host.editor.toPlainText(), first)
+        # 音符と HS は書ける。
+        _type_at(guest, "4000,", "#SCROLL 1.5\n")
+        self.assertTrue(_wait(lambda: "#SCROLL 1.5" in host.editor.toPlainText() and same()))
+        guest._undo_here(False)
+        self.assertTrue(_wait(lambda: host.editor.toPlainText() == first and same()))
+        # 手元の歯止めをすり抜けて届いても、ホストが受け取らない。
+        guest._collab_limited = False
+        _type_at(guest, "4000,", "#BPMCHANGE 200\n")
+        guest._collab_limited = True
+        self.assertTrue(_wait(lambda: guest.editor.toPlainText() == first))
+        self.assertEqual(host.editor.toPlainText(), first)
+        # 許可すると全部書ける。
+        hs.set_allowed("ゲスト", True)
+        self.assertTrue(_wait(lambda: not guest._collab_limited))
+        self.assertTrue(guest.fld_title.isEnabled())
+        self.assertFalse(guest._collab_revert)
+
     @real_qt_test
     def test_two_windows_write_at_once_and_lock(self):
         from neotja import collab
@@ -49,6 +85,7 @@ class FreeEditTest(unittest.TestCase):
                 self.assertTrue(_wait(lambda: guest.editor.toPlainText()
                                       == host.editor.toPlainText()))
                 self.assertTrue(gs.is_free())
+                self._check_rights(host, guest, hs, gs)
                 # 2人が同時に、別々の小節へ書く(相手の分が届く前に)。
                 _type_at(host, "1000,", "#SCROLL 2\n")
                 _type_at(guest, "3000,", "#GOGOSTART\n")
@@ -88,20 +125,32 @@ class FreeEditTest(unittest.TestCase):
 
                 # --- 再生を同期: ゲストがホストに合わせる ---
                 got = []
-                guest.collab_sync_play_who = "ホスト"
+                guest.collab_follow_who = "ホスト"
                 guest.preview_dock.seek_to_seconds = lambda t, play=False: got.append(t)
                 hs.send_play(1.5, False)
-                self.assertTrue(_wait(lambda: got == [1.5]))
-                guest.collab_sync_play_who = ""
+                self.assertTrue(_wait(lambda: 1.5 in got))
+                # 合わせただけの再生/停止を、自分の操作として送り返さない
+                # (互いに追っていると止まらなくなる)。
+                sent = []
+                with mock.patch.object(gs, "send_play", lambda *a: sent.append(a)):
+                    guest._collab_play_changed(False)
+                self.assertEqual(sent, [])
+                guest.collab_follow_who = ""
                 hs.send_play(2.0, False)
                 _wait(lambda: False, 0.3)
-                self.assertEqual(got, [1.5])                            # 切れば合わせない
+                self.assertNotIn(2.0, got)                            # 切れば合わせない
 
                 # --- ロビー と zip ---
                 host.open_collab_lobby()
                 lob = host._collab_lobby
                 lob.refresh()
                 self.assertEqual(lob.list.count(), 2)
+                row = lob.list.itemWidget(lob.list.item(1))
+                self.assertTrue(row.btn_allow.isChecked())
+                row.btn_follow.click()
+                self.assertEqual(host.collab_follow_who, "ゲスト")
+                row.btn_follow.click()
+                self.assertEqual(host.collab_follow_who, "")
                 from neotja.dialogs.collab_lobby import export_zip
                 import os, zipfile
                 zp = os.path.join(cdir, "out.zip")
@@ -124,8 +173,11 @@ class FreeEditTest(unittest.TestCase):
                 d = os.path.dirname(gfile)
                 saved = [f for f in os.listdir(d) if f.startswith("競合-")]
                 self.assertTrue(saved)
-                with open(os.path.join(d, saved[0]), encoding="utf-8-sig") as f:
-                    self.assertIn("// lost?", f.read())
+                kept = ""       # 上で断られたぶんのファイルもあるので、全部を見る
+                for name in saved:
+                    with open(os.path.join(d, name), encoding="utf-8-sig") as f:
+                        kept += f.read()
+                self.assertIn("// lost?", kept)
 
                 # --- 自動保存 ---
                 guest.setWindowModified(True)
@@ -252,6 +304,8 @@ class WaitingRoomTest(unittest.TestCase):
                         self.assertTrue(collab.in_collab_dir(w.current_file))
                         self.assertNotIn(os.path.abspath(w.current_file),
                                          w.config_data.get("recent_files", []))
+                    hs.set_allowed("たろう", True)
+                    self.assertTrue(_wait(lambda: not a._collab_limited))
                     _type_at(a, "2000,", "// a\n")
                     self.assertTrue(_wait(lambda: "// a" in host.editor.toPlainText()))
                     # チャットは続きから。

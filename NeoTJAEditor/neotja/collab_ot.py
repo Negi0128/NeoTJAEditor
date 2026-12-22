@@ -408,3 +408,48 @@ class UndoHistory:
 
     def break_group(self):
         self._new_group = True
+
+
+# ----------------------------------------------------------------------
+# 「詳細編集」の許可が要る書き換えか(利用者の指定 2026-12-23)
+# ----------------------------------------------------------------------
+#: 許可が無くても置ける命令。HS・ゴーゴー・小節線の表示。
+FREE_COMMANDS = ("#SCROLL", "#GOGOSTART", "#GOGOEND", "#BARLINEOFF", "#BARLINEON")
+
+
+def _kept(lines):
+    """行の並びから、許可の無い人が変えてはいけないものだけを抜き出す。
+
+    音符・HS・ゴーゴー・小節線の表示・風船の打数・空行は捨て、小節の区切り
+    「,」とほかの命令・見出し・コメントを残す。1行ごとに決まるので、変わった
+    行だけを比べればよい。"""
+    out = []
+    for line in lines:
+        body, slash, note = line.partition("//")
+        head = body.strip()
+        up = head.upper()
+        if head.startswith("#"):
+            if up.split(None, 1)[0] not in FREE_COMMANDS:
+                out.append(head)
+        elif ":" in head:
+            if not up.startswith("BALLOON"):
+                out.append(head)
+        else:
+            # 音符の行。音符として読まない文字(ありえない字)は残す。
+            out.extend(ch for ch in head if not (ch.isascii() and ch.isalnum())
+                       and not ch.isspace())
+        if slash:
+            out.append(slash + note.strip())
+    return out
+
+
+def needs_permission(before, after):
+    """before → after が、詳細編集の許可の要る書き換えなら True。"""
+    a, b = before.split("\n"), after.split("\n")
+    i, n = 0, min(len(a), len(b))
+    while i < n and a[i] == b[i]:
+        i += 1
+    j = 0
+    while j < n - i and a[-1 - j] == b[-1 - j]:
+        j += 1
+    return _kept(a[i:len(a) - j]) != _kept(b[i:len(b) - j])

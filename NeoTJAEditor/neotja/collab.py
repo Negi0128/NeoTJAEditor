@@ -309,6 +309,10 @@ class CollabSession(QObject):
         self.chat_log = []
         #: 人ごとの色の番号 {名前: 番号}。ホストが決めて名簿と一緒に配る。
         self.colors = {}
+        #: みんなの最後の再生/停止 {名前: (譜面時刻, 再生中か, 届いた時刻)}。
+        self.plays = {}
+        #: なんでも書いてよいとホストが許可した人(名前)。ホストは含めない。
+        self.allowed = set()
         #: このアプリの見分け(適当な文字列)。キックした人の入り直しを断る用。
         self.client_id = ""
         #: ホスト: 繋がったがまだ名乗っていない相手 / 名乗った相手の見分け。
@@ -362,7 +366,21 @@ class CollabSession(QObject):
             return
         names = self.everyone()
         self._pick_colors(names)
-        self._send({"t": "who", "list": names, "colors": self.colors})
+        self._send({"t": "who", "list": names, "colors": self.colors,
+                    "allowed": sorted(self.allowed)})
+
+    def can_edit_all(self):
+        """BPM・拍子・小節の増減・文字エディタなど、なんでも書けるか。
+        許可の無い人は音符・HS・ゴーゴー・小節線の表示だけ。"""
+        return self.role != "guest" or self.name in self.allowed
+
+    def set_allowed(self, name, on):
+        """ホスト: この人を許可する / 許可を取り消す。"""
+        if self.role != "host" or name not in self._peers.values():
+            return
+        (self.allowed.add if on else self.allowed.discard)(name)
+        self._broadcast_who()
+        self.stateChanged.emit()
 
     def _pick_colors(self, names):
         """人ごとに重ならない色の番号を決める。居る間は変えない。"""
@@ -557,6 +575,8 @@ class CollabSession(QObject):
         self.room_info = {}
         self.chat_log = []
         self.colors = {}
+        self.allowed = set()
+        self.plays = {}
         # 先に手放してから閉じる(自分で出たのを「切れた」と数えないため)。
         old, self._sock = self._sock, None
         if old is not None:
@@ -613,6 +633,11 @@ class CollabSession(QObject):
     # ------------------------------------------------------------------
     # 同時に書く(mode == "free")。順番はホストが決める(collab_ot)。
     # ------------------------------------------------------------------
+    def agreed_text(self):
+        """手元の順番係が持っている本文(まだ配っていない書き換えの前)。"""
+        side = self._ot_server if self.role == "host" else self._ot_client
+        return side.text if side is not None else None
+
     def _ot_text(self):
         return self.read_text() if self.read_text is not None else ""
 
@@ -999,6 +1024,7 @@ class CollabSession(QObject):
         sock.deleteLater()
         if name is None:
             return
+        self.allowed.discard(name)
         self.notice.emit("合作: %s が抜けました" % name)
         self._broadcast_who()
         self.stateChanged.emit()
@@ -1026,6 +1052,7 @@ class CollabSession(QObject):
             who = self._peers.get(sock, "")
             got = None
             if srv is not None:
+                was = (srv.text, srv.rev)
                 try:
                     got = srv.receive(ops, int(msg.get("base") or 0), who)
                 except (ValueError, TypeError):
@@ -1035,6 +1062,15 @@ class CollabSession(QObject):
                     self.send_full(self.read_text(), to=sock)
                 return
             ops2, rev = got
+            if who not in self.allowed:
+                from .collab_ot import needs_permission
+                if needs_permission(was[0], srv.text):
+                    # 許可の無い書き換え。当てずに、正しい本文を渡し直す
+                    # (相手の画面でも止めているので、ふつうは来ない)。
+                    srv.text, srv.rev = was[:2]
+                    srv.log.pop()
+                    self.send_full(srv.text, to=sock)
+                    return
             self.rev = rev
             for o in ops2:
                 self.history.remote(o)
@@ -1130,6 +1166,7 @@ class CollabSession(QObject):
             if isinstance(got, dict):
                 self.colors = {str(k): v for k, v in got.items()
                                if isinstance(v, int)}
+            self.allowed = {str(x) for x in (msg.get("allowed") or [])}
             # 居なくなった人の居場所は捨てる。**時間では消さない** —
             # じっとしている人は here を出さないので、古いからといって
             # 居ないとは限らない(名簿が唯一の手がかり)。
@@ -1174,10 +1211,11 @@ class CollabSession(QObject):
             who = str(msg.get("who") or "")
             if who and who != self.name:
                 try:
-                    self.playReceived.emit(who, float(msg.get("at") or 0.0),
-                                           bool(msg.get("on")))
+                    at, on = float(msg.get("at") or 0.0), bool(msg.get("on"))
                 except (TypeError, ValueError):
-                    pass
+                    return
+                self.plays[who] = (at, on, time.monotonic())
+                self.playReceived.emit(who, at, on)
             if self.role == "host":
                 self._send(msg, skip=sock)
             return

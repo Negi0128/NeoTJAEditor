@@ -107,9 +107,6 @@ class MeasureIndexTest(unittest.TestCase):
         self.assertEqual(O.measures_touched(text, pos, 1), {("Oni", 2)})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class UndoHistoryTest(unittest.TestCase):
     def test_undo_only_mine_keeps_others(self):
@@ -171,3 +168,34 @@ class UndoHistoryTest(unittest.TestCase):
                     t = O.apply(t, o)       # 長さが合わなければ ValueError で落ちる
                     h.record(o, before)
                 h.end()
+
+
+class PermissionTest(unittest.TestCase):
+    """許可の無い人が書けるもの(音符・HS・ゴーゴー・小節線の表示・風船)。"""
+    BASE = "TITLE:a\nBPM:120\nBALLOON:5\nCOURSE:Oni\n#START\n1000,\n2000,\n#LYRIC あ\n0,\n#END\n"
+
+    def _need(self, a, b):
+        t = self.BASE.replace(a, b, 1)
+        self.assertNotEqual(t, self.BASE)
+        return O.needs_permission(self.BASE, t)
+
+    def test_free(self):
+        for a, b in (("1000", "1020"), ("1000", "10002000"),
+                     ("1000,", "#SCROLL 2\n1000,"), ("1000,", "10\n#SCROLL 0.5\n00,"),
+                     ("1000,", "#GOGOSTART\n1000,\n#GOGOEND"),
+                     ("1000,", "#BARLINEOFF\n1000,\n#BARLINEON"),
+                     ("BALLOON:5", "BALLOON:5,12"), ("BALLOON:5\n", "")):
+            self.assertFalse(self._need(a, b), (a, b))
+
+    def test_needs(self):
+        for a, b in (("1000,", ""), ("1000,", "1000,\n0,"), ("1000,", "1000"),
+                     ("1000,", "#BPMCHANGE 200\n1000,"), ("1000,", "#MEASURE 3/4\n1000,"),
+                     ("BPM:120", "BPM:130"), ("TITLE:a", "TITLE:b"),
+                     ("#LYRIC あ", "#LYRIC い"), ("#LYRIC あ\n", ""),
+                     ("1000,", "1000, // x"), ("#END", "#END\nCOURSE:Edit")):
+            self.assertTrue(self._need(a, b), (a, b))
+
+
+
+if __name__ == "__main__":
+    unittest.main()

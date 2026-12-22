@@ -1422,6 +1422,9 @@ class MainWindow(QMainWindow):
             "#bottomRow QPushButton:hover {{ background-color: {btn_hover}; }}"
             "#bottomRow QPushButton:pressed {{ background-color: {fill}; }}"
             "#bottomRow QPushButton:disabled {{ color: {fg_dim}; }}"
+            "#bottomRow QLineEdit:disabled, #bottomRow QSpinBox:disabled,"
+            " #bottomRow QDoubleSpinBox:disabled, #bottomRow QComboBox:disabled"
+            " {{ color: {fg_dim}; background: transparent; }}"
             "#bottomRow QPushButton#accentButton {{ background-color: {grad};"
             " color: {primary_fg}; border: 1px solid {primary_border};"
             " font-weight: bold; }}"
@@ -1595,7 +1598,9 @@ class MainWindow(QMainWindow):
         spin = getattr(self.preview_dock, "spin_offset", None)
         if spin is not None:
             spin.setStyleSheet(
-                "QDoubleSpinBox { border: 1px solid %s; }" % COLORS["accent"])
+                "QDoubleSpinBox { border: 1px solid %s; }"
+                "QDoubleSpinBox:disabled { border: 1px solid %s; }"
+                % (COLORS["accent"], COLORS["border"]))
 
     def _build_bottom_controls(self):
         """右下: BPM測定の箱と、譜面ヘッダ・再生まわりの設定欄。
@@ -5757,7 +5762,7 @@ class MainWindow(QMainWindow):
             return
         self._collab_paint_peers()
         # 「視点を追従」にしている相手なら、自分が止まっている間だけ付いていく。
-        if (who == self.collab_follow_view_who and chart_t >= 0.0
+        if (who == self.collab_follow_who and chart_t >= 0.0
                 and not self.preview_dock.audio.is_playing()):
             self.preview_dock.seek_to_seconds(max(0.0, float(chart_t)), play=False)
 
@@ -5806,8 +5811,41 @@ class MainWindow(QMainWindow):
         self.editor.setExtraSelections(sels)
 
     # ---- 本文の出し入れ ----
+    #: 許可の無い書き換えを元へ戻すのを待っているか。
+    _collab_revert = False
+    #: ホスト: 許可の無い人(スマホ)の代わりに書いている最中か。
+    _collab_relay_limited = False
+
+    def _collab_do_revert(self):
+        """許可の無い書き換えを、みんなと同じ本文へ戻す(配っていない)。"""
+        if not self._collab_revert:
+            return
+        self._collab_revert = False
+        cs = self._collab
+        want = cs.agreed_text() if cs is not None and cs.is_on() else None
+        if want is None:
+            return
+        from neotja.text_pos import to_qt
+        cur = self.editor.toPlainText()
+        i, n = 0, min(len(cur), len(want))
+        while i < n and cur[i] == want[i]:
+            i += 1
+        j = 0
+        while j < n - i and cur[-1 - j] == want[-1 - j]:
+            j += 1
+        self._collab_applying = True
+        try:
+            c = QTextCursor(self.editor.document())
+            c.setPosition(to_qt(cur, i))
+            c.setPosition(to_qt(cur, len(cur) - j), QTextCursor.KeepAnchor)
+            c.insertText(want[i:len(want) - j])
+        finally:
+            self._collab_applying = False
+        self.statusBar().showMessage("この操作には詳細編集の許可が必要です", 5000)
+
     def _collab_on_change(self, pos, removed, added):
         """この窓で本文が変わった。合作していれば配る。"""
+        from neotja import collab_ot
         cs = self._collab
         if cs is None or not cs.is_on() or not cs.started or self._collab_applying:
             return
@@ -5833,10 +5871,19 @@ class MainWindow(QMainWindow):
             # selectedText() は改行を U+2029 で返す。そのまま流すと相手の
             # 本文に見えない字が混ざるので、必ず戻す。
             ins = c.selectedText().replace(" ", "\n")
+        if self._collab_revert:
+            return                      # 戻し待ち。まとめて元へ戻る
+        if self._collab_limited or self._collab_relay_limited:
+            agreed = cs.agreed_text()
+            if agreed is not None and collab_ot.needs_permission(
+                    agreed, self.editor.toPlainText()):
+                # 変更の知らせの最中は本文を触れないので、ひと呼吸おいて戻す。
+                self._collab_revert = True
+                QTimer.singleShot(0, self._collab_do_revert)
+                return
         cs.send_patch(pos, removed, ins)
         if cs.is_free():
             # 書いた小節を守る(最後の入力から3秒)。
-            from neotja import collab_ot
             from neotja.text_pos import from_qt
             now = self.editor.toPlainText()
             p = from_qt(now, pos)
@@ -5846,6 +5893,7 @@ class MainWindow(QMainWindow):
         """同時に書く: 他人の書き換え(順番どおりにずらし済み)を当てる。"""
         from neotja import collab_ot
         from neotja.text_pos import to_qt
+        self._collab_do_revert()        # 戻し待ちがあれば先に。元がずれるので
         doc = self.editor.document()
         cur = self.editor.toPlainText()
         self._collab_applying = True
@@ -5883,7 +5931,7 @@ class MainWindow(QMainWindow):
         if cs is None or not cs.is_free():
             if self._collab_lock_who:
                 self._collab_lock_who = ""
-                self.editor.setReadOnly(False)
+                self.editor.setReadOnly(self._collab_limited)
             return
         from neotja.text_pos import from_qt
         text = self.editor.toPlainText()
@@ -5893,7 +5941,7 @@ class MainWindow(QMainWindow):
         who = self._collab_locked_for(text, a, b - a)
         if who != self._collab_lock_who:
             self._collab_lock_who = who
-            self.editor.setReadOnly(bool(who))
+            self.editor.setReadOnly(bool(who) or self._collab_limited)
             if who:
                 self.statusBar().showMessage(
                     "合作: この小節は%sです" % who, 4000)
@@ -5932,10 +5980,11 @@ class MainWindow(QMainWindow):
             # 小節まるごとは住所ではなく**文字の位置**で指す別の仕掛け
             # (measure_edit)。ここで位置に直してから渡す。
             self._collab_relaying = True
+            self._collab_relay_limited = who not in cs.allowed
             try:
                 self._collab_measure_op(op)
             finally:
-                self._collab_relaying = False
+                self._collab_relaying = self._collab_relay_limited = False
             return
         if kind not in self.COLLAB_OPS:
             return
@@ -5951,10 +6000,12 @@ class MainWindow(QMainWindow):
                 inner.pop("grids", None)
         course = str(op.get("course") or "") or None
         self._collab_relaying = True
+        self._collab_relay_limited = who not in cs.allowed
         try:
             self._apply_chart_op(inner, course_key=course)
         finally:
-            self._collab_relaying = False
+            self._collab_relaying = self._collab_relay_limited = False
+        self._collab_do_revert()
 
     def _collab_op_fits(self, op):
         """送り主が思っている譜面と、こちらの本文が食い違っていないか。
@@ -6108,6 +6159,7 @@ class MainWindow(QMainWindow):
                 "ホスト" if cs.role == "host" else "参加", len(cs.people()))
         self._refresh_title()
         on = cs is not None and cs.is_on() and cs.started
+        self._collab_apply_rights(on and not cs.can_edit_all())
         self._act_room.setVisible(on)
         self._collab_sync_room_button()
         if on != self._collab_was_on:
@@ -6125,8 +6177,7 @@ class MainWindow(QMainWindow):
                 t.start()
             else:
                 t.stop()
-                self.collab_follow_view_who = ""
-                self.collab_sync_play_who = ""
+                self.collab_follow_who = ""
                 self._collab_unread = 0
                 lobby, self._collab_lobby = self._collab_lobby, None
                 if lobby is not None:       # 次のルームでは作り直す
@@ -6138,9 +6189,11 @@ class MainWindow(QMainWindow):
     _collab_lobby = None
     #: 合作中の作業コピーを自動で保存する間合い(ms)。
     COLLAB_AUTOSAVE_MS = 20000
-    #: 視点を追う相手 / 再生を合わせる相手(空なら追わない)。既定は追わない。
-    collab_follow_view_who = ""
-    collab_sync_play_who = ""
+    #: 視点追従の相手。見ている所にも再生・停止にも付いていく(空なら追わない)。
+    collab_follow_who = ""
+    #: この時刻までは自分の再生/停止を知らせない(合わせただけのものを
+    #: 自分の操作として送り返すと、互いに追っているとき止まらなくなる)。
+    _collab_play_quiet = 0.0
     _collab_play_applying = False
 
     def open_collab_lobby(self):
@@ -6153,6 +6206,30 @@ class MainWindow(QMainWindow):
         self._collab_sync_room_button()
         self._collab_lobby.raise_()
         self._collab_lobby.refresh()
+
+    #: 合作で許可が無く、書けるものが限られているか。
+    _collab_limited = False
+
+    def _collab_apply_rights(self, limited):
+        """許可の無い人は、音符・HS・ゴーゴー・小節線の表示だけ書ける
+        (利用者の指定 2026-12-23)。ほかの口はここで押せなくする。"""
+        if limited == self._collab_limited:
+            return
+        self._collab_limited = limited
+        on = not limited
+        self.editor.setReadOnly(limited or bool(self._collab_lock_who))
+        pd = self.preview_dock
+        # 文字エディタの上の道具は全部、本文をまとめて書き換えるもの。
+        for w in (self.toolbar_bottom, self.fld_title, self.fld_subtitle,
+                  self.cmb_level, self.fld_bpm, self.btn_bpm_up, self.btn_bpm_down,
+                  self.btn_demostart, pd.spin_offset, *pd.offset_buttons):
+            w.setEnabled(on)
+        if pd.command_panel is not None:
+            pd.command_panel.set_limited(limited)
+        try:
+            pd.chart_edit.btn_offset.setEnabled(on)
+        except AttributeError:
+            pass
 
     def toggle_collab_lobby(self):
         lobby = self._collab_lobby
@@ -6220,7 +6297,8 @@ class MainWindow(QMainWindow):
     def _collab_play_changed(self, playing):
         """自分が再生/一時停止した。みんなへ知らせる(合わせるかは相手次第)。"""
         cs = self._collab
-        if cs is None or not cs.is_on() or self._collab_play_applying:
+        if (cs is None or not cs.is_on() or self._collab_play_applying
+                or time.monotonic() < self._collab_play_quiet):
             return
         try:
             at = self.preview_dock.audio.position() / 1000.0
@@ -6229,8 +6307,8 @@ class MainWindow(QMainWindow):
         cs.send_play(at, bool(playing))
 
     def _collab_take_play(self, who, seconds, playing):
-        """誰かが再生/一時停止した。その人に「再生を合わせる」にしていれば合わせる。"""
-        if not who or who != self.collab_sync_play_who:
+        """誰かが再生/一時停止した。視点追従の相手なら合わせる。"""
+        if not who or who != self.collab_follow_who:
             return
         pd = self.preview_dock
         self._collab_play_applying = True
@@ -6246,6 +6324,18 @@ class MainWindow(QMainWindow):
             pass
         finally:
             self._collab_play_applying = False
+            self._collab_play_quiet = time.monotonic() + 0.4
+
+    def collab_follow(self, who):
+        """視点追従を始める/やめる(空)。始めたらまずその人の所へ飛ぶ。"""
+        self.collab_follow_who = who or ""
+        cs = self._collab
+        if not who or cs is None:
+            return
+        self.collab_jump_to(who)
+        at, on, when = cs.plays.get(who, (0.0, False, 0.0))
+        if on:                          # もう再生している。経ったぶんだけ先から
+            self._collab_take_play(who, at + time.monotonic() - when, True)
 
     def collab_jump_to(self, who):
         """その人の居る所へ飛ぶ(1回だけ)。"""

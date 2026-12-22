@@ -9,14 +9,15 @@ from __future__ import annotations
 import os
 import zipfile
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPixmap, QIcon
-from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog,
+from PySide6.QtWidgets import (QApplication, QFileDialog,
                                QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                                QMessageBox, QPushButton, QVBoxLayout,
                                QWidget)
 
 from neotja.chat_panel import ChatPanel
+from neotja.theme import COLORS
 
 
 def _dot(color):
@@ -56,41 +57,77 @@ def export_zip(path, tja_path, text, wave_path=""):
             zf.write(wave_path, "%s/%s" % (stem, os.path.basename(wave_path)))
 
 
+class LobbyRow(QWidget):
+    """参加者1人の行。自分以外に「視点追従」、ホストの画面だけ
+    「詳細編集を許可」「キック」も付く。"""
+
+    def __init__(self, lobby, who, color, is_host, is_me, can_manage):
+        super().__init__()
+        # 選んだ行の色が透けるように、文字の後ろは塗らない。
+        self.setStyleSheet("QWidget, QLabel { background: transparent; }")
+        h = QHBoxLayout(self)
+        h.setContentsMargins(8, 3, 6, 3)
+        h.setSpacing(8)
+        dot = QLabel()
+        dot.setPixmap(_dot(color).pixmap(14, 14))
+        h.addWidget(dot)
+        name = QLabel(who + ("  👑" if is_host else ""))
+        # 自分の行は名前を自分の色にして見分ける。
+        name.setStyleSheet("font-weight: bold;%s" % (" color: %s;" % color if is_me else ""))
+        h.addWidget(name)
+        self.lbl_where = QLabel("")
+        self.lbl_where.setStyleSheet("color: %s;" % COLORS["fg_dim"])
+        h.addWidget(self.lbl_where)
+        h.addStretch(1)
+        self.btn_follow = self.btn_allow = self.btn_kick = None
+        if not is_me:
+            self.btn_follow = QPushButton("視点追従")
+            self.btn_follow.setCheckable(True)
+            self.btn_follow.setToolTip("この人の見ている所と、再生・停止に合わせます")
+            self.btn_follow.clicked.connect(
+                lambda on: lobby.follow(who if on else ""))
+            h.addWidget(self.btn_follow)
+        if can_manage:
+            self.btn_allow = QPushButton("詳細編集を許可")
+            self.btn_allow.setCheckable(True)
+            self.btn_allow.setToolTip("BPM・拍子記号・歌詞・小節の増減・文字エディタも書けるようにします")
+            self.btn_allow.clicked.connect(lambda on: lobby.allow(who, on))
+            h.addWidget(self.btn_allow)
+            self.btn_kick = QPushButton("キック")
+            self.btn_kick.clicked.connect(lambda: lobby._mw.collab_kick(who))
+            h.addWidget(self.btn_kick)
+        for b in (self.btn_follow, self.btn_allow, self.btn_kick):
+            if b is not None:
+                b.setFocusPolicy(Qt.NoFocus)
+                b.setStyleSheet("QPushButton { padding: 3px 12px; background: %s; }"
+                                "QPushButton:checked { color: %s; background: %s;"
+                                " border: 1px solid %s; font-weight: bold; }"
+                                % (COLORS["bg"], COLORS["bg"], COLORS["accent"],
+                                   COLORS["fg_bright"]))
+
+
 class CollabLobby(QWidget):
     """ルームの窓。main_window の合作の仕組み(collab_*)を呼ぶだけ。"""
 
     def __init__(self, main_window):
         super().__init__(main_window, Qt.Tool)
         self._mw = main_window
+        self._shown = None      # いま並べている顔ぶれ(変わったら並べ直す)
         self.setWindowTitle("ルーム")
-        self.resize(420, 560)
+        self.resize(600, 560)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 12, 12, 12)
         self.lbl_head = QLabel("")
         self.lbl_head.setStyleSheet("font-weight:600;")
         lay.addWidget(self.lbl_head)
         self.list = QListWidget()
-        self.list.setSelectionMode(QListWidget.SingleSelection)
-        self.list.currentItemChanged.connect(lambda *_: self._sync_buttons())
+        self.list.setSelectionMode(QListWidget.NoSelection)
+        self.list.setFocusPolicy(Qt.NoFocus)
         lay.addWidget(self.list, 1)
 
-        # 選んだ人について: 位置へ飛ぶ・視点を追う・再生を合わせる(既定は全部切)。
-        who_row = QHBoxLayout()
-        self.btn_jump = QPushButton("相手の位置へ")
-        self.btn_jump.clicked.connect(self._jump)
-        self.chk_view = QCheckBox("視点を追従")
-        self.chk_view.toggled.connect(self._toggle_view)
-        self.chk_play = QCheckBox("再生を同期")
-        self.chk_play.toggled.connect(self._toggle_play)
-        who_row.addWidget(self.btn_jump)
-        who_row.addWidget(self.chk_view)
-        who_row.addWidget(self.chk_play)
-        who_row.addStretch(1)
-        self.btn_kick = QPushButton("キック")
-        self.btn_kick.clicked.connect(self._kick)
-        who_row.addWidget(self.btn_kick)
-        lay.addLayout(who_row)
-
+        head = QLabel("CHAT")
+        head.setStyleSheet("font-weight: bold; letter-spacing: 3px;")
+        lay.addWidget(head)
         self.chat = ChatPanel()
         self.chat.sent.connect(self._say)
         lay.addWidget(self.chat, 1)
@@ -126,6 +163,7 @@ class CollabLobby(QWidget):
         if cs is None or not cs.is_on():
             self.lbl_head.setText("ルームに入っていません")
             self.list.clear()
+            self._shown = None
             return
         names = cs.people()
         self.lbl_head.setText("参加者 %d人" % len(names))
@@ -133,56 +171,30 @@ class CollabLobby(QWidget):
         text = self._mw.editor.toPlainText()
         here = cs.peers_here()
         my_pos = self._mw.editor.textCursor().position()
-        sel = self.list.currentItem().data(Qt.UserRole) if self.list.currentItem() else None
-        self.list.clear()
-        for who in names:
-            me = who == cs.name
-            pos = my_pos if me else (here.get(who, (None,))[0])
-            where = where_of(text, pos) if pos is not None else ""
-            label = who + (" 👑" if who == cs.host_name() else "")
-            if where:
-                label += "   " + where
-            it = QListWidgetItem(_dot(self._mw._collab_peer_color(who)), label)
-            it.setData(Qt.UserRole, who)
-            if me:              # 自分の行は名前を自分の色にして見分ける
-                it.setForeground(QColor(self._mw._collab_peer_color(who)))
-            self.list.addItem(it)
-            if who == sel:
-                self.list.setCurrentItem(it)
-        self._sync_buttons()
-
-    def _selected(self):
-        it = self.list.currentItem()
-        return it.data(Qt.UserRole) if it is not None else ""
-
-    def _sync_buttons(self):
-        cs = getattr(self._mw, "_collab", None)
-        who = self._selected()
-        other = bool(cs is not None and cs.is_on() and who and who != cs.name)
-        self.btn_jump.setEnabled(other)
-        self.btn_kick.setVisible(cs is not None and cs.role == "host")
-        self.btn_kick.setEnabled(other)
-        for chk, cur in ((self.chk_view, self._mw.collab_follow_view_who),
-                         (self.chk_play, self._mw.collab_sync_play_who)):
-            chk.setEnabled(other)
-            chk.blockSignals(True)
-            chk.setChecked(bool(other and cur == who))
-            chk.blockSignals(False)
-
-    def _jump(self):
-        who = self._selected()
-        if who:
-            self._mw.collab_jump_to(who)
-
-    def _toggle_view(self, on):
-        who = self._selected()
-        self._mw.collab_follow_view_who = who if on else ""
-        if on:
-            self._mw.collab_jump_to(who)
-
-    def _toggle_play(self, on):
-        who = self._selected()
-        self._mw.collab_sync_play_who = who if on else ""
+        host = cs.host_name()
+        shown = (cs.role, cs.name, host, tuple(names))
+        # 0.5秒ごとに来るので、顔ぶれが同じ間は行を作り直さない
+        # (作り直すと、押している最中のボタンが消える)。
+        if shown != self._shown:
+            self._shown = shown
+            self.list.clear()
+            for who in names:
+                row = LobbyRow(self, who, self._mw._collab_peer_color(who),
+                               who == host, who == cs.name,
+                               cs.role == "host" and who != cs.name)
+                it = QListWidgetItem()
+                it.setData(Qt.UserRole, who)
+                it.setSizeHint(QSize(0, 38))
+                self.list.addItem(it)
+                self.list.setItemWidget(it, row)
+        for i, who in enumerate(names):
+            row = self.list.itemWidget(self.list.item(i))
+            pos = my_pos if who == cs.name else (here.get(who, (None,))[0])
+            row.lbl_where.setText(where_of(text, pos) if pos is not None else "")
+            if row.btn_follow is not None:
+                row.btn_follow.setChecked(who == self._mw.collab_follow_who)
+            if row.btn_allow is not None:
+                row.btn_allow.setChecked(who in cs.allowed)
 
     def _say(self, text):
         cs = getattr(self._mw, "_collab", None)
@@ -192,8 +204,14 @@ class CollabLobby(QWidget):
     def add_chat(self, who, text):
         self.chat.add(who, self._mw._collab_peer_color(who), text)
 
-    def _kick(self):
-        self._mw.collab_kick(self._selected())
+    def follow(self, who):
+        self._mw.collab_follow(who)
+        self.refresh()
+
+    def allow(self, who, on):
+        cs = getattr(self._mw, "_collab", None)
+        if cs is not None:
+            cs.set_allowed(who, on)
 
     def _copy_code(self):
         code = self._mw.collab_invite_code()

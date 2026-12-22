@@ -347,6 +347,8 @@ class CommandPanel(QFrame):
         " border: 1px solid #3a4763; border-radius: 3px;"
         " padding: %(bp)dpx 0px; min-height: %(h)dpx; font-size: %(bt)dpx; }"
         "#commandPanel QPushButton:hover { background: #2d3750; }"
+        "#commandPanel QPushButton:disabled, #commandPanel QAbstractSpinBox:disabled"
+        " { color: #4b5569; background: #161b28; border-color: #2a3346; }"
         "#commandPanel QPushButton#cmdMark { font-size: %(mk)dpx;"
         " font-weight: bold; padding: 0px; }"
         "#commandPanel QPushButton#cmdMark:disabled { color: #4b5569;"
@@ -738,6 +740,12 @@ class CommandPanel(QFrame):
                 lambda _c=False, k=kind, b=mark: self.selectionRegion.emit(k, b))
             row.addWidget(mark)
         return box
+
+    def set_limited(self, on):
+        """合作で許可の無い人: BPM・拍子記号・分岐の作成を押せなくする。"""
+        for kind in ("bpm", "measure"):
+            self._boxes[kind][0].setEnabled(not on)
+        self._branch_create.setEnabled(not on)
 
     # ------------------------------------------------------------------
     def set_editing(self, kinds):
