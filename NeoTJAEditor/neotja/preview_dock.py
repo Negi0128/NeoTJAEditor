@@ -2606,22 +2606,21 @@ class PreviewDock(QDockWidget):
         return None
 
     def _play_end_sound(self, kind):
-        """曲の終わりの演出の音(TNDE の Sounds をデコードした wav)を1回鳴らす。
+        """曲の終わりの演出の声(TNDE の Sounds をデコードした wav)を1回鳴らす。
 
-        〔クリアボイス〕を切っているときは、どんちゃんの声だけを抜いた音に
-        する(利用者の指定 2026-12-23)。ミキサーのときだけ。初回に読んで
-        "end_<種類>" に積み、以降は鳴らすだけ。打音の ON/OFF(F1)は
-        見ない — 譜面の打音ではないため。"""
-        voice = bool(self.config_data.get("clear_voice_enabled", True))
+        ミキサーのときだけ。初回に読んで "end_<種類>" に積み、以降は鳴らすだけ。
+        打音の ON/OFF(F1)は見ない — 譜面の打音ではないため。"""
+        if not self.config_data.get("clear_voice_enabled", True):
+            return
         audio = getattr(self, "audio", None)
         core = getattr(audio, "core", None)
         if core is None:
             return
         from neotja import end_effect
-        rel = end_effect.sound_rel(kind, voice)
+        rel = end_effect.SOUND.get(kind)
         if not rel:
             return
-        slot = "end_" + kind + ("" if voice else "_novoice")
+        slot = "end_" + kind
         loaded = self.__dict__.setdefault("_end_sound_loaded", {})
         if slot not in loaded:
             from neotja import settings as _settings
