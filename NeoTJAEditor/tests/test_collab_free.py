@@ -473,6 +473,61 @@ class SessionTest(unittest.TestCase):
                 h.stop()
 
     @real_qt_test
+    def test_code_can_be_used_before_the_room_opens(self):
+        """コードを先に渡せる: 入口が開くまで繋ぎに行かず、開いたら入る。"""
+        from neotja import collab, tunnel
+        with mock.patch.object(collab, "local_addresses", lambda: ["127.0.0.1"]), \
+                mock.patch.object(collab, "tunnel_host", lambda u: "x"), \
+                mock.patch.object(tunnel.NameWatch, "_ask", lambda s: None):
+            h, g = collab.CollabSession("h"), collab.CollabSession("g")
+            try:
+                h.start_host(0, waiting=True)
+                waited, ended = [], []
+                g.joinWaiting.connect(waited.append)
+                g.ended.connect(ended.append)
+                g.join(h.code())
+                self.assertTrue(_wait(lambda: waited, 3))
+                self.assertEqual(h.people(), ["h"])
+                g._join_watch.ready.emit()
+                self.assertTrue(_wait(lambda: len(h.people()) == 2))
+                g.stop()                        # 待っている間に退室できる
+                g.join(h.code())
+                g.stop()
+                self.assertIsNone(g._join_watch)
+                self.assertFalse(g.is_on())
+                with mock.patch.object(collab, "JOIN_WAIT_SEC", 0.5):
+                    g.join(h.code())
+                    self.assertTrue(_wait(lambda: ended == ["fail"], 3))
+            finally:
+                g.stop()
+                h.stop()
+        self.assertEqual(tunnel.host_of("wss://a-b.trycloudflare.com"),
+                         "a-b.trycloudflare.com")
+        for u in ("ws://192.168.0.2:7391", "wss://a.trycloudflare.com.evil.example",
+                  "wss://evil.example/a.trycloudflare.com"):
+            self.assertEqual(tunnel.host_of(u), "")
+
+    @real_qt_test
+    def test_tunnel_shows_code_first(self):
+        from neotja import tunnel
+        import sys
+        fake = [sys.executable, "-c",
+                "import time;print('https://a-b.trycloudflare.com',flush=True);time.sleep(20)"]
+        with mock.patch.object(tunnel.NameWatch, "_ask", lambda s: None):
+            t = tunnel.Tunnel(cmd=fake)
+            got, ready = [], []
+            t.waiting.connect(lambda u, s: got.append(u))
+            t.ready.connect(ready.append)
+            try:
+                t.start(1)
+                self.assertTrue(_wait(lambda: got, 5))
+                self.assertEqual((got[0], ready), ("https://a-b.trycloudflare.com", []))
+                t._watch.ready.emit()
+                self.assertEqual(ready, ["https://a-b.trycloudflare.com"])
+            finally:
+                t.stop()
+
+    @real_qt_test
     def test_join_gives_up(self):
         from neotja import collab
         with mock.patch.object(collab, "JOIN_TRIES", 2), \

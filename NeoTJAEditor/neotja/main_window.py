@@ -5212,6 +5212,7 @@ class MainWindow(QMainWindow):
         cs.roomChanged.connect(self._collab_sync_waiting)
         cs.stateChanged.connect(self._collab_sync_waiting)
         cs.ended.connect(self._collab_ended)
+        cs.joinWaiting.connect(self._collab_join_waiting)
         cs.locksChanged.connect(lambda: self._collab_lobby and self._collab_lobby.refresh())
         self.preview_dock.audio.playingChanged.connect(self._collab_play_changed)
         cs.locksChanged.connect(self._collab_lock_check)
@@ -5418,6 +5419,11 @@ class MainWindow(QMainWindow):
         page.set_tja(info.get("title"), info.get("subtitle"), info.get("courses"))
         page.set_wait_text("ホストの開始を待っています" if host else "接続しています…")
 
+    def _collab_join_waiting(self, secs):
+        if self._collab_wait_page is not None:
+            self._collab_wait_page.set_wait_text(
+                "ルームの準備を待っています… %d:%02d" % divmod(int(secs), 60))
+
     def _collab_wait_new(self):
         """待合室の「新規作成」。いつもの新規作成を合作フォルダの中で行う。"""
         before = (self.current_file, self.editor.document().revision())
@@ -5600,9 +5606,11 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(
             "合作: 離れた相手も入れるようになりました", 6000)
 
-    def _collab_tunnel_waiting(self, _url, secs):
-        # 残り時間は日によって1〜4分と違い、当てられない。経った時間を出す。
-        self._collab_set_code("", "用意しています… %d:%02d" % divmod(int(secs), 60))
+    def _collab_tunnel_waiting(self, url, secs):
+        """コードは出た。開通はまだでも、もう渡せる(相手は自分で待つ)。"""
+        from neotja.collab import CODE_PREFIX
+        self._collab_set_code(CODE_PREFIX + url,
+                              "準備中 %d:%02d" % divmod(int(secs), 60))
 
     def _collab_tunnel_failed(self, why):
         """インターネット用が作れなかった。同じ欄に LAN 用のコードを出す。"""

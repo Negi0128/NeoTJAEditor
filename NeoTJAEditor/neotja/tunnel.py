@@ -40,7 +40,7 @@ URL_RE = re.compile(r"https://[a-z0-9][a-z0-9\-]*\.trycloudflare\.com")
 #: 名前が世界の DNS に載るのはもっと後(実測 2026-10-16: URL が出てから
 #: 60.4 秒後にようやく引けた。引けた瞬間 443 は即繋がった)。出た瞬間の
 #: URL を相手に渡すと「繋がりません」になるので、**引けるまで待ってから**
-#: 合言葉として出す。
+#: 「入れます」と言う。コードそのものは先に渡してよい(NameWatch)。
 #: 2026-12-23 に測り直すと 3〜9 分かかった。大元の名前サーバーにも
 #: 載っておらず、Cloudflare の口へ直接繋いでも 530 が返るので、こちらの
 #: 工夫では縮まらない。3分で諦めていたため、届く前に自分で閉じていた。
@@ -82,6 +82,94 @@ def parse_url(text):
     return m.group(0) if m else None
 
 
+def host_of(url):
+    """トンネルの URL(https / wss)なら、その名前。ほかは空。"""
+    m = re.match(r"(?:https|wss)://([a-z0-9\-]+\.trycloudflare\.com)(?:/|$)",
+                 url or "")
+    return m.group(1) if m else ""
+
+
+class NameWatch(QObject):
+    """トンネルの名前が世界に載るのを待つ係。ホストと入る側の両方が使う。
+
+    URL が出ても、その名前が引けるまでは誰も辿り着けない(3〜9 分)。
+    入る側も**引けるまで繋ぎに行かない** — 早く行くと「無い」という答えが
+    その PC に覚えられ、載ったあともしばらく入れなくなる。"""
+
+    #: 引けた。
+    ready = Signal()
+    #: まだ。(待っている秒数。1秒ごと)
+    waiting = Signal(float)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._host = ""
+        self._dns = None
+        self._turn = self._fail = 0
+        self._blocked = False
+        self._t0 = self._next = 0.0
+        self._tick = QTimer(self)
+        self._tick.setInterval(1000)
+        self._tick.timeout.connect(self._on_tick)
+
+    def start(self, host):
+        self.stop()
+        self._host = host
+        self._turn = self._fail = 0
+        self._blocked = False
+        self._t0 = self._next = _now()
+        self._tick.start()
+        self._ask()
+
+    def stop(self):
+        self._tick.stop()
+        self._host = ""
+        dns, self._dns = self._dns, None
+        if dns is not None:
+            try:
+                dns.finished.disconnect()
+            except (RuntimeError, TypeError):
+                pass
+            dns.abort()
+            dns.deleteLater()
+
+    def _on_tick(self):
+        self.waiting.emit(_now() - self._t0)
+        if self._host and self._dns is None and _now() >= self._next:
+            self._ask()
+
+    def _ask(self):
+        self._next = _now() + DNS_RETRY_SEC
+        lk = QDnsLookup(QDnsLookup.A, self._host, self)
+        if not self._blocked:
+            lk.setNameserver(QHostAddress(
+                DNS_SERVERS[self._turn % len(DNS_SERVERS)]))
+            self._turn += 1
+        lk.finished.connect(lambda l=lk: self._on_dns(l))
+        self._dns = lk
+        lk.lookup()
+
+    def _on_dns(self, lk):
+        err = lk.error()
+        found = err == QDnsLookup.NoError and bool(lk.hostAddressRecords())
+        lk.deleteLater()
+        if self._dns is lk:
+            self._dns = None
+        if not self._host:
+            return
+        if found:
+            self.stop()
+            self.ready.emit()
+        elif err in (QDnsLookup.NoError, QDnsLookup.NotFoundError):
+            self._fail = 0
+        else:
+            # 外の名前サーバーへ聞けない回線(学校・会社など)。続くようなら
+            # この PC の設定で聞く。
+            self._fail += 1
+            if self._fail >= 2 * len(DNS_SERVERS):
+                self._blocked = True
+
+
 class Tunnel(QObject):
     """cloudflared を1つ飼う。
 
@@ -94,6 +182,7 @@ class Tunnel(QObject):
     #: 作れなかった / 途中で落ちた。(理由)
     failed = Signal(str)
     #: URL は出たが、まだ名前が引けない。(URL, 待っている秒数)
+    #: **この URL はもう相手に渡してよい。** 入る側も名前が引けるまで待つ。
     waiting = Signal(str, float)
 
     def __init__(self, parent=None, cmd=None):
@@ -105,10 +194,10 @@ class Tunnel(QObject):
         self._buf = ""
         #: 名前が引けたか(引けて初めて相手に渡せる)。
         self._ok = False
-        self._dns = None
-        self._dns_turn = self._dns_fail = 0
-        self._dns_blocked = False
-        self._t_url = 0.0
+        self._watch = NameWatch(self)
+        self._watch.ready.connect(self._on_named)
+        self._watch.waiting.connect(
+            lambda secs: self._url and self.waiting.emit(self._url, secs))
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(int(READY_TIMEOUT_SEC * 1000))
@@ -137,8 +226,6 @@ class Tunnel(QObject):
         self._buf = ""
         self._url = None
         self._ok = False
-        self._dns_turn = self._dns_fail = 0
-        self._dns_blocked = False
         proc = QProcess(self)
         # cloudflared は URL を標準エラーへ出す。分けずにまとめて読む。
         proc.setProcessChannelMode(QProcess.MergedChannels)
@@ -155,14 +242,7 @@ class Tunnel(QObject):
         proc, self._proc = self._proc, None
         self._url = None
         self._ok = False
-        dns, self._dns = self._dns, None
-        if dns is not None:
-            try:
-                dns.finished.disconnect()
-            except (RuntimeError, TypeError):
-                pass
-            dns.abort()
-            dns.deleteLater()
+        self._watch.stop()
         if proc is None:
             return
         try:
@@ -193,54 +273,17 @@ class Tunnel(QObject):
         url = parse_url(self._buf)
         if url:
             self._url = url
-            # まだ渡せない。名前が引けるまで待つ(_check_dns)。
-            self._t_url = _now()
-            self._check_dns()
+            # コードはもう渡せる(相手も名前が引けるまで自分で待つ)。
+            self.waiting.emit(url, 0.0)
+            self._watch.start(host_of(url))
 
-    # ------------------------------------------------------------------
-    # 名前が引けるまで待つ
-    #
-    # URL が出ても、その名前が世界の DNS に載るまでは誰も辿り着けない
-    # (実測 60 秒前後)。**引けるのを確かめてから**合言葉として出す。
-    # ------------------------------------------------------------------
-    def _check_dns(self):
-        url = self._url
-        if not url or self._ok:
-            return
-        host = url.split("://", 1)[1].split("/", 1)[0]
-        lk = QDnsLookup(QDnsLookup.A, host, self)
-        if not self._dns_blocked:
-            lk.setNameserver(QHostAddress(
-                DNS_SERVERS[self._dns_turn % len(DNS_SERVERS)]))
-            self._dns_turn += 1
-        lk.finished.connect(lambda l=lk: self._on_dns(l))
-        self._dns = lk
-        lk.lookup()
-
-    def _on_dns(self, lk):
-        err = lk.error()
-        recs = lk.hostAddressRecords()
-        lk.deleteLater()
-        if self._dns is lk:
-            self._dns = None
+    def _on_named(self):
+        """名前が引けた。もう誰でも入れる。"""
         if self._url is None or self._ok:
             return
-        if err == QDnsLookup.NoError and recs:
-            self._ok = True
-            self._timer.stop()
-            self.ready.emit(self._url)
-            return
-        if err == QDnsLookup.NotFoundError:
-            self._dns_fail = 0
-        elif err != QDnsLookup.NoError:
-            # 外の名前サーバーへ聞けない回線(学校・会社など)。続くようなら
-            # この PC の設定で聞く。
-            self._dns_fail += 1
-            if self._dns_fail >= 2 * len(DNS_SERVERS):
-                self._dns_blocked = True
-        # まだ。少し待ってもう一度。
-        self.waiting.emit(self._url, _now() - self._t_url)
-        QTimer.singleShot(int(DNS_RETRY_SEC * 1000), self._check_dns)
+        self._ok = True
+        self._timer.stop()
+        self.ready.emit(self._url)
 
     def _on_timeout(self):
         if self._ok:

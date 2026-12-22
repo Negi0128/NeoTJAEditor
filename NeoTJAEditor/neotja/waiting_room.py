@@ -186,6 +186,7 @@ class WaitingRoom(QWidget):
         self.lbl_code = QLabel("用意しています…")
         self.lbl_code.setObjectName("code")
         self.lbl_code.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.lbl_code_note = _label("", "count")
         self.btn_copy = QPushButton("コピー")
         self.btn_copy.setObjectName("small")
         self.btn_copy.setEnabled(False)
@@ -198,6 +199,7 @@ class WaitingRoom(QWidget):
             iv.setSpacing(18)
             iv.addWidget(_label("招待コード", "h1"))
             iv.addWidget(self.lbl_code, 1)
+            iv.addWidget(self.lbl_code_note)
             iv.addWidget(self.btn_copy)
             right.addWidget(inv)
         else:
@@ -232,11 +234,13 @@ class WaitingRoom(QWidget):
 
     # ------------------------------------------------------------------
     def set_code(self, code, note=""):
-        """招待コードを入れる。まだ無ければ code="" で note だけ出す。"""
+        """招待コードを入れる。まだ無ければ code="" で note だけ出す。
+        code と note の両方なら、コードの右に note を小さく添える。"""
         self._code = str(code or "")
         self.lbl_code.setText(self._code or str(note or ""))
         self.lbl_code.setToolTip(self._code)
         self.btn_copy.setEnabled(bool(self._code))
+        self.lbl_code_note.setText(str(note or "") if self._code else "")
 
     def _copy(self):
         if self._code:

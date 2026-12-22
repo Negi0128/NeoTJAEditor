@@ -50,6 +50,11 @@ SONG_CHUNK = 256 * 1024
 #: 貰った相手がせっかちに貼ることはあるので、1回で諦めない。
 JOIN_TRIES = 6
 JOIN_RETRY_SEC = 5.0
+#: トンネルの名前が載った直後は、引けたり引けなかったりする(実測 2026-12-23:
+#: 40 秒ほど)。3分ぶん試す。
+JOIN_TRIES_TUNNEL = 36
+#: ルームの準備(トンネルの名前)をどれだけ待つか。
+JOIN_WAIT_SEC = 1800.0
 
 #: 部屋に入れる人数(ホストを含む)。
 MAX_PEOPLE = 10
@@ -196,6 +201,12 @@ def parse_code(code: str):
     return "ws://" + s, s
 
 
+def tunnel_host(url):
+    """インターネット用のコードなら、開くのを待つ相手の名前。ほかは空。"""
+    from .tunnel import host_of
+    return host_of(url)
+
+
 #: presenceReceived で「譜面時刻なし」を表す値。OFFSET が正の譜面では頭が
 #: 0 秒より前になるので、-1 は使えない。
 NO_TIME = -1.0e9
@@ -210,6 +221,10 @@ class CollabSession(QObject):
     窓を出さずに試せる。
     """
 
+    #: 入室待ち: ルームの入口がまだ開いていない。(待っている秒数)
+    joinWaiting = Signal(float)
+    #: 開くのを待っている係(neotja/tunnel.py の NameWatch)。
+    _join_watch = None
     #: 繋がった/切れた/人が増えた。画面の表示を直す合図。
     stateChanged = Signal()
     #: 本文を丸ごと受け取った(入った直後・ずれを直すとき)。(本文, rev)
@@ -522,10 +537,42 @@ class CollabSession(QObject):
         self._join_url = url
         self._join_left = JOIN_TRIES
         self.role = "guest"
-        self.notice.emit("合作: %s へ繋いでいます…" % shown)
-        sock.open(QUrl(url))
+        host = tunnel_host(url)
+        if host:
+            # コードは開通の前に渡せる。通れるようになるまで待ってから行く。
+            from .tunnel import NameWatch
+            self._join_left = JOIN_TRIES_TUNNEL
+            watch = self._join_watch = NameWatch(self)
+            watch.ready.connect(self._join_named)
+            watch.waiting.connect(self._join_waited)
+            watch.start(host)
+        else:
+            self.notice.emit("合作: %s へ繋いでいます…" % shown)
+            sock.open(QUrl(url))
         self.stateChanged.emit()
         return True
+
+    def _drop_watch(self):
+        watch, self._join_watch = self._join_watch, None
+        if watch is not None:
+            watch.stop()
+            watch.deleteLater()
+
+    def _join_named(self):
+        """ルームの入口が開いた。繋ぎに行く。"""
+        self._drop_watch()
+        self.stateChanged.emit()
+        self._retry_join()
+
+    def _join_waited(self, secs):
+        if self._join_watch is None:
+            return
+        if secs >= JOIN_WAIT_SEC:
+            sock = self._sock
+            self._drop_watch()
+            self._give_up(sock)
+            return
+        self.joinWaiting.emit(secs)
 
     def _on_join_error(self, sock):
         """繋がらなかった。トンネルが広まる前かもしれないので試し直す。"""
@@ -552,12 +599,15 @@ class CollabSession(QObject):
         sock = self._sock
         if sock is None or self.role != "guest" or not self._join_url:
             return
+        if self._join_watch is not None:
+            return                    # 入り直した。入口が開くまで行かない
         if sock.state() != QAbstractSocket.UnconnectedState:
             return                    # もう繋がっている/繋ぎ中
         sock.open(QUrl(self._join_url))
 
     def stop(self):
         """やめる。繋がっているものは全部閉じる。"""
+        self._drop_watch()
         self._sum_timer.stop()
         # 待ち受けを先に閉じる(新しい相手が入ってこないように)。
         if self._door is not None:
