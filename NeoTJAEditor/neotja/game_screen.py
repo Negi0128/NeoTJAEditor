@@ -994,17 +994,18 @@ TITLE_CENTER_X = 1147.0
 GENRE_POS = (1000, 70)
 GENRE_PLATE = (1046, 75, 203, 23)
 GENRE_TEXT_SIZE = 16
-GENRE_TEXT_MIN_SIZE = 10
+GENRE_TEXT_MIN_SIZE = 9
 GENRE_TEXT_OUTLINE_W = 4.0
 
 # --- スコアランク ----------------------------------------------------------
 # 点が届いた瞬間に左上へ出して、少ししたら消す(利用者の指定 2026-12-23)。
 # 絵は TNDE のもの。点の刻みは score.RANK_SCORES。
 RANK_CENTER = (87, 98)
-RANK_IN_SEC = 0.12          # 大きく出て縮みながら濃くなる
-RANK_IN_SCALE = 1.5
-RANK_HOLD_SEC = 2.4
-RANK_OUT_SEC = 0.25
+# 「急に出てきすぎ」(利用者の指摘 2026-12-23)なので、ゆっくり濃くする。
+RANK_IN_SEC = 0.5           # 少しだけ大きい所から縮みながら濃くなる
+RANK_IN_SCALE = 1.15
+RANK_HOLD_SEC = 2.0
+RANK_OUT_SEC = 0.5
 RANK_SEC = RANK_IN_SEC + RANK_HOLD_SEC + RANK_OUT_SEC
 # 長い曲名は縮めず、右端を揃えたまま左へはみ出させる。左はここまで。
 TITLE_LEFT_LIMIT = 8
@@ -2512,9 +2513,8 @@ class _GameScreenBase:
         p.setPen(Qt.NoPen)
         p.setBrush(QColor("#ffffff"))
         p.drawRoundedRect(QRectF(x, y, w, h), h / 2.0, h / 2.0)
-        from neotja.player.difficulty import ui_family
-        f = QFont(ui_family())
-        f.setBold(True)
+        # 字は曲名と同じ勘亭流(利用者の指定 2026-12-23)。
+        f = QFont(self._title_family) if self._title_family else QFont()
         size, text, room = GENRE_TEXT_SIZE, self._genre, w - h
         f.setPixelSize(size)
         while (size > GENRE_TEXT_MIN_SIZE
@@ -3297,6 +3297,7 @@ class _GameScreenBase:
         scale, alpha = 1.0, 1.0
         if el < RANK_IN_SEC:
             u = el / RANK_IN_SEC
+            u = u * u * (3.0 - 2.0 * u)         # 出だしと終わりをなだらかに
             scale, alpha = RANK_IN_SCALE + (1.0 - RANK_IN_SCALE) * u, u
         elif el > RANK_IN_SEC + RANK_HOLD_SEC:
             alpha = (RANK_SEC - el) / RANK_OUT_SEC
