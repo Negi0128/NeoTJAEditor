@@ -377,7 +377,7 @@ def compose_check_frame(widget, bg, song_sec, canvas=None, song="",
     # 画面は背景を描かずに透明のまま。重ねるのはこちらでやる。
     shot = QImage(sw, sh, QImage.Format_ARGB32_Premultiplied)
     shot.fill(0)
-    recorder.set_background_passthrough(widget, True, bg.lane)
+    recorder.set_background_passthrough(widget, True, bg.lane, bg.dancers, bg.mob)
     try:
         widget.begin_offline_render()
         widget.set_render_time(float(song_sec))

@@ -871,7 +871,7 @@ class RecordBackground:
                     "art_pct", "art_pad", "art_x", "art_y",
                     "art_edge", "art_edge_color",
                     "wave", "wave_pct", "wave_color", "wave_alpha",
-                    "motion")
+                    "motion", "dancers", "mob")
 
     def __init__(self, path="", offset=0.0, dim=0.0, lane=1.0,
                  fade_in=0.0, fade_out=0.0, fade_target="all",
@@ -879,7 +879,8 @@ class RecordBackground:
                  art_x=ART_POS_DEFAULT[0], art_y=ART_POS_DEFAULT[1],
                  art_edge=6, art_edge_color="#ffffff",
                  wave=False, wave_pct=15.0, wave_color="#ffb300",
-                 wave_alpha=70, art_track=None, motion="keep"):
+                 wave_alpha=70, art_track=None, motion="keep",
+                 dancers=True, mob=True):
         self.path = str(path or "")
         try:
             self.offset = float(offset or 0.0)
@@ -892,6 +893,10 @@ class RecordBackground:
         #: 録画より fps の低い背景動画の動き(利用者の承認 2026-12-20)。
         #: "keep" は同じコマを続けて出す、"blend" は前後のコマを混ぜる。
         self.motion = "blend" if str(motion) == "blend" else "keep"
+        #: 背景の上に踊り子・モブ(満タンの観客)を出すか(利用者の指定
+        #: 2026-12-23)。背景を敷いたときだけ効く。
+        self.dancers = bool(dancers)
+        self.mob = bool(mob)
         # 背景が先に終わったら**最後のコマで止める**。ループはしない
         # (利用者の決定 2026-10-24「短いときのループはいらない」)。
         #: 譜面レーンの地の濃さ(1.0 = 今までどおり、0 = 地なし)。
@@ -1007,7 +1012,8 @@ def as_background(bg):
             wave=bg.get("wave", False), wave_pct=bg.get("wave_pct", 15.0),
             wave_color=bg.get("wave_color", "#ffb300"),
             wave_alpha=bg.get("wave_alpha", 70),
-            art_track=bg.get("art_track"), motion=bg.get("motion", "keep"))
+            art_track=bg.get("art_track"), motion=bg.get("motion", "keep"),
+            dancers=bg.get("dancers", True), mob=bg.get("mob", True))
     return RecordBackground(str(bg))
 
 
@@ -1646,8 +1652,11 @@ def _fade_parts(bg, dur_sec):
     return out
 
 
-def set_background_passthrough(widget, on, lane_opacity=1.0):
+def set_background_passthrough(widget, on, lane_opacity=1.0, dancers=True,
+                               mob=True):
     """録画用の画面に「背景を描くな」と言う。持っていなければ何もしない。
+
+    dancers / mob は、そのあいだ踊り子・モブを出すか。on=False で元へ戻す。
 
     録画の画面は3通りある: ゲーム画面そのもの / 音声波形モードの包み
     (_WaveRecordScreen.game) / 同時再生の並び(MultiBandScreen._screens)。
@@ -1660,6 +1669,9 @@ def set_background_passthrough(widget, on, lane_opacity=1.0):
         if obj is None or any(o is obj for o in seen):
             continue
         seen.append(obj)
+        crowd = getattr(obj, "set_crowd_visible", None)
+        if callable(crowd):
+            crowd(dancers or not on, mob or not on)
         fn = getattr(obj, "set_background_passthrough", None)
         if callable(fn):
             try:
@@ -1792,7 +1804,7 @@ def cost_key(bg):
         round(float(bg.lane), 3) if bg else None,
         (bg.fade_in, bg.fade_out, bg.fade_target) if bg else None,
         (bool(bg.wave), bg.wave_pct) if bg else None,
-        bg.motion if bg else None,
+        (bg.motion, bg.dancers, bg.mob) if bg else None,
         len(fades), tuple(len(r) for _p, _w, r in fades),
         (round(float(bg.art_pct), 3), int(bg.art_edge)) if fades else None))
 
@@ -1898,7 +1910,7 @@ class FrameCostProbe:
         self._bg_alpha = bool(bg)
         self._img = _new_frame_image(pw, ph, ss, alpha=self._bg_alpha)
         if bg:
-            set_background_passthrough(widget, True, bg.lane)
+            set_background_passthrough(widget, True, bg.lane, bg.dancers, bg.mob)
         self._passthrough = bool(bg)
         # 描く時刻: 区間の 20%〜80% に散らした数か所で、_RUN コマずつ続けて。
         start = float(start_sec)
@@ -2385,7 +2397,7 @@ class VideoRecording:
 
         self._img = _new_frame_image(pw, ph, ss, alpha=self._bg_alpha)
         if self._bg_alpha:
-            set_background_passthrough(widget, True, bg.lane)
+            set_background_passthrough(widget, True, bg.lane, bg.dancers, bg.mob)
             self._passthrough = True
         widget.begin_offline_render()
 

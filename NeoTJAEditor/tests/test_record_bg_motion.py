@@ -114,6 +114,37 @@ class MotionTests(unittest.TestCase):
         finally:
             d.done(0)
 
+    def test_crowd_switch(self):
+        from neotja.dialogs.record_bg_dialog import RecordBackgroundDialog
+        d0 = settings.default_settings()
+        self.assertTrue(d0["rec_bg_dancers"] and d0["rec_bg_mob"])
+        tja, cfg = str(self.dir / "b.tja"), {}
+        set_record_background(cfg, tja, RecordBackground(
+            self.clips[30], dancers=False, mob=True))
+        bg = record_background(cfg, tja)
+        self.assertEqual((bg.dancers, bg.mob), (False, True))
+        host = QWidget()
+        d = RecordBackgroundDialog(host, lambda: None, 2.0, bg)
+        try:
+            self.assertFalse(d.chk_dancers.isChecked())
+            d.chk_mob.setChecked(False)
+            self.assertEqual((d.background().dancers, d.background().mob),
+                             (False, False))
+            d.ed_path.setText("")
+            self.assertFalse(d.chk_mob.isEnabled())
+        finally:
+            d.done(0)
+
+        class Screen:
+            calls = []
+
+            def set_crowd_visible(self, *a):
+                self.calls.append(a)
+        s = Screen()
+        recorder.set_background_passthrough(s, True, 1.0, False, True)
+        recorder.set_background_passthrough(s, False)     # 録り終えたら戻る
+        self.assertEqual(s.calls, [(False, True), (True, True)])
+
 
 if __name__ == "__main__":
     unittest.main()

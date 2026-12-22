@@ -394,6 +394,19 @@ class RecordBackgroundDialog(QDialog):
         self.sp_lane.valueChanged.connect(self._schedule)
         form.addRow("レーンの濃さ", _tight(self.sp_lane))
 
+        # 踊り子とモブを背景の上に出すか(利用者の指定 2026-12-23)。
+        self.chk_dancers = _FadeCheckBox("踊り子")
+        self.chk_dancers.setChecked(bool(getattr(bg, "dancers", True)))
+        self.chk_mob = _FadeCheckBox("モブ")
+        self.chk_mob.setChecked(bool(getattr(bg, "mob", True)))
+        crowd = QHBoxLayout()
+        crowd.setSpacing(18)
+        for c in (self.chk_dancers, self.chk_mob):
+            c.toggled.connect(self._schedule)
+            crowd.addWidget(c)
+        crowd.addStretch(1)
+        form.addRow("出現", crowd)
+
         # フェード。入りと終わりで別々に秒数を決める(利用者の指定 2026-10-25)。
         fade = QHBoxLayout()
         self.chk_in = _FadeCheckBox("入り")
@@ -585,6 +598,7 @@ class RecordBackgroundDialog(QDialog):
             # 録画でしか効かないもの。値はそのまま background() で返る。
             self.fade_group.hide()
             self.btn_png.hide()
+            form.setRowVisible(crowd, False)
         self._sync_enabled()
         self._schedule()
 
@@ -696,13 +710,15 @@ class RecordBackgroundDialog(QDialog):
             wave_color=self._wave_color,
             wave_alpha=70,
             motion=self.cb_motion.currentData(),
+            dancers=self.chk_dancers.isChecked(),
+            mob=self.chk_mob.isChecked(),
             art_track=(self._art_track(self.ed_art.text().strip())
                        if self._art_track else None))
 
     def _sync_enabled(self):
         on = bool(self.ed_path.text().strip())
         for wdg in (self.sp_offset, self.sp_dim, self.sp_lane, self.chk_in,
-                    self.chk_out, self.cb_target,
+                    self.chk_out, self.cb_target, self.chk_dancers, self.chk_mob,
                     ):
             wdg.setEnabled(on)
         self.cb_motion.setEnabled(on and not recorder.RecordBackground(

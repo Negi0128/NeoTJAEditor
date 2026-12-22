@@ -3995,6 +3995,14 @@ class _GameScreenBase:
                           max(1, int(round(self._logical_h * s))))
         self._static_layer = None
 
+    #: 下背景の踊り子・モブを描くか(録画の背景の窓で切り替える)。
+    _show_dancers = True
+    _show_mob = True
+
+    def set_crowd_visible(self, dancers, mob):
+        self._show_dancers, self._show_mob = bool(dancers), bool(mob)
+        self.update()
+
     def set_background_passthrough(self, on, lane_opacity=1.0):
         """背景(上下の絵・フッター・軽量の黒塗り)を描かずに透明のまま残す。
 
@@ -4974,9 +4982,11 @@ class _GameScreenBase:
                 self._draw_bg_clear(p, el)
             # 踊り子はクリア背景より**手前**。流れる背景に乗らず、その場で
             # 踊る(実機のキャプチャでもそう見える)。
-            self._draw_dancers(p, now, ratio)
+            if self._show_dancers:
+                self._draw_dancers(p, now, ratio)
             # 入魂の観客は踊り子より手前、フッターの上にも重なる。
-            self._draw_mob(p, now)
+            if self._show_mob:
+                self._draw_mob(p, now)
             self._draw_chara(p, now)
         elif self._chara_compact:
             # 作譜モードでも、演奏モードと同じ位置・大きさでどんちゃんだけ
