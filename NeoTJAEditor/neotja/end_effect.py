@@ -18,8 +18,8 @@ from bisect import bisect_right
 
 from collections import deque
 
-from PySide6.QtCore import QPointF, QRect, QRectF, QThread, QTimer
-from PySide6.QtGui import QImage, QPainter, QPixmap, QRegion
+from PySide6.QtCore import QPointF, QRectF, QThread, QTimer
+from PySide6.QtGui import QImage, QPainter, QPixmap
 
 #: 演出の中心(レーンの横の真ん中)。BackGold.png の不透明な所 x=331..1280 の中央。
 CENTER_X = 805.5
@@ -96,19 +96,17 @@ SOUND = {"donda": "9_End/DondaFullCombo.wav", "fullcombo": "9_End/FullCombo.wav"
          "clear": "9_End/Clear.wav", "failed": "9_End/Failed.wav"}
 
 #: クリア失敗。TNDE が描き上げてある26コマ(600x230)を30コマ/秒で流し、
-#: そのあとは Clear_Failed1(倒れたバチが揺れる3段、各150)を繰り返す。
+#: そのあとは Clear_Failed1(3段、各150)で文字だけが右下へかくっと傾く。
+#: 1段目は26コマ目と同じ絵、2・3段目は文字が段々に傾いた絵(バチは同じ)。
 FAILED_FRAMES = ("9_End/ClearFailed/%d.png", 26)
 #: コマの左上(TNDE の座標)。横はレーンの中央、縦は1コマ目の立ったバチの
 #: 足元をドンダフルコンボの立ち位置(y=343)に合わせた。
 FAILED_X, FAILED_Y = CENTER_X - 300, 145
-#: Loop の1段がコマのどこに重なるか(26コマ目と文字が1画素も違わずに重なる位置)。
+#: Loop の1段がコマのどこに重なるか(26コマ目と1画素も違わずに重なる位置)。
 FAILED_LOOP_DX, FAILED_LOOP_Y, FAILED_LOOP_H = -3, 47, 150
-FAILED_LOOP_STEP = 5
-#: Loop で文字が通る縦の帯(Loop の1段の座標 x 132..476。3段目の文字は x=474 まで出る)。2・3段目は文字が
-#: 下へずれて描かれているので、帯は上下いっぱいに取る。文字は動かさない
-#: (利用者の指定 2026-12-22)ので、この帯は26コマ目の止まった絵を出し、
-#: Loop からは帯の外の倒れたバチだけを使う。
-FAILED_TEXT_X0, FAILED_TEXT_X1 = 132, 476
+#: 2段目・3段目に替わる f。声の中の「かこっ」の頭(2.33秒)に合わせ、次のコマで
+#: 傾ききって止まる(利用者の指定 2026-12-23。実機の動画も同じ動き)。
+FAILED_TILT_F = (70, 71)
 
 #: フルコンボ。TNDE が描き上げてある66コマ(950x320)を30コマ/秒で流し、
 #: そのあとは最後のコマに Loop(扇と文字だけの3段、各155)を重ねて光らせる。
@@ -326,25 +324,11 @@ def draw_failed(p, art, el):
     try:
         last = len(frames) - 1
         loop = art.get("failed_loop")
-        if k > last and loop is not None:
-            row = ((k - last - 1) // FAILED_LOOP_STEP) % 3
-            lx, ly = FAILED_X + FAILED_LOOP_DX, FAILED_Y + FAILED_LOOP_Y
-            x0 = int(round(lx + FAILED_TEXT_X0))
-            x1 = int(round(lx + FAILED_TEXT_X1))
-            band = QRect(x0, int(FAILED_Y) - 1, x1 - x0, 232)
-            # 文字の帯: 26コマ目のまま(Loop の1段目と1画素も違わない絵)。
-            p.save()
-            p.setClipRect(band)
-            p.drawPixmap(QRectF(FAILED_X, FAILED_Y, 600, 230), frames[last],
-                         QRectF(0, 0, 600, 230))
-            p.restore()
-            # 倒れたバチ: 帯の外だけ。
-            p.save()
-            outer = QRect(int(round(lx)), int(round(ly)), 600, FAILED_LOOP_H)
-            p.setClipRegion(QRegion(outer).subtracted(QRegion(band)))
-            p.drawPixmap(QRectF(lx, ly, 600, FAILED_LOOP_H), loop,
+        row = bisect_right(FAILED_TILT_F, k)
+        if row and loop is not None:
+            p.drawPixmap(QRectF(FAILED_X + FAILED_LOOP_DX, FAILED_Y + FAILED_LOOP_Y,
+                                600, FAILED_LOOP_H), loop,
                          QRectF(0, row * FAILED_LOOP_H, 600, FAILED_LOOP_H))
-            p.restore()
         else:
             p.drawPixmap(QRectF(FAILED_X, FAILED_Y, 600, 230), frames[min(k, last)],
                          QRectF(0, 0, 600, 230))

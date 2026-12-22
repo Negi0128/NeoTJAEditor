@@ -52,6 +52,18 @@ class DrawTest(unittest.TestCase):
             end_effect.draw_failed(p, art, i / 30.0)
             p.end()
 
+    def test_failed_text_tilts_once_and_stays(self):
+        """文字は「かこっ」で2段に傾き、そのまま止まる。"""
+        art = _dummy_art()
+        loop = art["failed_loop"] = QPixmap(600, 450)
+        rows = []
+        p = mock.Mock()
+        p.drawPixmap.side_effect = lambda dst, pm, src: rows.append(
+            int(src.y()) // 150 if pm is loop else 0)
+        for k in (0, 25, 69, 70, 71, 72, 300):
+            end_effect.draw_failed(p, art, (k + 0.5) / 30.0)
+        self.assertEqual(rows, [0, 0, 0, 1, 2, 2, 2])
+
     def test_missing_art_is_not_ready(self):
         self.assertFalse(end_effect.ready({}))
         self.assertTrue(end_effect.ready(_dummy_art()))
