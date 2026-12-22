@@ -258,6 +258,30 @@ class WaitingRoomTest(unittest.TestCase):
                     self.assertTrue(_wait(lambda: a._collab_lobby is not None))
                     self.assertIn("よろしく", a._collab_lobby.chat.log.toPlainText())
 
+                    # ルームの窓は右上のボタンで開け閉めする。閉じている間に
+                    # 届いたチャットは数を出し、開けたら消す。
+                    self.assertTrue(a._act_room.isVisible())
+                    self.assertTrue(a._collab_lobby.isVisible())
+                    a.btn_room.click()
+                    self.assertFalse(a._collab_lobby.isVisible())
+                    hs.send_chat("みて")
+                    self.assertTrue(_wait(lambda: a.btn_room.text().endswith("💭1")))
+                    self.assertEqual(a.chat_ticker.text(), "ホスト みて")
+                    a.btn_room.click()
+                    self.assertTrue(a._collab_lobby.isVisible())
+                    self.assertEqual(a.btn_room.text(), "ルーム  2人")
+                    self.assertEqual(a.chat_ticker.text(), "")
+                    self.assertIsNone(a.btn_room.graphicsEffect())
+
+                    # ツールバーの「元に戻す」は自分のぶんだけ戻す。
+                    from PySide6.QtWidgets import QPushButton
+                    _type_at(host, "1000,", "// h\n")
+                    self.assertTrue(_wait(lambda: "// h" in a.editor.toPlainText()))
+                    [x for x in a.toolbar_top.findChildren(QPushButton)
+                     if x.text() == "元に戻す"][0].click()
+                    self.assertTrue(_wait(lambda: "// a" not in host.editor.toPlainText()))
+                    self.assertIn("// h", a.editor.toPlainText())
+
                     # あとから入った人は、そのまま Editor へ。
                     c = join("Ken", "id-c")
                     self.assertTrue(_wait(lambda: c.central_stack.currentIndex() == 1

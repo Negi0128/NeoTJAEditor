@@ -669,14 +669,28 @@ class MainWindow(QMainWindow):
         self.btn_auto_save.setChecked(self.config_data.get("auto_save_enabled", False))
         self._sync_auto_save_button(self.btn_auto_save.isChecked())
         self.toolbar_top.addWidget(self.btn_auto_save)
-        self._toolbar_button(self.toolbar_top, "元に戻す", self.editor.undo)
-        self._toolbar_button(self.toolbar_top, "やり直す", self.editor.redo)
+        # 合作中は自分の操作だけを戻すので、キーと同じ口を通す。
+        self._toolbar_button(self.toolbar_top, "元に戻す",
+                             lambda: self._undo_here(False))
+        self._toolbar_button(self.toolbar_top, "やり直す",
+                             lambda: self._undo_here(True))
         self._toolbar_button(self.toolbar_top, "譜面画像生成", self.open_image_exporter)
         # 密度グラフ(利用者の希望 2026-11-04)。譜面画像生成の隣に置く
         # — どちらも「いま見ているコースを別窓で眺める」道具なので。
         self._toolbar_button(self.toolbar_top, "密度グラフ",
                              self.open_density_graph)
         self._toolbar_button(self.toolbar_top, "ヘルプ", self.open_help)
+        # 合作中だけ右端に出す。押すとルームの窓を出す/しまう。
+        # 手前のすき間には、まだ見ていないいちばん新しいチャットを1行出す
+        # (利用者の指定 2026-12-24)。
+        from neotja.chat_panel import ChatTicker
+        self.chat_ticker = ChatTicker()
+        self.chat_ticker.clicked.connect(self.open_collab_lobby)
+        self.toolbar_top.addWidget(self.chat_ticker)
+        self.btn_room = QPushButton("ルーム")
+        self.btn_room.clicked.connect(self.toggle_collab_lobby)
+        self._act_room = self.toolbar_top.addWidget(self.btn_room)
+        self._act_room.setVisible(False)
 
         # ハイスピ変換〜TJA校正は TJA 側だけの道具なので、窓の幅いっぱい
         # ではなくエディタの上に置く(v15 統合画面)。
@@ -2398,12 +2412,6 @@ class MainWindow(QMainWindow):
         # 埋め込みで常にあるため(v15-design/PLAYER_REDESIGN.md 6章)。
 
         # プラグインが足したコマンドの置き場。コマンドが1つも無いあいだは隠れる。
-        # ルームに入っている間だけ出す(NeoTJA MultiEditor)。
-        self._menu_room = mb.addMenu("ルーム")
-        self._menu_room.addAction("ルームの窓を開く", self.open_collab_lobby)
-        self._menu_room.addSeparator()
-        self._menu_room.addAction("退室", self._collab_leave_ask)
-        self._menu_room.menuAction().setVisible(False)
         self._menu_plugins = mb.addMenu("プラグイン")
         self.plugin_manager.attach_menu(self._menu_plugins)
 
@@ -5469,8 +5477,13 @@ class MainWindow(QMainWindow):
         page = self._collab_wait_page
         if page is not None:
             page.chat.add(who, self._collab_peer_color(who), text)
-        if self._collab_lobby is not None:
-            self._collab_lobby.add_chat(who, text)
+        lobby = self._collab_lobby
+        if lobby is not None:
+            lobby.add_chat(who, text)
+        if page is None and (lobby is None or not lobby.isVisible()):
+            self._collab_unread += 1
+            self.chat_ticker.show_chat(who, self._collab_peer_color(who), text)
+            self._collab_sync_room_button()
 
     def collab_kick(self, who):
         cs = self._collab
@@ -6095,9 +6108,8 @@ class MainWindow(QMainWindow):
                 "ホスト" if cs.role == "host" else "参加", len(cs.people()))
         self._refresh_title()
         on = cs is not None and cs.is_on() and cs.started
-        menu = getattr(self, "_menu_room", None)
-        if menu is not None:
-            menu.menuAction().setVisible(on)
+        self._act_room.setVisible(on)
+        self._collab_sync_room_button()
         if on != self._collab_was_on:
             self._collab_was_on = on
             # 合作中は Qt の取り消し履歴を止め、自分の操作だけの履歴を使う。
@@ -6115,6 +6127,7 @@ class MainWindow(QMainWindow):
                 t.stop()
                 self.collab_follow_view_who = ""
                 self.collab_sync_play_who = ""
+                self._collab_unread = 0
                 lobby, self._collab_lobby = self._collab_lobby, None
                 if lobby is not None:       # 次のルームでは作り直す
                     lobby.close()
@@ -6136,8 +6149,40 @@ class MainWindow(QMainWindow):
         if self._collab_lobby is None:
             self._collab_lobby = CollabLobby(self)
         self._collab_lobby.show()
+        self._collab_unread = 0
+        self._collab_sync_room_button()
         self._collab_lobby.raise_()
         self._collab_lobby.refresh()
+
+    def toggle_collab_lobby(self):
+        lobby = self._collab_lobby
+        if lobby is not None and lobby.isVisible():
+            lobby.close()
+        else:
+            self.open_collab_lobby()
+
+    #: ルームの窓を閉じている間に届いたチャットの数。
+    _collab_unread = 0
+
+    def _collab_sync_room_button(self):
+        cs = self._collab
+        n = len(cs.people()) if cs is not None and cs.is_on() else 0
+        self.btn_room.setText("ルーム  %d人%s" % (
+            n, "  💭%d" % self._collab_unread if self._collab_unread else ""))
+        # まだ見ていないチャットがある間は枠だけ光らせる。
+        if not self._collab_unread:
+            self.chat_ticker.clear()
+            self.btn_room.setStyleSheet("")
+            self.btn_room.setGraphicsEffect(None)
+        elif self.btn_room.graphicsEffect() is None:
+            from PySide6.QtWidgets import QGraphicsDropShadowEffect
+            self.btn_room.setStyleSheet(
+                "QPushButton { border: 1px solid %s; }" % COLORS["accent"])
+            glow = QGraphicsDropShadowEffect(self.btn_room)
+            glow.setOffset(0, 0)
+            glow.setBlurRadius(16)
+            glow.setColor(QColor(COLORS["accent"]))
+            self.btn_room.setGraphicsEffect(glow)
 
     def _collab_leave_ask(self):
         if QMessageBox.question(self, "退室", "ルームから出ますか？") == QMessageBox.Yes:
