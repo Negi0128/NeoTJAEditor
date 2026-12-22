@@ -433,16 +433,11 @@ class ScaledHost(QWidget):
         set_render_scale)。絵の組み立ては論理座標のままで変わらない。
 
         CPU の画面(同時再生の帯・録画用)は今までどおりここが描き直す。
-        ペインを画面の中へ入れているあいだも中身には飲ませない — ペインは
-        画面の子ウィジェットで、論理座標に置いてあるため。
         """
         c = self._content
         if not bool(getattr(c, "gpu_screen", False)):
             return False
-        if not callable(getattr(c, "set_render_scale", None)):
-            return False
-        pane = getattr(c, "pane", None)
-        return not (callable(pane) and pane() is not None)
+        return callable(getattr(c, "set_render_scale", None))
 
     def _apply_mode(self):
         """いまの倍率で、絵をどの道で出すか決め直す。"""
@@ -459,6 +454,10 @@ class ScaledHost(QWidget):
         else:
             self._content.hide()
             self._timer.start(self.FRAME_MS)
+
+    def passthrough(self) -> bool:
+        """中身が自分で描いているか(この入れ物が描き直していないか)。"""
+        return self._passthrough()
 
     def _passthrough(self) -> bool:
         # 等倍のときだけ素通り。以前は「0.999 以上」= 拡大も素通り扱いで、
@@ -2636,9 +2635,13 @@ class PreviewDock(QDockWidget):
     def _update_pane_host(self):
         """ペインを画面の中へ入れるか、下部パネルへ戻すかを決め直す。
 
-        中へ入れられるのは**等倍で、全画面でない**ときだけ。縮めていると
-        画面は ScaledHost が CPU で描き直す経路に移り、画面の子は隠される。
-        ペインに乗っているボタン(合成/OFFSET調整)まで消えてしまうので、
+        中へ入れるのは**全画面でない**とき。縮めた表示でも、GPU の画面なら
+        倍率を自分で飲むので入れられる(2026-12-23)。窓の小さいノートPC は
+        いつも縮小表示なので、外したままだとペインを塗るたびに窓ぜんたいの
+        組み直しが走り、作譜モードだけ大きく遅くなっていた。
+
+        CPU の画面は、縮めると ScaledHost が描き直す経路に移って画面の子が
+        隠される。ペインに乗っているボタン(合成/OFFSET調整)まで消えるので、
         そのときは下部パネルへ戻す。
         """
         screen = self.game_screen
@@ -2647,25 +2650,32 @@ class PreviewDock(QDockWidget):
         gw = self.game_preview_window
         want = self._pane_for_mode(self.bottom_stack.currentIndex())
         if want is not None and (gw.is_fullscreen()
-                                 or abs(gw.scaled_host.scale() - 1.0) > 0.001):
+                                 or not gw.scaled_host.passthrough()
+                                 or gw.scaled_host.content() is not screen):
             want = None
-        cur = self._hosted_pane()
-        if cur is want:
+        if self._hosted_pane() is want:
             return
-        if cur is not None:
-            screen.detach_pane()
-            lay = self._pane_layouts.get(cur)
-            if lay is not None:
-                lay.insertWidget(0, cur)
-            cur.show()
-            if hasattr(cur, "set_screen_uncoupled"):
-                cur.set_screen_uncoupled(False)
+        self._return_pane()
         if want is not None:
-            screen.attach_pane(want)
+            screen.attach_pane(want, self._bh(self._bottom_h_stack))
             # 画面が毎コマ描くので、塗り直しの間引きは要らない。
             if hasattr(want, "set_screen_uncoupled"):
                 want.set_screen_uncoupled(True)
         self._apply_bottom_height()
+
+    def _return_pane(self):
+        """画面の中のペインを下部パネルへ戻す。戻したペイン(無ければ None)。"""
+        cur = self._hosted_pane()
+        if cur is None:
+            return None
+        self.game_screen.detach_pane()
+        lay = self._pane_layouts.get(cur)
+        if lay is not None:
+            lay.insertWidget(0, cur)
+        cur.show()
+        if hasattr(cur, "set_screen_uncoupled"):
+            cur.set_screen_uncoupled(False)
+        return cur
 
     def _on_game_preview_closed(self):
         # 窓を閉じたら**必ず止める。** 閉じても曲と打音は鳴り続けていて、
@@ -4301,8 +4311,19 @@ class PreviewDock(QDockWidget):
 
         窓の大きさの取り直し(refit)はここではしない — 全画面のあいだは
         固定サイズを入れてはいけないので、呼ぶ側で決める。"""
+        # ペインはいったん下部パネルへ戻してから縮める。UiScaler は下部パネルの
+        # 中を見て原寸を覚えるので、画面の中に居るままだと縮め残しが出る。
+        # 付け替えるとキーの受け先が外れるので、持っていたら返す。
+        focus = QApplication.focusWidget()
+        pane = self._return_pane()
         self.game_preview_window.scaled_host.set_scale(s)
         self._apply_bottom_scale(s)
+        if pane is not None:
+            self._update_pane_host()
+            self.game_preview_window.scaled_host.refit()
+            if (focus is not None and focus.isVisible()
+                    and (focus is pane or pane.isAncestorOf(focus))):
+                focus.setFocus(Qt.OtherFocusReason)
         self._scale_lane_overlays(s)
         # 命令パネルも置き直す。ここを呼ばないと、モードを切り替えるまで
         # 前の倍率の大きさのまま残って画面からはみ出す(利用者の報告

@@ -47,6 +47,7 @@ from neotja import gauge as gauge_mod
 from neotja import settings as settings_mod
 from neotja import theme
 from neotja.score import RANK_PERCENTS, rank_of, rank_score
+from neotja.ui_scale import px
 from neotja.chart_preview_widget import (ChartPreviewWidget, blit_fitted,
                                          blit_sprite, dev_info)
 
@@ -3224,6 +3225,9 @@ class _GameScreenBase:
         glyphs = self._digit_glyphs(sheet, cols, rows, row, scale, scale_y,
                                     scale_x)
         dpr = max(1.0, float(getattr(self, "_dpr", 1.0)))
+        if x >= 0 and len(s) > 1 and self._draw_digits_baked(
+                p, glyphs, s, x, int(y), step, y_offsets, dpr):
+            return
         for c in s:
             i = int(c)
             dy = (y_offsets or {}).get(i, 0)
@@ -3231,6 +3235,56 @@ class _GameScreenBase:
             p.drawPixmap(QPointF(round(int(x) * dpr) / dpr,
                                  round((int(y) + dy) * dpr) / dpr), glyphs[i])
             x += step
+
+    #: 同じ数字がこの回数続いたら1枚に焼く。伸び縮みの途中は1〜2コマで
+    #: 別の絵になるので、焼くほうが高くつく。
+    DIGIT_BAKE_AFTER = 3
+    DIGIT_BAKE_MAX = 256
+    _digit_bakes = None
+
+    def _draw_digits_baked(self, p, glyphs, s, x, y, step, y_offsets, dpr):
+        """数字の並びを1枚に焼いて貼る。まだ焼いていなければ False。
+
+        1桁ずつ貼ると、スコア・コンボ・加算分だけで1コマ20回になる。並びは
+        叩くまで変わらないので、続けて出るものは1回の貼り付けで済ませる。
+        **1桁ずつ貼ったときと同じ画素に乗せる** — 桁の位置はどれも実画素へ
+        丸めてあるので、丸め方が同じになる組み合わせごとに焼き分ける。"""
+        ix = int(x)
+        off = tuple(sorted(y_offsets.items())) if y_offsets else None
+        key = (glyphs[0].cacheKey(), s, round(x - ix, 4), round(step, 4), off,
+               round(ix * dpr % 1.0, 3), round(y * dpr % 1.0, 3))
+        bakes = self._digit_bakes
+        if bakes is None or len(bakes) > self.DIGIT_BAKE_MAX:
+            bakes = self._digit_bakes = {}
+        got = bakes.get(key, 0)
+        if isinstance(got, int):
+            if got < self.DIGIT_BAKE_AFTER:
+                bakes[key] = got + 1
+                return False
+            get = (y_offsets or {}).get
+            pos, xx = [], x
+            for c in s:
+                i = int(c)
+                pos.append((round(int(xx) * dpr), round((y + get(i, 0)) * dpr),
+                            glyphs[i]))
+                xx += step
+            x0, y0 = min(q[0] for q in pos), min(q[1] for q in pos)
+            img = QImage(max(q[0] + q[2].width() for q in pos) - x0,
+                         max(q[1] + q[2].height() for q in pos) - y0,
+                         QImage.Format_ARGB32_Premultiplied)
+            img.fill(Qt.transparent)
+            q = QPainter(img)
+            for gx, gy, g in pos:
+                q.drawPixmap(QRect(gx - x0, gy - y0, g.width(), g.height()),
+                             g, g.rect())
+            q.end()
+            pm = QPixmap.fromImage(img)
+            pm.setDevicePixelRatio(dpr)
+            got = bakes[key] = (pm, x0 - round(ix * dpr), y0 - round(y * dpr))
+        pm, dx, dy = got
+        p.drawPixmap(QPointF((round(ix * dpr) + dx) / dpr,
+                             (round(y * dpr) + dy) / dpr), pm)
+        return True
 
     def _digit_glyphs(self, sheet, cols, rows, row, scale, scale_y=None,
                       scale_x=1.0):
@@ -3946,13 +4000,7 @@ class _GameScreenBase:
 
     def _apply_geometry(self):
         """画面の高さを、いまの compact/lite/ペインに合わせ直す。"""
-        h = self._screen_height()
-        pane = self._pane
-        if pane is not None:
-            pane.setGeometry(self.PANE_MARGIN_X, h + self.PANE_MARGIN_Y,
-                             SCREEN_W - 2 * self.PANE_MARGIN_X, pane.height())
-            h += self.pane_band_height()
-        self._logical_h = h
+        self._logical_h = self._screen_height()
         self._apply_scaled_size()      # 大きさが変わるので下地も焼き直す
 
     # --- 表示倍率を画面自身に飲ませる ----------------------------------
@@ -3991,8 +4039,14 @@ class _GameScreenBase:
 
     def _apply_scaled_size(self):
         s = self._render_scale
-        self.setFixedSize(max(1, int(round(self._logical_w * s))),
-                          max(1, int(round(self._logical_h * s))))
+        w = max(1, int(round(self._logical_w * s)))
+        h = max(1, int(round(self._logical_h * s)))
+        # ペインの帯は**実寸の px**で足す(倍率はペイン自身が飲んでいる)。
+        pane = self._pane
+        if pane is not None:
+            mx, my = self._pane_margins()
+            pane.setGeometry(mx, h + my, w - 2 * mx, pane.height())
+        self.setFixedSize(w, h + self.pane_band_height())
         self._static_layer = None
 
     #: 下背景の踊り子・モブを描くか(録画の背景の窓で切り替える)。
@@ -4085,7 +4139,7 @@ class _GameScreenBase:
         p.save()
         p.setClipping(False)
         p.setOpacity(1.0)
-        h = max(self._logical_h, self._screen_height() + int(self.pane_band_height() or 0))
+        h = self._logical_h + self.pane_band_height() / self._render_scale
         p.fillRect(QRectF(0, 0, self._logical_w, h),
                    QColor(0, 0, 0, int(round(255 * a))))
         p.restore()
@@ -4890,7 +4944,20 @@ class _GameScreenBase:
             p.drawPixmap(0, FOOTER_Y, ft)
 
     def paint_screen(self, p):
-        """画面一式を p へ描く。
+        """画面一式を p へ描く。1コマのあいだ、時刻と現在値は1組に固定する。"""
+        cp = self.chart_preview
+        begin = getattr(cp, "begin_frame", None)
+        if begin is None:
+            self._paint_screen(p)
+            return
+        begin()
+        try:
+            self._paint_screen(p)
+        finally:
+            cp.end_frame()
+
+    def _paint_screen(self, p):
+        """画面一式を p へ描く(中身)。
 
         描き先を選ばない形にしてある — 画面(QPainter(self))・録画の QImage・
         GPU のバッファ、どれへでも同じ絵を出せる。GPU 描画へ移すときは、
@@ -5086,11 +5153,16 @@ class _GameScreenBase:
         pane = self._pane
         if pane is not None:
             p.save()
-            top = self._screen_height()
+            # ペインは倍率を自分で飲んでいる(set_ui_scale)ので、painter の
+            # 拡大縮小は外して**実寸の px** で描く。二重に縮まず、字もにじまない。
+            s = self._render_scale
+            if abs(s - 1.0) > 1e-6:
+                p.scale(1.0 / s, 1.0 / s)
+            band = self.pane_band_height()
+            top = self.height() - band
             # ペインのまわりの余白は、下部パネルに居たときと同じく地色で埋める。
-            p.fillRect(0, top, SCREEN_W, self.pane_band_height(),
-                       QColor(PANE_BAND_COLOR))
-            x, y = self.PANE_MARGIN_X, top + self.PANE_MARGIN_Y
+            p.fillRect(0, top, self.width(), band, QColor(PANE_BAND_COLOR))
+            x, y = pane.x(), pane.y()
             p.setClipRect(x, y, pane.width(), pane.height())
             p.translate(x, y)
             pane.paint_pane(p)
@@ -5313,17 +5385,30 @@ class _GameScreenBase:
     PANE_MARGIN_Y = 8
 
     def pane_band_height(self):
-        """ペインが画面に足している高さ(余白こみ)。0 なら入っていない。"""
+        """ペインが画面に足している高さ(余白こみ・実寸)。0 なら入っていない。"""
         pane = self._pane
         if pane is None:
             return 0
-        return pane.height() + 2 * self.PANE_MARGIN_Y
+        h = pane.height() + 2 * self._pane_margins()[1]
+        return h if self._pane_band_max is None else min(h, self._pane_band_max)
 
-    def attach_pane(self, pane):
-        """ペインを画面の中へ入れる。pane は画面の子になり、絵はここが描く。"""
+    #: ペインの帯の高さの上限(実寸)。None なら無し。
+    _pane_band_max = None
+
+    def _pane_margins(self):
+        """ペインの余白(実寸)。下部パネルの UiScaler と同じ丸めで縮める。"""
+        s = self._render_scale
+        return px(self.PANE_MARGIN_X, s), px(self.PANE_MARGIN_Y, s)
+
+    def attach_pane(self, pane, max_height=None):
+        """ペインを画面の中へ入れる。pane は画面の子になり、絵はここが描く。
+
+        max_height は帯の高さの上限。75% より小さい表示では下部パネルの枠が
+        ペインより低く、はみ出す下端は枠で切れる。中へ入れても同じにする。"""
         if self._pane is pane:
             return
         self._pane = pane
+        self._pane_band_max = max_height
         if pane is not None:
             pane.setParent(self)
             pane.set_drawn_by(self.update)
@@ -5332,7 +5417,7 @@ class _GameScreenBase:
         self._apply_geometry()
 
     def detach_pane(self):
-        """ペインを画面から外す(縮小表示・全画面・別のモードのとき)。"""
+        """ペインを画面から外す(全画面・別のモード・倍率を変える間)。"""
         pane, self._pane = self._pane, None
         if pane is not None:
             pane.set_drawn_by(None)

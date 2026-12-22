@@ -977,7 +977,33 @@ class ChartPreviewWidget(QWidget):
         progress = min(1.0, elapsed / cls.HIT_ANIM_DURATION)
         return (cls.HIT_FLY_DX * progress, -cls.HIT_FLY_DY * progress)
 
+    #: ゲーム画面が1コマを描いているあいだだけ立つ印と、そのコマの現在値。
+    _frame_open = False
+    _frame_state = None
+
+    def begin_frame(self):
+        """ここから end_frame までは game_state() を1回だけ計算して使い回す。
+
+        1コマのあいだに HUD・演出・レーンが別々に 5〜10 回呼んでいて、その
+        たびに時計を読み直していた。1回にまとめると軽くなるうえ、同じコマの
+        中で時刻が食い違うことも無くなる。"""
+        self._frame_state = None
+        self._frame_open = True
+
+    def end_frame(self):
+        self._frame_open = False
+        self._frame_state = None
+
     def game_state(self):
+        """いまの (譜面時刻, コンボ数, 直近ヒット)。_read_game_state を参照。"""
+        if not self._frame_open:
+            return self._read_game_state()
+        got = self._frame_state
+        if got is None:
+            got = self._frame_state = self._read_game_state()
+        return got
+
+    def _read_game_state(self):
         """本家レイアウト(game_screen.py)がHUDを描くのに要る現在値をまとめて返す。
 
         戻り値: (譜面時刻, コンボ数, 直近ヒット or None)
@@ -4420,6 +4446,20 @@ class ChartPreviewWidget(QWidget):
             self._bar_draw_key = key
         return self._bar_draw_list
 
+    def _note_draw_times(self):
+        """_note_times を _draw_t で丸めたもの。譜面か OFFSET が変わるまで使い回す
+        (可視窓の音符ぶん、毎コマ 40〜200 回の呼び出しになっていた)。"""
+        times = self._note_times
+        key = (len(times), self._offset, self._tnde_ms)
+        if self._note_draw_src is not times or self._note_draw_key != key:
+            self._note_draw_list = [self._draw_t(t) for t in times]
+            self._note_draw_src, self._note_draw_key = times, key
+        return self._note_draw_list
+
+    _note_draw_src = None
+    _note_draw_key = None
+    _note_draw_list = ()
+
     def _speed(self, bpm: float, scroll: float = 1.0) -> float:
         b = bpm if bpm and bpm > 0 else DEFAULT_BPM
         # 等速モードでは HS(scroll)を 1.0 固定にする(表示だけ)。
@@ -4839,7 +4879,8 @@ class ChartPreviewWidget(QWidget):
         if not self._rec_passthrough:
             painter.fillRect(self.rect(), self._color("bg"))
 
-        now = self._view_time(self._current_chart_time())
+        now = (self.game_state()[0] if self._frame_open
+               else self._view_time(self._current_chart_time()))
         # f/j リード再生: 再生開始位置(reveal_t)より前の音符/連打/風船だけを
         # 隠す。開始位置以降の音符は通常どおり右から流れてくる(いきなり全部が
         # 出現しない)。到達後(reveal_cb で None化)は全表示に戻る。
@@ -5171,10 +5212,12 @@ class ChartPreviewWidget(QWidget):
         # x はここで一度だけ求め、描画側へ渡して二度計算しない。
         rb = self.NOTE_R_BIG
         st = self._play_state
+        note_times, note_speeds = self._note_times, self._note_speeds
+        note_draw = self._note_draw_times()
         for i in range(lo, hi):
-            t = self._note_times[i]
+            t = note_times[i]
             if t > now:
-                x = judge_x + (self._draw_t(t) - now) * self._note_speeds[i]
+                x = judge_x + (note_draw[i] - now) * note_speeds[i]
                 if x < -rb or x > lane_w + rb:
                     continue
                 draw_items.append((t, "note", (i, x)))
@@ -5183,7 +5226,7 @@ class ChartPreviewWidget(QWidget):
                 # 過ぎて左へ流れ去る(本家と同じ)。不可の窓を出たあとも消さ
                 # ない — 消すと「間に合わなかった」のか「叩けた」のかが
                 # 画面から分からなくなる。
-                x = judge_x + (self._draw_t(t) - now) * self._note_speeds[i]
+                x = judge_x + (note_draw[i] - now) * note_speeds[i]
                 if x < -rb:
                     continue
                 draw_items.append((t, "note", (i, x)))
@@ -5451,7 +5494,7 @@ class ChartPreviewWidget(QWidget):
             se_y = band_bottom + (footer_h - _sh) / 2.0
             _st = self._play_state
             for i in range(hi - 1, lo - 1, -1):
-                t = self._note_times[i]
+                t = note_times[i]
                 if t <= now and (_st is None or _st.hit_time(i) is not None):
                     # 叩いた(オートも)音符の文字は判定で消す。演奏モードで
                     # 叩かずに流れていく音符は、音符といっしょに文字も流す。
@@ -5463,7 +5506,7 @@ class ChartPreviewWidget(QWidget):
                     continue
                 c = self._note_chars[i]
                 big = c in NOTE_BIG
-                x = judge_x + (self._draw_t(t) - now) * self._note_speeds[i]
+                x = judge_x + (note_draw[i] - now) * note_speeds[i]
                 # 音符と同じ理由でレーンの外は描かない(上の draw_items の説明)。
                 # 文字は音符より小さいので、音符の半径ぶん見ておけば足りる。
                 if x < -rb or x > lane_w + rb:
