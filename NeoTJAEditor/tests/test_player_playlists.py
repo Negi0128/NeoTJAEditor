@@ -64,7 +64,8 @@ class UserDirsTests(unittest.TestCase):
         self.assertTrue(user_dirs.user_dir('jackets').is_dir())
         self.assertFalse((_USER / '録画').exists())
         self.assertEqual(set(user_dirs.SUBDIRS.values()),
-                         {'録画', 'YouTube', 'プレイリスト', 'ジャケット'})
+                         {'録画', 'YouTube', 'プレイリスト', 'ジャケット',
+                          '音源の控え', 'プラグイン'})
 
     def test_env_override(self):
         old = user_dirs.base_override
