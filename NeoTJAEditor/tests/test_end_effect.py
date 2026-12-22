@@ -1,4 +1,7 @@
 """曲の終わりの演出(end_effect)と、ゲーム画面からの呼び出し。"""
+import os
+import tempfile
+import time
 import types
 import unittest
 from unittest import mock
@@ -52,6 +55,61 @@ class DrawTest(unittest.TestCase):
     def test_missing_art_is_not_ready(self):
         self.assertFalse(end_effect.ready({}))
         self.assertTrue(end_effect.ready(_dummy_art()))
+
+
+class PreloadTest(unittest.TestCase):
+    """絵は曲の終わりぎわではなく、先に裏で読む(初回だけ止まるのを防ぐ)。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.skin = tmp.name
+        rels = list(end_effect.ART.values())
+        for pat, n in (end_effect.PAPER_IN, end_effect.PAPER_LOOP,
+                       end_effect.FC_FRAMES, end_effect.FAILED_FRAMES):
+            rels += [pat % i for i in range(n)]
+        for rel in rels:
+            path = os.path.join(self.skin, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            img = QImage(8, 8, QImage.Format_ARGB32)
+            img.fill(QColor(200, 150, 50, 255))
+            img.save(path)
+
+    def _wait(self):
+        end = time.time() + 10
+        while end_effect.loading(self.skin) and time.time() < end:
+            _app.processEvents()
+
+    def test_preload_reads_in_background_and_only_what_auto_needs(self):
+        end_effect.preload(self.skin)
+        self.assertIsNone(end_effect.cached(self.skin))     # 待たせない
+        self._wait()
+        art = end_effect.cached(self.skin)
+        self.assertTrue(end_effect.ready(art, "donda"))
+        self.assertIsInstance(art["gold"], QPixmap)
+        self.assertIsInstance(art["paper_in"][0], QPixmap)
+        self.assertIsInstance(art["donda_letters"][0][0][0], QPixmap)
+        self.assertNotIn("fc", art)
+        self.assertIsNone(end_effect.cached(self.skin, "fullcombo"))
+        end_effect.preload(self.skin, "play")
+        self._wait()
+        for kind in ("fullcombo", "failed"):
+            self.assertTrue(end_effect.ready(end_effect.cached(self.skin, kind), kind))
+
+    def test_load_takes_over_unfinished_preload(self):
+        end_effect.preload(self.skin)
+        art = end_effect.load_cached(self.skin)
+        self.assertTrue(end_effect.ready(art, "donda"))
+        self.assertIsInstance(art["paper_loop"][-1], QPixmap)
+        self.assertFalse(end_effect.loading(self.skin))
+        _app.processEvents()                # あとから届く finished で壊れない
+        self.assertIs(end_effect.load_cached(self.skin), art)
+
+    def test_missing_skin_is_not_remembered_by_preload(self):
+        with tempfile.TemporaryDirectory() as empty:
+            end_effect.preload(empty)
+            self.assertFalse(end_effect.loading(empty))
+            self.assertIsNone(end_effect.cached(empty))
 
 
 class _Play:

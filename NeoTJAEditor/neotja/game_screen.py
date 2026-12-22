@@ -2272,6 +2272,7 @@ class _GameScreenBase:
         self._chara = chara_mod.CharaAnimator()
         self._chara.beats_per_loop = CHARA_BEATS_PER_LOOP
         self._chara.sprites.preload()
+        end_effect.preload(settings_mod.skin_dir())
         # **曲名はここで消さない。** 曲名は譜面の情報であって素材ではない。
         # ここで空にしていたせいで、素材の読み込みが set_chart より後になる
         # 経路(NeoTJAPlayer は初回の描画で素材を読む)では曲名が消えていた。
@@ -3107,6 +3108,9 @@ class _GameScreenBase:
         # 何もしない。
         if self._chara is not None:
             self._chara.sprites.preload()
+            # 曲の終わりの演出も同じ。曲の終わりぎわに読むと、初めての1回だけ
+            # 0.6秒ほど止まっていた(利用者の報告 2026-12-23)。
+            end_effect.preload(settings_mod.skin_dir())
         self._score_timeline = ScoreTimeline(preview_data or {})
         # 魂ゲージの伸び方(おに基準)。譜面が決まればランクが決まる。
         self._gauge = gauge_mod.GaugeModel(preview_data or {})
@@ -4753,19 +4757,19 @@ class _GameScreenBase:
     def _end_effect_start(self):
         """演出が始まる譜面時刻。演出を出さない(出せない)なら None。
 
-        絵の読み込みは見ない — 読むのは演出の手前(_draw_end_effect の
-        prepare)に任せ、ここは読み済みのときだけ答える。曲の頭で重い
+        絵の読み込みは始めない — 先読み(set_chart)と _draw_end_effect に
+        任せ、ここは読み済みのときだけ答える。曲の頭で重い
         読み込みを始めないため。"""
         if not self._end_effect_on():
             return None
         end = self._song_end_time()
         if end is None:
             return None
-        art = end_effect.cached(settings_mod.skin_dir())
-        if art is None:
-            return None
         kind = self._end_effect_kind()
-        if kind is None or not end_effect.ready(art, kind):
+        if kind is None:
+            return None
+        art = end_effect.cached(settings_mod.skin_dir(), kind)
+        if art is None or not end_effect.ready(art, kind):
             return None
         return self._end_effect_time(end)
 
@@ -4778,16 +4782,21 @@ class _GameScreenBase:
         el = now - self._end_effect_time(end)
         prev, self._end_fx_prev = self._end_fx_prev, el
         if el < 0.0:
-            # 最後の打つものを過ぎたら(もう音符は流れていない)、絵の読み込みと
-            # 文字の切り分けを先に済ませておく。演出の頭で0.3秒ほど止まって
-            # 見えるのを防ぐ。
-            if now > end + 0.6 or el > -0.3:
-                end_effect.prepare(end_effect.load_cached(settings_mod.skin_dir()))
+            # 絵は譜面を開いたときに裏で読み始めている。演奏モードだけは結果
+            # しだいで別のコマも要るので、叩き始めたらそれも裏で読む。
+            skin = settings_mod.skin_dir()
+            if self.chart_preview.play_state() is not None:
+                end_effect.preload(skin, "play")
+            # 先読みがまだ・できなかったときは、最後の打つものを過ぎてから
+            # (もう音符は流れていない)読み終えておく。裏で読んでいる途中なら
+            # 待たない(待つと止まって見える)。
+            if (now > end + 0.6 or el > -0.3) and not end_effect.loading(skin):
+                end_effect.load_cached(skin, self._end_effect_kind())
             return
         kind = self._end_effect_kind()
         if kind is None:
             return
-        art = end_effect.load_cached(settings_mod.skin_dir())
+        art = end_effect.load_cached(settings_mod.skin_dir(), kind)
         if not end_effect.ready(art, kind):
             return
         # 再生中に頭をまたいだコマでだけ声を出す(シークで飛び込んだときは出さない)。

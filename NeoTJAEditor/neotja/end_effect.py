@@ -10,13 +10,15 @@
 """
 from __future__ import annotations
 
+import atexit
 import math
 import os
+import time
 from bisect import bisect_right
 
 from collections import deque
 
-from PySide6.QtCore import QPointF, QRect, QRectF
+from PySide6.QtCore import QPointF, QRect, QRectF, QThread, QTimer
 from PySide6.QtGui import QImage, QPainter, QPixmap, QRegion
 
 #: 演出の中心(レーンの横の真ん中)。BackGold.png の不透明な所 x=331..1280 の中央。
@@ -119,34 +121,177 @@ FC_LOOP_Y, FC_LOOP_H = 146, 155
 #: Loop の1段を何コマ見せるか。
 FC_LOOP_STEP = 4
 
+#: 読み込み済みの絵。(skin の場所, 組) -> dict。組は PARTS の2つ。
 _CACHE = {}
+#: 裏で読んでいる途中のもの。(skin の場所, 組) -> _Preload。
+_LOADING = {}
+#: 絵の組。"play" は叩いた結果でしか出ないコマ(合わせて約95MB)なので分ける。
+#: オートはいつもドンダフルコンボなので "base"(約30MB)だけで足りる。
+PARTS = {"base": (("paper_in", PAPER_IN), ("paper_loop", PAPER_LOOP)),
+         "play": (("fc", FC_FRAMES), ("failed", FAILED_FRAMES))}
+_KIND_PARTS = {"fullcombo": ("base", "play"), "failed": ("base", "play")}
 
 
-def load_cached(skin_dir):
-    """load() の結果を skin の場所ごとに1回だけ作る(連番120枚あまりを毎回読まない)。"""
-    key = str(skin_dir)
-    art = _CACHE.get(key)
-    if art is None:
-        art = _CACHE[key] = load(key)
+def _read(skin_dir, part, cancelled=lambda: False):
+    """組の絵を QImage で読む(どのスレッドでもよい)。読めたものだけの dict。
+
+    文字を1文字ずつに分ける下ごしらえ(約0.1秒)もここで済ませる。"""
+    art = {}
+    if part == "base":
+        for key, rel in ART.items():
+            img = QImage(os.path.join(skin_dir, rel))
+            if not img.isNull():
+                art[key] = img
+    for key, (pat, n) in PARTS[part]:
+        frames = []
+        for i in range(n):
+            if cancelled():
+                return {}
+            img = QImage(os.path.join(skin_dir, pat % i))
+            if img.isNull():
+                frames = []
+                break
+            frames.append(img)
+        if frames:
+            art[key] = frames
+    if "clear_text" in art:
+        art["clear_letters"] = split_letters(art["clear_text"], make=_as_is)
+    if "text" in art:
+        art["donda_letters"] = split_donda_letters(art["text"], art.get("text_fx"),
+                                                   make=_as_is)
     return art
 
 
-def cached(skin_dir):
+def _as_is(img):
+    return img
+
+
+def _to_pixmaps(box):
+    """box(dict / list / tuple の入れ子)の QImage を QPixmap へ置き換える。
+    1枚ごとに yield する(GUI スレッドで少しずつ進めるため)。"""
+    for k in (list(box) if isinstance(box, dict) else range(len(box))):
+        v = box[k]
+        if isinstance(v, QImage):
+            box[k] = QPixmap.fromImage(v)
+            yield
+        elif isinstance(v, (dict, list, tuple)):
+            yield from _to_pixmaps(v)
+
+
+class _Preload(QThread):
+    """1つの組を裏で読む。QPixmap は GUI スレッドでしか作れないので、復号だけ
+    裏で済ませ、置き換えは 4ms ずつ GUI スレッドで進める(chara と同じ考え)。"""
+
+    SLICE_SEC = 0.004
+
+    def __init__(self, key):
+        super().__init__()
+        self._key = key
+        self._stop = False
+        self._art = {}
+        self._steps = None
+        self.finished.connect(self._some)
+
+    def cancel(self):
+        self._stop = True
+
+    def run(self):
+        self._art = _read(*self._key, cancelled=lambda: self._stop)
+
+    def _some(self, limit=SLICE_SEC):
+        if _LOADING.get(self._key) is not self:
+            return                      # もう take() が引き取った
+        if self._steps is None:
+            self._steps = _to_pixmaps(self._art)
+        end = time.perf_counter() + limit
+        for _ in self._steps:
+            if time.perf_counter() >= end:
+                QTimer.singleShot(0, self._some)
+                return
+        self._art = _store(self._key, self._art)
+        del _LOADING[self._key]
+
+    def take(self):
+        """残りをその場で全部済ませて返す(間に合わなかったとき用)。"""
+        self.wait()
+        self._some(float("inf"))
+        return self._art
+
+
+def _store(key, art):
+    # 何も読めなかったときは覚えない。素材がまだ用意できていないうちの先読み
+    # で空を覚えると、あとで素材が入っても演出が出なくなる。
+    if art:
+        _CACHE[key] = art
+    return art
+
+
+def preload(skin_dir, part="base"):
+    """裏で読み始める。読み込み済み・読んでいる途中なら何もしない。"""
+    key = (str(skin_dir), part)
+    if key in _CACHE or key in _LOADING:
+        return
+    if not os.path.isfile(os.path.join(key[0], ART["gold"])):
+        return                          # 素材が無い
+    w = _LOADING[key] = _Preload(key)
+    w.start(QThread.LowPriority)
+
+
+def loading(skin_dir):
+    """裏で読んでいる途中のものがあるか。"""
+    return any(k[0] == str(skin_dir) for k in _LOADING)
+
+
+def _part(key):
+    art = _CACHE.get(key)
+    if art is None:
+        w = _LOADING.get(key)
+        if w is not None:
+            return w.take()
+        art = _read(*key)
+        for _ in _to_pixmaps(art):
+            pass
+        # ここは描く直前に呼ばれる。素材が無いなら毎コマ探し直さない。
+        _CACHE[key] = art
+    return art
+
+
+def _join(parts):
+    if len(parts) == 1:
+        return parts[0]
+    out = {}
+    for part in parts:
+        out.update(part)
+    return out
+
+
+def load_cached(skin_dir, kind="donda"):
+    """kind の演出に要る絵。まだなら、その場で読み終えてから返す。"""
+    return _join([_part((str(skin_dir), p)) for p in _KIND_PARTS.get(kind, ("base",))])
+
+
+def cached(skin_dir, kind="donda"):
     """読み込み済みなら load_cached と同じもの、まだなら None(読みに行かない)。"""
-    return _CACHE.get(str(skin_dir))
+    parts = [_CACHE.get((str(skin_dir), p)) for p in _KIND_PARTS.get(kind, ("base",))]
+    return None if None in parts else _join(parts)
+
+
+def _stop_all():
+    """終了処理の前に、走っている先読みを止めて合流させる。"""
+    for w in list(_LOADING.values()):
+        try:
+            w.cancel()
+            w.wait(3000)
+        except RuntimeError:
+            pass
+    _LOADING.clear()
+
+
+atexit.register(_stop_all)
 
 
 _NEEDS = {"donda": ("gold", "bachi", "text"), "fullcombo": ("fc",),
           "clear": ("clear_chara", "clear_text"), "failed": ("failed",)}
-
-
-def prepare(art):
-    """重い下ごしらえ(文字を1文字ずつに分ける。約0.15秒)を先に済ませる。
-    演出の頭で引っかからないよう、ゲーム画面が手すきのうちに呼ぶ。"""
-    if "clear_text" in art and "clear_letters" not in art:
-        art["clear_letters"] = split_letters(art["clear_text"])
-    if "text" in art and "donda_letters" not in art:
-        art["donda_letters"] = split_donda_letters(art["text"], art.get("text_fx"))
 
 
 def ready(art, kind="donda"):
@@ -233,29 +378,6 @@ def draw_fullcombo(p, art, el):
                          QRectF(0, row * FC_LOOP_H, 950, FC_LOOP_H))
     finally:
         p.restore()
-
-
-def load(skin_dir):
-    """素材を読む。読めたものだけの dict(何も無ければ空)。"""
-    art = {}
-    for key, rel in ART.items():
-        path = os.path.join(skin_dir, rel)
-        if os.path.isfile(path):
-            pm = QPixmap(path)
-            if not pm.isNull():
-                art[key] = pm
-    for key, (pat, n) in (("paper_in", PAPER_IN), ("paper_loop", PAPER_LOOP),
-                          ("fc", FC_FRAMES), ("failed", FAILED_FRAMES)):
-        frames = []
-        for i in range(n):
-            pm = QPixmap(os.path.join(skin_dir, pat % i))
-            if pm.isNull():
-                frames = []
-                break
-            frames.append(pm)
-        if frames:
-            art[key] = frames
-    return art
 
 
 def _paper(p, art, f):
@@ -455,10 +577,11 @@ def letter_labels(top, fill, cuts, split_at=(), erode=0, pins=()):
     return _grow_labels(lab, top[:, :, 3] > 0)
 
 
-def cut_letters(lab, layers):
+def cut_letters(lab, layers, make=QPixmap.fromImage):
     """lab で layers(同じ大きさの (h, w, 4) の並び)を1文字ずつに切る。
 
-    返り値は文字ごとの ([各 layer の QPixmap], 足元の中心 x, 足元 y)。"""
+    返り値は文字ごとの ([各 layer の絵], 足元の中心 x, 足元 y)。
+    make は QImage を絵に直す関数(裏のスレッドでは QPixmap を作れない)。"""
     import numpy as np
     out = []
     for k in range(int(lab.max()) + 1 if lab.size else 0):
@@ -470,18 +593,22 @@ def cut_letters(lab, layers):
         for arr in layers:
             one = np.zeros_like(arr)
             one[mask] = arr[mask]
-            pms.append(QPixmap.fromImage(_qimage_from(one)))
+            pms.append(make(_qimage_from(one)))
         out.append((pms, (int(xs.min()) + int(xs.max()) + 1) / 2.0, int(ys.max()) + 1.0))
     return out
 
 
-def split_letters(pm):
+def _image(pic):
+    return pic if isinstance(pic, QImage) else pic.toImage()
+
+
+def split_letters(pm, make=QPixmap.fromImage):
     """Clear_Text_End.png(上段が文字、下段が白)を1文字ずつの絵に分ける。
 
     文字どうしは縁取りでつながっていて縦にまっすぐは切れない(クの払いが
     リの下へ入り込む)ので、橙の塗りのかたまりで文字を決める(letter_labels)。
     返り値は文字ごとの (上段の絵, 下段の白の絵, 足元の中心 x, 足元 y)。"""
-    whole = _qimage_rgba(pm.toImage())
+    whole = _qimage_rgba(_image(pm))
     w, h = min(whole.shape[1], CLEAR_W), min(whole.shape[0] // 2, CLEAR_H)
     if w <= 0 or h <= 0:
         return []
@@ -489,8 +616,8 @@ def split_letters(pm):
     b, r, a = (top[:, :, i].astype(int) for i in (0, 2, 3))
     fill = (a > 200) & (r > 170) & (b < 140) & (r - b > 80)
     lab = letter_labels(top, fill, _LETTER_CUTS)
-    return [(pms[0], pms[1], cx, bottom)
-            for pms, cx, bottom in cut_letters(lab, [top, white])]
+    return [[pms[0], pms[1], cx, bottom]
+            for pms, cx, bottom in cut_letters(lab, [top, white], make)]
 
 
 #: 「ドンダフルコンボ!!」(Donda_Text.png 655x150)を10文字に分ける決め事。
@@ -509,14 +636,14 @@ _DONDA_PINS = ((60, 20, 90, 56, 1, 0), (200, 20, 232, 64, 3, 2),
                (190, 55, 215, 85, 3, 2), (410, 24, 438, 56, 5, 6))
 
 
-def split_donda_letters(text_pm, fx_pm=None):
+def split_donda_letters(text_pm, fx_pm=None, make=QPixmap.fromImage):
     """Donda_Text(と同じ形の白い Donda_Text_Effect)を1文字ずつに分ける。
     返り値は文字ごとの ([文字の絵, 白の絵], 足元の中心 x, 足元 y)。"""
     import numpy as np
-    top = _qimage_rgba(text_pm.toImage())
+    top = _qimage_rgba(_image(text_pm))
     layers = [top]
     if fx_pm is not None:
-        fx = _qimage_rgba(fx_pm.toImage())
+        fx = _qimage_rgba(_image(fx_pm))
         if fx.shape == top.shape:
             layers.append(fx)
     b, g, r, a = (top[:, :, i].astype(int) for i in range(4))
@@ -528,7 +655,7 @@ def split_donda_letters(text_pm, fx_pm=None):
     # 白い版は文字より少し太い。はみ出したぶんも近い文字へ配る。
     if len(layers) > 1:
         lab = _grow_labels(lab, layers[1][:, :, 3] > 0)
-    return cut_letters(lab, layers)
+    return cut_letters(lab, layers, make)
 
 
 def _grow_labels(lab, visible):

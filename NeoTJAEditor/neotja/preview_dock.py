@@ -2,6 +2,7 @@ import logging
 import math
 import os
 import re
+import threading
 import time as _time
 from neotja.measure_value import fmt_meter
 
@@ -2616,21 +2617,49 @@ class PreviewDock(QDockWidget):
         if core is None:
             return
         from neotja import end_effect
-        rel = end_effect.SOUND.get(kind)
-        if not rel:
+        if kind not in end_effect.SOUND:
             return
-        slot = "end_" + kind
+        if self._load_end_sound(audio, kind):
+            core.post(("ui_now", "end_" + kind))
+
+    def _load_end_sound(self, audio, kind):
+        """声をミキサーに積む(1回だけ)。鳴らせるなら True。裏のスレッドからも呼ぶ。"""
+        from neotja import end_effect
+        from neotja import settings as _settings
+        from neotja.mixer_engine import _load_sfx_or_none
         loaded = self.__dict__.setdefault("_end_sound_loaded", {})
+        slot = "end_" + kind
         if slot not in loaded:
-            from neotja import settings as _settings
-            from neotja.mixer_engine import _load_sfx_or_none
-            path = os.path.join(str(_settings.skin_dir()), rel)
+            path = os.path.join(str(_settings.skin_dir()), end_effect.SOUND[kind])
             pcm = _load_sfx_or_none(path, audio.device_sr) if os.path.exists(path) else None
-            loaded[slot] = pcm is not None
             if pcm is not None:
-                core.post(("sfx", slot, pcm))
-        if loaded[slot]:
-            core.post(("ui_now", slot))
+                audio.core.post(("sfx", slot, pcm))
+            loaded[slot] = pcm is not None      # 積んでから印を付ける
+        return loaded[slot]
+
+    def _preload_end_sounds(self):
+        """声を裏で先に読む(演出の頭で読むと 50ms ほど止まる)。1回だけ。"""
+        audio = getattr(self, "audio", None)
+        if (getattr(self, "_end_sound_preloaded", False)
+                or getattr(audio, "core", None) is None
+                or not self.config_data.get("clear_voice_enabled", True)):
+            return
+        from neotja import end_effect
+        from neotja import settings as _settings
+        base = str(_settings.skin_dir())
+        kinds = [k for k, rel in end_effect.SOUND.items()
+                 if os.path.exists(os.path.join(base, rel))]
+        if not kinds:
+            return          # 素材がまだ無い。次に譜面を開いたときにまた見る
+        self._end_sound_preloaded = True
+
+        def work():
+            for kind in kinds:
+                try:
+                    self._load_end_sound(audio, kind)
+                except Exception:  # noqa: BLE001
+                    _log.warning("演出の声を先読みできなかった", exc_info=True)
+        threading.Thread(target=work, daemon=True).start()
 
     def _update_pane_host(self):
         """ペインを画面の中へ入れるか、下部パネルへ戻すかを決め直す。
@@ -5113,6 +5142,7 @@ class PreviewDock(QDockWidget):
             self._set_lane_course_label(preview_data.get("course_label"),
                                         preview_data.get("course_color"))
             self.game_screen.set_chart(preview_data, preview_data.get("course_key"))
+            self._preload_end_sounds()
             self.info_bar.set_branch_info(preview_data.get("branch_level"), preview_data.get("has_branches"))
             if self.command_panel is not None:
                 self.command_panel.set_branch(preview_data.get("branch_level"),
@@ -6083,6 +6113,7 @@ class PreviewDock(QDockWidget):
         self._apply_hit_schedule(self._grid_offset())
         self.chart_preview.set_preview_data(data)
         self.game_screen.set_chart(data, data.get("course_key"))
+        self._preload_end_sounds()
 
     def set_preview_data(self, data, course_stats=None):
         data = data or {}
@@ -6122,6 +6153,7 @@ class PreviewDock(QDockWidget):
         self.info_bar.set_course_info(data.get("course_label"), data.get("course_color"), data.get("level"))
         self._set_lane_course_label(data.get("course_label"), data.get("course_color"))
         self.game_screen.set_chart(data, data.get("course_key"))
+        self._preload_end_sounds()
         self.info_bar.set_branch_info(data.get("branch_level"), data.get("has_branches"))
         if self.command_panel is not None:
             self.command_panel.set_branch(data.get("branch_level"),
