@@ -5227,6 +5227,8 @@ class MainWindow(QMainWindow):
         cs.notice.connect(lambda s: self.statusBar().showMessage(s, 6000))
         cs.stateChanged.connect(self._collab_update_title)
         cs.stateChanged.connect(self._collab_paint_peers)
+        self.editor.peerClicked.connect(self.collab_toggle_follow)
+        self.preview_dock.chart_edit.peerClicked.connect(self.collab_toggle_follow)
         cs.stateChanged.connect(self._collab_here_keepalive)
         self.editor.document().contentsChange.connect(self._collab_on_change)
         self._collab = cs
@@ -5728,7 +5730,9 @@ class MainWindow(QMainWindow):
         try:
             ce = self.preview_dock.chart_edit
             if ce is not None:
-                ct = float(ce.cursor_time())
+                # 助走(曲の前の無音)は窓ごとの都合なので、抜いて送る。入れた
+                # まま送ると、受け取る側がもう一度足して 3 秒ずれる。
+                ct = float(ce.cursor_time()) - self.preview_dock.lead_seconds()
         except Exception:  # noqa: BLE001
             ct = None
         pos = self.editor.textCursor().position()
@@ -5764,15 +5768,29 @@ class MainWindow(QMainWindow):
             t.stop()
             self._collab_here_last = None
 
-    def _collab_take_presence(self, who, _pos, chart_t):
+    def _collab_take_presence(self, who, pos, chart_t):
         """相手の居場所が届いた。作譜ペインと文字エディタの両方へ出す。"""
         if not who:
             return
         self._collab_paint_peers()
         # 「視点を追従」にしている相手なら、自分が止まっている間だけ付いていく。
-        if (who == self.collab_follow_who and chart_t >= 0.0
+        if (who == self.collab_follow_who and chart_t > -1.0e8
                 and not self.preview_dock.audio.is_playing()):
-            self.preview_dock.seek_to_seconds(max(0.0, float(chart_t)), play=False)
+            self.preview_dock.seek_to_seconds(float(chart_t), play=False)
+        if who == self.collab_follow_who:
+            self._collab_show_line(pos)
+
+    def _collab_show_line(self, pos):
+        """文字エディタを、その位置の行が見える所まで送る(カーソルは動かさない)。"""
+        ed = self.editor
+        c = QTextCursor(ed.document())
+        c.setPosition(max(0, min(int(pos), ed.document().characterCount() - 1)))
+        r = ed.cursorRect(c)
+        h = ed.viewport().height()
+        if r.top() < 0 or r.bottom() > h:
+            bar = ed.verticalScrollBar()
+            rows = h // max(1, r.height())
+            bar.setValue(c.blockNumber() - rows // 2)
 
     def _collab_paint_peers(self):
         """覚えている居場所を、画面へ置き直す。"""
@@ -5785,15 +5803,19 @@ class MainWindow(QMainWindow):
             return
         if cs is None or not cs.is_on():
             ce.set_peer_marks(())
+            self.editor.set_peer_marks(())
             self._collab_paint_editor_peers({})
             return
+        if self.collab_follow_who and self.collab_follow_who not in cs.people():
+            self.collab_follow_who = ""         # 追っていた人が抜けた
         here = cs.peers_here()
         marks = []
         for who, (_pos, ct, _when) in sorted(here.items()):
             if ct is None:
                 continue
-            marks.append((who, ct, self._collab_peer_color(who)))
-        ce.set_peer_marks(marks)
+            marks.append((who, ct + self.preview_dock.lead_seconds(),
+                          self._collab_peer_color(who)))
+        ce.set_peer_marks(marks, self.collab_follow_who)
         self._collab_paint_editor_peers(here)
 
     def _collab_paint_editor_peers(self, here):
@@ -5803,6 +5825,7 @@ class MainWindow(QMainWindow):
         from PySide6.QtWidgets import QTextEdit
         from PySide6.QtGui import QColor, QTextFormat
         sels = []
+        tags = []
         doc = self.editor.document()
         last = doc.characterCount() - 1
         for who, (pos, _ct, _when) in sorted((here or {}).items()):
@@ -5816,7 +5839,9 @@ class MainWindow(QMainWindow):
             # 行ぜんたいに敷く(文字1つぶんだけ塗っても見えない)。
             sel.format.setProperty(QTextFormat.FullWidthSelection, True)
             sels.append(sel)
+            tags.append((who, c, self._collab_peer_color(who)))
         self.editor.setExtraSelections(sels)
+        self.editor.set_peer_marks(tags, self.collab_follow_who)
 
     # ---- 本文の出し入れ ----
     #: 許可の無い書き換えを元へ戻すのを待っているか。
@@ -6317,7 +6342,8 @@ class MainWindow(QMainWindow):
                 or time.monotonic() < self._collab_play_quiet):
             return
         try:
-            at = self.preview_dock.audio.position() / 1000.0
+            at = (self.preview_dock.audio.position() / 1000.0
+                  - self.preview_dock.lead_seconds())
         except Exception:  # noqa: BLE001
             at = 0.0
         cs.send_play(at, bool(playing))
@@ -6329,7 +6355,7 @@ class MainWindow(QMainWindow):
         pd = self.preview_dock
         self._collab_play_applying = True
         try:
-            pd.seek_to_seconds(max(0.0, float(seconds)), play=False)
+            pd.seek_to_seconds(float(seconds), play=False)
             # いまの状態と見比べずに、言われたとおり鳴らす/止める(押した直後の
             # is_playing() はまだ嘘をつくため。2026-10-17 の試験で取りこぼした)。
             if playing:
@@ -6346,12 +6372,23 @@ class MainWindow(QMainWindow):
         """視点追従を始める/やめる(空)。始めたらまずその人の所へ飛ぶ。"""
         self.collab_follow_who = who or ""
         cs = self._collab
+        self._collab_paint_peers()
+        lob = getattr(self, "_collab_lobby", None)
+        if lob is not None:
+            lob.refresh()
         if not who or cs is None:
             return
         self.collab_jump_to(who)
         at, on, when = cs.plays.get(who, (0.0, False, 0.0))
         if on:                          # もう再生している。経ったぶんだけ先から
             self._collab_take_play(who, at + time.monotonic() - when, True)
+
+    def collab_toggle_follow(self, who):
+        """相手の名札を押した。もう追っている相手ならやめる。"""
+        off = who == self.collab_follow_who
+        self.collab_follow("" if off else who)
+        self.statusBar().showMessage(
+            "視点追従をやめました" if off else "%s に視点追従しています" % who, 4000)
 
     def collab_jump_to(self, who):
         """その人の居る所へ飛ぶ(1回だけ)。"""
@@ -6364,7 +6401,7 @@ class MainWindow(QMainWindow):
             return
         pos, ct, _when = got
         if ct is not None:
-            self.preview_dock.seek_to_seconds(max(0.0, float(ct)), play=False)
+            self.preview_dock.seek_to_seconds(float(ct), play=False)
         try:
             from neotja.text_pos import to_qt
             text = self.editor.toPlainText()

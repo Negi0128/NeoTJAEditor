@@ -246,6 +246,8 @@ class _GridPicker(QFrame):
 
 class ChartEditWaveform(WaveformWidget):
     """作譜モードの波形。グリッド + カーソル + キー入力。"""
+    #: 合作: 相手の名札が押された(名前)。
+    peerClicked = Signal(str)
 
     # (小節番号, スロット番号, 分割数, 音符文字) を上へ投げる。
     noteEdited = Signal(int, int, int, str)
@@ -1741,6 +1743,12 @@ class ChartEditWaveform(WaveformWidget):
         こちらの帯は1行しか無いので、時間の範囲だけを選ぶ)。
 
         左の行名の列(x < LANE_X0)は時間軸の外なので、何も起きない。"""
+        if event.button() == Qt.LeftButton and self._peer_tags:
+            who = self.peer_tag_at(event.position().toPoint())
+            if who:                     # 合作: 名札を押す = 視点追従
+                self.peerClicked.emit(who)
+                event.accept()
+                return
         if self._read_only:
             self._read_only_press(event)
             return
@@ -1903,6 +1911,9 @@ class ChartEditWaveform(WaveformWidget):
         # オブジェクトの上ではカーソルの形を変える(つかめることが分かる)。
         if not (event.buttons() & (Qt.LeftButton | Qt.RightButton)):
             hx, hy = event.position().x(), event.position().y()
+            if self._peer_tags and self.peer_tag_at(event.position().toPoint()):
+                self.setCursor(Qt.PointingHandCursor)
+                return
             hit = self._object_at(hx, hy)
             grab = ((hit is not None and (hit[0] == "cmd" or hit in self._sel))
                     or self.near_playhead(hx, hy) or self._lyric_handle_at(hx, hy))
@@ -4829,14 +4840,27 @@ class ChartEditWaveform(WaveformWidget):
     # ------------------------------------------------------------------
     #: [(名前, 譜面時刻, 色)]。合作していなければ空。
     _peer_marks = ()
+    #: 視点追従している相手(名札に白い縁が付く)。
+    _peer_followed = ""
+    #: 最後に描いた名札 [(名前, 四角)]。押した所と見比べる。
+    _peer_tags = ()
 
-    def set_peer_marks(self, marks):
+    def set_peer_marks(self, marks, followed=""):
         """相手のカーソルを置き直す。中身が同じなら塗り直さない。"""
         marks = tuple(marks or ())
-        if marks == self._peer_marks:
+        if marks == self._peer_marks and followed == self._peer_followed:
             return
-        self._peer_marks = marks
+        self._peer_marks, self._peer_followed = marks, followed
+        if not marks:
+            self._peer_tags = ()
         self.update()
+
+    def peer_tag_at(self, point):
+        """その点にある相手の名札の名前(無ければ "")。"""
+        for name, rect in self._peer_tags:
+            if rect.contains(point):
+                return name
+        return ""
 
     def _draw_peer_marks(self, p, h):
         if not self._peer_marks:
@@ -4845,6 +4869,7 @@ class ChartEditWaveform(WaveformWidget):
         f.setPointSizeF(max(7.0, f.pointSizeF() - 1.0))
         p.setFont(f)
         fm = p.fontMetrics()
+        tags = []
         for name, t, color in self._peer_marks:
             x = self._sec_to_x(float(t))
             col = QColor(color)
@@ -4861,10 +4886,18 @@ class ChartEditWaveform(WaveformWidget):
             lx = x + 3
             if lx + tw > right:
                 lx = x - 3 - tw
-            ly = self.RULER_H + 2
-            p.fillRect(lx, ly, tw, th, col)
+            box = QRect(int(lx), self.RULER_H + 2, tw, th)
+            # 近くに何人も居るときは、名札を下へずらして重ねない。
+            while any(box.intersects(r) for _n, r in tags):
+                box.translate(0, th + 1)
+            tags.append((label, box))
+            p.fillRect(box, col)
+            if label == self._peer_followed:
+                p.setPen(QPen(QColor("#ffffff"), 2))
+                p.drawRect(box)
             p.setPen(QColor("#10141d"))
-            p.drawText(lx + 4, ly + fm.ascent() + 1, label)
+            p.drawText(box.x() + 4, box.y() + fm.ascent() + 1, label)
+        self._peer_tags = tuple(tags)
 
     def _draw_offset_mode(self, p, w, h):
         """OFFSET調整中の見た目。音声波形ペインと同じ「強調色の枠 + 読み値」。

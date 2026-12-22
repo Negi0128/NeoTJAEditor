@@ -210,7 +210,6 @@ class CollabLobby(QWidget):
 
     def follow(self, who):
         self._mw.collab_follow(who)
-        self.refresh()
 
     def allow(self, who, on):
         cs = getattr(self._mw, "_collab", None)

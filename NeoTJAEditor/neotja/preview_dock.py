@@ -5832,6 +5832,10 @@ class PreviewDock(QDockWidget):
             self._issuing_seek = False
         self._on_position_changed(ms, manual=True)
 
+    def lead_seconds(self):
+        """音の頭に足している無音(助走)の秒数。"""
+        return self._lead_sec
+
     def _audio_ms(self, seconds):
         """譜面の時刻(秒) → 音の位置(ms)。無音の助走ぶんだけ後ろへずらす。"""
         return max(0, int((float(seconds) + self._lead_sec) * 1000))

@@ -86,6 +86,52 @@ class FreeEditTest(unittest.TestCase):
         self.assertTrue(guest.fld_title.isEnabled())
         self.assertFalse(guest._collab_revert)
 
+    def _check_click_follow(self, host, guest):
+        """名札を押すと視点追従、もう一度でやめる(利用者の指定 2026-12-24)。"""
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        ed = guest.editor
+        c = host.editor.textCursor()
+        c.setPosition(host.editor.toPlainText().index("3000,"))
+        host.editor.setTextCursor(c)
+        self.assertTrue(_wait(lambda: ed.peer_tags() and ed.peer_tags()[0][0] == "ホスト"
+                              and ed._peer_marks[0][1].block().text() == "3000,"))
+        mine = ed.textCursor().position()
+        with mock.patch.object(guest, "collab_jump_to"):
+            QTest.mouseClick(ed.viewport(), Qt.LeftButton,
+                             pos=ed.peer_tags()[0][1].center())
+            self.assertEqual(guest.collab_follow_who, "ホスト")
+            self.assertEqual(ed._peer_followed, "ホスト")
+            self.assertEqual(ed.textCursor().position(), mine)
+            QTest.mouseClick(ed.viewport(), Qt.LeftButton,
+                             pos=ed.peer_tags()[0][1].center())
+            self.assertEqual(guest.collab_follow_who, "")
+            # 作譜ペインの名札でも同じ。
+            ce = guest.preview_dock.chart_edit
+            ce.resize(900, 300)
+            ce.set_peer_marks([("ホスト", ce.view_start + 0.2, "#7aa2f7"),
+                               ("たろう", ce.view_start + 0.2, "#9ece6a")])
+            ce.grab()
+            tags = dict(ce._peer_tags)
+            self.assertFalse(tags["ホスト"].intersects(tags["たろう"]))
+            before = ce.cursor_time()
+            QTest.mouseClick(ce, Qt.LeftButton, pos=tags["ホスト"].center())
+            self.assertEqual(guest.collab_follow_who, "ホスト")
+            self.assertEqual(ce.cursor_time(), before)
+            ce.set_peer_marks(())
+        # 追っている人と同じ時刻に立つ(助走の3秒を二重に足していた)。
+        guest.collab_follow("")
+        guest.collab_follow("ホスト")
+        for sec in (0.5, 2.5):
+            host.preview_dock.chart_edit.cursorMoved.emit(0.0)
+            host.preview_dock.seek_to_seconds(sec, play=False)
+            host._collab_send_here()
+            theirs = host.preview_dock.chart_edit.cursor_time
+            self.assertTrue(_wait(
+                lambda: abs(guest.preview_dock.chart_edit.cursor_time() - theirs()) < .02),
+                (theirs(), guest.preview_dock.chart_edit.cursor_time()))
+        guest.collab_follow("")
+
     @real_qt_test
     def test_two_windows_write_at_once_and_lock(self):
         from neotja import collab
@@ -144,6 +190,8 @@ class FreeEditTest(unittest.TestCase):
                 guest._undo_here(True)           # やり直し
                 self.assertTrue(_wait(lambda: "// mine" in host.editor.toPlainText()
                                       and guest.editor.toPlainText() == host.editor.toPlainText()))
+
+                self._check_click_follow(host, guest)
 
                 # --- 再生を同期: ゲストがホストに合わせる ---
                 got = []

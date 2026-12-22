@@ -196,6 +196,11 @@ def parse_code(code: str):
     return "ws://" + s, s
 
 
+#: presenceReceived で「譜面時刻なし」を表す値。OFFSET が正の譜面では頭が
+#: 0 秒より前になるので、-1 は使えない。
+NO_TIME = -1.0e9
+
+
 class CollabSession(QObject):
     """合作の1回ぶん。ホストでもゲストでも、これ1つを使う。
 
@@ -1235,7 +1240,7 @@ class CollabSession(QObject):
                                    time.monotonic())
                 self.presenceReceived.emit(
                     who, int(msg.get("pos") or 0),
-                    -1.0 if ct is None else float(ct))
+                    NO_TIME if ct is None else float(ct))
             if self.role == "host":
                 self._send(msg, skip=sock)   # ほかのゲストへも配る
             return
