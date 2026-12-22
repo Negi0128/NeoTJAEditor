@@ -86,6 +86,34 @@ class FreeEditTest(unittest.TestCase):
         self.assertTrue(guest.fld_title.isEnabled())
         self.assertFalse(guest._collab_revert)
 
+    def _check_steady_typing(self, host, guest):
+        """相手が 0.6 秒より短い間隔で書き続けても、音符が画面に出る。"""
+        from PySide6.QtGui import QTextCursor
+
+        def drawn():
+            d = host.preview_dock._last_preview_data or {}
+            return len(d.get("notes") or ())
+        before, seen = drawn(), []
+        lines = host.editor.toPlainText()
+        end = time.monotonic() + 2.0
+        i = 0
+        while time.monotonic() < end:
+            c = guest.editor.textCursor()
+            at = guest.editor.toPlainText().rindex(",")
+            c.setPosition(at)
+            c.insertText("1")
+            i += 1
+            t = time.monotonic() + 0.1
+            _wait(lambda: time.monotonic() > t, 1)
+            seen.append(drawn())
+        self.assertGreater(seen[-1], before, "書き続けている間も出る")
+        c = guest.editor.textCursor()
+        at = guest.editor.toPlainText().rindex(",")
+        c.setPosition(at - i)
+        c.setPosition(at, QTextCursor.KeepAnchor)
+        c.removeSelectedText()
+        self.assertTrue(_wait(lambda: host.editor.toPlainText() == lines))
+
     def _check_click_follow(self, host, guest):
         """名札を押すと視点追従、もう一度でやめる(利用者の指定 2026-12-24)。"""
         from PySide6.QtCore import Qt
@@ -186,6 +214,7 @@ class FreeEditTest(unittest.TestCase):
                 self.assertTrue(_wait(lambda: "// mine" in host.editor.toPlainText()
                                       and guest.editor.toPlainText() == host.editor.toPlainText()))
 
+                self._check_steady_typing(host, guest)
                 self._check_click_follow(host, guest)
 
                 # --- 再生を同期: ゲストがホストに合わせる ---

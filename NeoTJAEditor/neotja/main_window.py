@@ -2583,6 +2583,38 @@ class MainWindow(QMainWindow):
         # プレビュー結果も同じ理由で捨てる。
         self._pending_preview = None
         self._cancel_analysis()
+        self._collab_note_stale()
+
+    #: 合作中、画面が本文より古くなった時刻(追い付いていれば None)と、
+    #: 追い付くのにかかった秒数。
+    _collab_stale_since = None
+    _collab_catch_cost = 0.0
+    #: 誰かが書き続けているあいだ、画面が古いままでいてよい秒数。
+    COLLAB_STALE_SEC = 0.4
+
+    def _collab_note_stale(self):
+        """合作: 誰かが書き続けていても、書いたものが画面に出るようにする。
+
+        解析は「0.6 秒静まったら」なので、人の書き込みが途切れないと
+        いつまでも走らず、音符が出なかった(実測 2026-12-23)。間合いは
+        かかった時間の10倍まで広げ、重い譜面でも手が止まらないようにする。"""
+        cs = self._collab
+        if cs is None or not cs.is_on() or not cs.started:
+            self._collab_stale_since = None
+            return
+        now = time.monotonic()
+        if self._collab_stale_since is None:
+            self._collab_stale_since = now
+        elif (now - self._collab_stale_since
+                >= max(self.COLLAB_STALE_SEC, 10.0 * self._collab_catch_cost)):
+            self._collab_stale_since = now      # 走るまでに重ねて頼まない
+            QTimer.singleShot(0, self._collab_catch_up)
+
+    def _collab_catch_up(self):
+        t0 = time.perf_counter()
+        self._force_update()
+        self._collab_catch_cost = time.perf_counter() - t0
+        self._collab_stale_since = None
 
     # ------------------------------------------------------------------
     # タイトル / 最近使ったファイル / ウィンドウ状態 (クイックウィン群)
@@ -2870,6 +2902,7 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage(f"解析中にエラーが発生しました: {err}", 8000)
             return
         self._last_heavy_error = None
+        self._collab_stale_since = None
 
         try:
             self._apply_analysis_result(result)
