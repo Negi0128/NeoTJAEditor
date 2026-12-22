@@ -1950,10 +1950,12 @@ class ChartPreviewWidget(QWidget):
                                    int(self._se_text_top(fy, size)), st)
             return
         # 頭と尾はそれぞれ連打の頭・尾の音符に中心をそろえる(帯の丸と同じ)。
-        head_l = x0 - head.width() / 2.0
-        head_r = head_l + head.width()
-        tail_r = x1 + tail.width() / 2.0
-        tail_l = tail_r - tail.width()
+        # 絵の中の位置は実画素、置く場所は論理座標なので d で割る。
+        d = head.devicePixelRatio()
+        head_l = x0 - head.width() / d / 2.0
+        head_r = head_l + head.width() / d
+        tail_r = x1 + tail.width() / d / 2.0
+        tail_l = tail_r - tail.width() / d
         # 尾の素材「っ‼」には**先頭に「ー」が付いている**(ラベルは "っ!!" だが
         # 絵は「ーっ‼」)。そのまま置くと、引き伸ばした線の先にもう一本、
         # 太さも高さも違う短い「ー」がぶら下がって見える。先頭の「ー」ぶんは
@@ -1965,7 +1967,7 @@ class ChartPreviewWidget(QWidget):
         tail_y = self._se_draw_y(self.SE_ROLL_TAIL, False, footer_h, se_y,
                                  align_label="れんだ")
         cut = self._roll_tail_dash(tail, mid)
-        draw_l = tail_l + cut
+        draw_l = tail_l + cut / d
         if draw_l < head_r:
             # 区間が短くて「ー」を挟む余地が無い。頭だけ出す(尾を重ねると
             # 字が潰れて読めなくなるため)。
@@ -1978,7 +1980,7 @@ class ChartPreviewWidget(QWidget):
         # 上下の縁はそのままに、どれだけ長くても1本に繋がる。
         mid_col = QRectF(max(0.0, mid.width() / 2.0 - 1.0), 0,
                          min(2.0, float(mid.width())), mid.height())
-        painter.drawPixmap(QRectF(head_r, mid_y, draw_l - head_r, mid.height()),
+        painter.drawPixmap(QRectF(head_r, mid_y, draw_l - head_r, mid.height() / d),
                            mid, mid_col)
         painter.drawPixmap(QPointF(draw_l, tail_y), tail,
                            QRectF(cut, 0, tail.width() - cut, tail.height()))
@@ -4070,7 +4072,11 @@ class ChartPreviewWidget(QWidget):
         倍率は footer_h * SE_SPRITE_SCALE で固定なので、毎フレーム変倍する
         必要はない。帯の高さが変わる set_lane_geometry / set_se_text_enabled で
         キャッシュを捨てる。"""
-        key = (label, bool(big), int(footer_h))
+        # 録画(1080p)では、その大きさへ素材から一度で合わせる。等倍へ縮めた
+        # ものを引き伸ばすと甘くなる。論理サイズは width() ではなく
+        # deviceIndependentSize() で見ること。
+        dpr = max(1.0, self._dpr)
+        key = (label, bool(big), int(footer_h), round(dpr, 4))
         pm = self._se_scaled_cache.get(key)
         if pm is None:
             spr = self._se_sprite_for(label, big)
@@ -4080,8 +4086,10 @@ class ChartPreviewWidget(QWidget):
             k = self._se_scale_k(footer_h)
             sw = spr.width() * k
             sh = spr.height() * k
-            pm = spr.scaled(max(1, int(round(sw))), max(1, int(round(sh))),
+            pm = spr.scaled(max(1, int(round(sw * dpr))),
+                            max(1, int(round(sh * dpr))),
                             Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+            pm.setDevicePixelRatio(dpr)
             self._se_scaled_cache[key] = pm
         return pm
 
@@ -4339,7 +4347,7 @@ class ChartPreviewWidget(QWidget):
         cache = self._bar_num_cache
         if cache is None:
             cache = self._bar_num_cache = {}
-        dpr = max(1.0, float(self.devicePixelRatioF()))
+        dpr = max(1.0, self._dpr)      # 描き先の倍率。録画では窓の値と違う
         key = (text, round(dpr, 3), color.rgba())
         got = cache.get(key)
         if got is None:
@@ -5469,7 +5477,7 @@ class ChartPreviewWidget(QWidget):
                     # 文字がカクつき、元の見た目と変わってしまう。拡大縮小だけを
                     # 事前に済ませ、貼る位置の滑らかさは元のままにする。
                     painter.drawPixmap(
-                        QPointF(x - spr.width() / 2.0,
+                        QPointF(x - spr.deviceIndependentSize().width() / 2.0,
                                 self._se_draw_y(label, big, footer_h, se_y)), spr)
                     continue
                 size = self.SE_FONT_SIZE_BIG if big else self.SE_FONT_SIZE_SMALL
@@ -5502,7 +5510,7 @@ class ChartPreviewWidget(QWidget):
                 spr = self._se_scaled(label, big, footer_h)
                 if spr is not None:
                     painter.drawPixmap(
-                        QPointF(x0 - spr.width() / 2.0,
+                        QPointF(x0 - spr.deviceIndependentSize().width() / 2.0,
                                 self._se_draw_y(label, big, footer_h, se_y)), spr)
                     continue
                 size = self.SE_FONT_SIZE_BIG if big else self.SE_FONT_SIZE_SMALL

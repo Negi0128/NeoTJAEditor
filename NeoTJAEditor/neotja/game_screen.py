@@ -1379,6 +1379,19 @@ def _opaque_bounds(pm, thresh=4):
         return (0, 0, w, h)
 
 
+def _text_scale(p):
+    """字を焼く倍率。描き先の実画素との比そのもの。
+
+    p.transform() では足りない。録画(1080p)と Windows の表示倍率は
+    devicePixelRatio で効くので transform() には出てこず、等倍で焼いた字を
+    引き伸ばしていた(2026-12-23 に判明)。deviceTransform() なら両方入る。"""
+    try:
+        scale = float(p.deviceTransform().m11()) or 1.0
+    except Exception:  # noqa: BLE001
+        scale = 1.0
+    return max(0.25, min(4.0, scale))
+
+
 def bake_text(p, cache, key, path, outline_color, outline_w, fill_color):
     """縁取りした文字を1枚の絵に焼いて、次からはそれを貼るだけにする。
 
@@ -1387,25 +1400,24 @@ def bake_text(p, cache, key, path, outline_color, outline_w, fill_color):
     いた(実測: 1491コマで strokePath だけ 1.33 秒)。中身は変わらない
     のだから、1回焼いて貼れば済む。
 
-    焼く倍率は painter の現在の倍率に合わせる。表示倍率を下げたときや
-    録画(1.5倍)でも輪郭が甘くならないようにするため。倍率ごとに別の
-    1枚を持つ(静的レイヤーと同じ考え方)。
+    焼く倍率は描き先の実際の倍率(_text_scale)に合わせる。表示倍率を
+    下げたときや録画(1.5倍)でも輪郭が甘くならないようにするため。倍率
+    ごとに別の1枚を持つ(静的レイヤーと同じ考え方)。
 
     戻り値は (絵, 貼る位置)。焼けなければ None。
     """
-    try:
-        scale = float(p.transform().m11()) or 1.0
-    except Exception:  # noqa: BLE001
-        scale = 1.0
-    scale = max(0.25, min(4.0, scale))
+    scale = _text_scale(p)
     ck = (key, round(scale, 3))
     hit = cache.get(ck)
     if hit is not None:
         return hit
     r = path.boundingRect().adjusted(-outline_w, -outline_w,
                                      outline_w, outline_w)
-    w = max(1, int(math.ceil(r.width() * scale)))
-    h = max(1, int(math.ceil(r.height() * scale)))
+    # 左上を実画素の格子へ寄せる。半端な位置へ貼ると補間が掛かって甘くなる。
+    x0 = math.floor(r.x() * scale) / scale
+    y0 = math.floor(r.y() * scale) / scale
+    w = max(1, int(math.ceil((r.right() - x0) * scale)))
+    h = max(1, int(math.ceil((r.bottom() - y0) * scale)))
     if w > 4096 or h > 4096:
         return None
     img = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
@@ -1413,14 +1425,14 @@ def bake_text(p, cache, key, path, outline_color, outline_w, fill_color):
     q = QPainter(img)
     q.setRenderHint(QPainter.Antialiasing, True)
     q.scale(scale, scale)
-    q.translate(-r.x(), -r.y())
+    q.translate(-x0, -y0)
     q.strokePath(path, QPen(QColor(outline_color), outline_w,
                             Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
     q.fillPath(path, _text_brush(fill_color, path.boundingRect()))
     q.end()
     pm = QPixmap.fromImage(img)
     pm.setDevicePixelRatio(scale)
-    hit = (pm, QPointF(r.x(), r.y()))
+    hit = (pm, QPointF(x0, y0))
     cache[ck] = hit
     return hit
 
@@ -3211,10 +3223,13 @@ class _GameScreenBase:
         # 連打数で1フレーム十数回の変倍 blit になっていた)。
         glyphs = self._digit_glyphs(sheet, cols, rows, row, scale, scale_y,
                                     scale_x)
+        dpr = max(1.0, float(getattr(self, "_dpr", 1.0)))
         for c in s:
             i = int(c)
             dy = (y_offsets or {}).get(i, 0)
-            p.drawPixmap(int(x), int(y) + dy, glyphs[i])
+            # 実画素の格子へ寄せて貼る(1080p で半画素ずれると字が甘くなる)。
+            p.drawPixmap(QPointF(round(int(x) * dpr) / dpr,
+                                 round((int(y) + dy) * dpr) / dpr), glyphs[i])
             x += step
 
     def _digit_glyphs(self, sheet, cols, rows, row, scale, scale_y=None,
@@ -5192,12 +5207,7 @@ class _GameScreenBase:
         if self._lyric_cache is None:
             self._lyric_cache = {}
         # bake_text と同じ倍率の出し方。鍵も倍率ごとに分ける。
-        try:
-            scale = float(p.transform().m11()) or 1.0
-        except Exception:  # noqa: BLE001
-            scale = 1.0
-        scale = max(0.25, min(4.0, scale))
-        ck = (text, round(scale, 3))
+        ck = (text, round(_text_scale(p), 3))
         got = self._lyric_cache.get(ck)
         if got is not None:
             if got is False:
