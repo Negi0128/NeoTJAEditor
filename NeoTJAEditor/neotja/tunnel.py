@@ -25,6 +25,8 @@ import time
 from PySide6.QtCore import QObject, QProcess, QTimer, Signal
 from PySide6.QtNetwork import QDnsLookup, QHostAddress
 
+from . import child_job
+
 #: 同梱する実行ファイルの置き場(リポジトリでも exe の中でも同じ並び)。
 TOOLS_DIR = "tools"
 EXE_NAME = "cloudflared.exe" if os.name == "nt" else "cloudflared"
@@ -232,6 +234,8 @@ class Tunnel(QObject):
         proc.readyReadStandardOutput.connect(self._on_output)
         proc.finished.connect(self._on_finished)
         proc.errorOccurred.connect(self._on_error)
+        # アプリが異常終了しても入口を残さない。
+        proc.started.connect(lambda: child_job.tie(proc.processId()))
         self._proc = proc
         proc.start(cmd[0], cmd[1:])
         self._timer.start()
