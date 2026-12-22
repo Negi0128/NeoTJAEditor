@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from neotja import edit_fast
+from neotja import edit_fast, genre
 from neotja import measure_edit
 from neotja import note_edit
 from neotja import settings as settings_mod
@@ -2923,6 +2923,7 @@ class MainWindow(QMainWindow):
         軽い譜面(下の PREVIEW_DEFER_SEC 未満)はこれまでどおり一度に貼る。"""
         content = self.editor.toPlainText()
         cursor_line = result["cursor_line"]
+        result["preview"]["genre"] = genre.for_path(self.current_file)
 
         if result["kind"] == "full":
             t0 = time.perf_counter()
@@ -3130,6 +3131,7 @@ class MainWindow(QMainWindow):
         preview_data = self.analyzer.build_preview_timeline(
             content, cursor_line, self._preview_course_override, branch_level=self._preview_branch_level,
         )
+        preview_data["genre"] = genre.for_path(self.current_file)
         self._preview_branch_path = list(preview_data.get("branch_path") or [])
         course_stats = self._find_course_stats(preview_data.get("course_key"))
         # 作譜の位置変換も本文のBPM・拍子・DELAYを使う。小節内の線形補間はしない。
@@ -5099,6 +5101,7 @@ class MainWindow(QMainWindow):
             content, cursor_line, self._preview_course_override,
             branch_level=self._preview_branch_level,
         )
+        preview_data["genre"] = genre.for_path(self.current_file)
         # ここで渡すのは最後の逃げ道(TJA と同じフォルダ、無ければホーム)だけ。
         # 環境設定の保存先や前回使った場所との優先順は RecordDialog 側の
         # _resolve_out_dir がまとめて決める。

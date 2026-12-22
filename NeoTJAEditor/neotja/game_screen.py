@@ -981,8 +981,20 @@ JUDGE_POP_SEC = JUDGE_POP_HOLD_SEC + JUDGE_POP_FADE_SEC
 TITLE_FONT_FILE = "Kanteiryu.otf"
 TITLE_FONT_FALLBACKS = ("FOT-大江戸勘亭流 Std E", "FOT-OedoKtr Std E",
                         "DFPKanteiryu-XB", "DFP勘亭流")
-TITLE_RECT = (603, 31, 640, 52)   # 右詰めの基準枠 (x, y, w, h)
-TITLE_SIZE = 39                   # 大きさは曲名の長さによらず一定(34の1.2倍を5%詰めた)
+#: 再生画面の曲名。TNDE の画面写真 7 枚(1280x720)に重ねて測った実寸
+#: (2026-12-23)。右端は 1240。帯(ジャンル)の中央 1147 を中心に置いて
+#: 右端を越えない短い曲名は、帯の中央に揃う。
+TITLE_RECT = (603, 31, 637, 52)   # 右詰めの基準枠 (x, y, w, h)
+TITLE_SIZE = 37
+TITLE_BASELINE = 66.0
+TITLE_FULL_OUTLINE_W = 9.0
+TITLE_CENTER_X = 1147.0
+#: ジャンルの帯。絵(295x33)を置く左上と、その中の帯そのものの場所。
+GENRE_POS = (1000, 70)
+GENRE_PLATE = (1046, 75, 203, 23)
+GENRE_TEXT_SIZE = 16
+GENRE_TEXT_MIN_SIZE = 10
+GENRE_TEXT_OUTLINE_W = 4.0
 # 長い曲名は縮めず、右端を揃えたまま左へはみ出させる。左はここまで。
 TITLE_LEFT_LIMIT = 8
 #: 収まらない曲名を小さくするときの下限(px)。本家と同じで、長い曲名は
@@ -2193,7 +2205,8 @@ class _GameScreenBase:
             ("balloon", "Balloon.png"),
             ("gogo_splash", "GoGoSplash.png"),
             ("soul_burst", "SoulExplosion.png"),
-        ):
+        ) + tuple(("genre_%d" % i, os.path.join("13_Genre", "%d.png" % i))
+                  for i in range(1, 9)):
             path = os.path.join(base, rel)
             if os.path.exists(path):
                 pm = QPixmap(path)
@@ -2443,6 +2456,8 @@ class _GameScreenBase:
         以前は縮めずに左へ伸ばしていたので、長い曲名は左端で止まった
         まま右へはみ出して画面の外へ出ていた(利用者の意見 2026-11-05)。
         """
+        if not self._compact:
+            self._draw_genre(p)
         if not self._title:
             return
         if self._subtitle_on and self._compact:
@@ -2456,8 +2471,55 @@ class _GameScreenBase:
             size = TITLE_SIZE
         if self._title_scale != 1.0:
             size = max(1, int(round(size * self._title_scale)))
-        self._draw_title_line(p, self._title, (x, y, w, h), size,
-                              TITLE_MIN_SIZE, TITLE_OUTLINE_W, TITLE_COLOR)
+        if self._compact:
+            self._draw_title_line(p, self._title, (x, y, w, h), size,
+                                  TITLE_MIN_SIZE, TITLE_OUTLINE_W, TITLE_COLOR)
+        else:
+            self._draw_title_line(p, self._title, (x, y, w, h), size,
+                                  TITLE_MIN_SIZE, TITLE_FULL_OUTLINE_W,
+                                  TITLE_COLOR, baseline=TITLE_BASELINE,
+                                  center=TITLE_CENTER_X)
+
+    #: 曲のジャンル(譜面データの "genre")。空なら帯を出さない。
+    _genre = ""
+
+    def _draw_genre(self, p):
+        """曲名の下のジャンルの帯。TNDE に絵があるジャンルはその絵、
+        それ以外は白い帯に名前を書く。"""
+        if not self._genre:
+            return
+        from neotja import genre as genre_mod
+        n = genre_mod.plate_number(self._genre)
+        pm = self._skin.get("genre_%d" % n) if n else None
+        if pm is not None:
+            p.drawPixmap(GENRE_POS[0], GENRE_POS[1], pm)
+            return
+        x, y, w, h = GENRE_PLATE
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#ffffff"))
+        p.drawRoundedRect(QRectF(x, y, w, h), h / 2.0, h / 2.0)
+        from neotja.player.difficulty import ui_family
+        f = QFont(ui_family())
+        f.setBold(True)
+        size, text, room = GENRE_TEXT_SIZE, self._genre, w - h
+        f.setPixelSize(size)
+        while (size > GENRE_TEXT_MIN_SIZE
+               and QFontMetricsF(f).horizontalAdvance(text) > room):
+            size -= 1
+            f.setPixelSize(size)
+        fm = QFontMetricsF(f)
+        text = fm.elidedText(text, Qt.ElideRight, room)
+        ink = fm.tightBoundingRect("国")
+        path = QPainterPath()
+        path.addText(QPointF(x + (w - fm.horizontalAdvance(text)) / 2.0,
+                             y + h / 2.0 - ink.center().y()), f, text)
+        p.strokePath(path, QPen(QColor(TITLE_OUTLINE),
+                                GENRE_TEXT_OUTLINE_W * size / GENRE_TEXT_SIZE,
+                                Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.fillPath(path, QColor("#ffffff"))
+        p.restore()
 
     def _draw_edit_title(self, p):
         """作譜モードの曲名(とサブタイトル)。行の間の隙間を均等に割り振る。
@@ -2519,9 +2581,10 @@ class _GameScreenBase:
         return f, text, size, left
 
     def _draw_title_line(self, p, text, rect, size, min_size, outline_w, color,
-                         baseline=None):
+                         baseline=None, center=None):
         """右詰めの1行(曲名・サブタイトル)。入りきらなければ字を小さくする。
-        baseline を渡さなければ rect の縦の真ん中に置く。"""
+        baseline を渡さなければ rect の縦の真ん中に置く。center を渡すと、
+        そこを中心にしても右端を越えない短い行は中央に置く。"""
         x, y, w, h = rect
         right = float(x + w)
         base_size = size            # 縮める前の大きさ(縁取りの割り出しに使う)
@@ -2530,6 +2593,9 @@ class _GameScreenBase:
         p.setFont(f)
         tw = fm.horizontalAdvance(text)
         bx = max(float(left), right - tw)
+        if center is not None:
+            if center + tw / 2.0 <= right:
+                bx = center - tw / 2.0
         by = (y + (h + fm.ascent() - fm.descent()) / 2.0 if baseline is None
               else baseline)
         # 縁取りの太さも字の大きさに付いてくる(利用者の指定 2026-11-05
@@ -2995,6 +3061,7 @@ class _GameScreenBase:
         # 魂ゲージの伸び方(おに基準)。譜面が決まればランクが決まる。
         self._gauge = gauge_mod.GaugeModel(preview_data or {})
         self._title = (preview_data or {}).get("title") or ""
+        self._genre = (preview_data or {}).get("genre") or ""
         self._subtitle = (preview_data or {}).get("subtitle") or ""
         # クリア(ノルマ)に届く音符の時刻。魂の弾けは着弾ごとに出すので
         # ここでは使っていないが、クリアの瞬間そのものを使う演出を足すとき
