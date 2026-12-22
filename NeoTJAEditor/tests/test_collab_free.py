@@ -52,6 +52,17 @@ class FreeEditTest(unittest.TestCase):
         self.assertTrue(_wait(lambda: "#SCROLL 1.5" in host.editor.toPlainText() and same()))
         guest._undo_here(False)
         self.assertTrue(_wait(lambda: host.editor.toPlainText() == first and same()))
+        # 作譜モードの「置く」も通る(2026-12-22〜24 はここが落ちていて、
+        # 合作でなくても音符や BPM が置けなかった)。命令は許可が要る。
+        guest._apply_chart_op({"kind": "key", "a": (3, 1), "grid": 4, "char": "2"})
+        self.assertTrue(_wait(lambda: "4200," in host.editor.toPlainText() and same()))
+        guest._undo_here(False)
+        self.assertTrue(_wait(lambda: host.editor.toPlainText() == first and same()))
+        guest._apply_chart_op({"kind": "command", "a": (3, 0), "grid": 4,
+                               "name": "BPMCHANGE", "value": 200})
+        self.assertTrue(_wait(lambda: guest.editor.toPlainText() == first))
+        _wait(lambda: False, 0.2)
+        self.assertEqual(host.editor.toPlainText(), first)
         # 手元の歯止めをすり抜けて届いても、ホストが受け取らない。
         guest._collab_limited = False
         _type_at(guest, "4000,", "#BPMCHANGE 200\n")

@@ -4400,6 +4400,7 @@ class MainWindow(QMainWindow):
             return None
         new = res["text"]
         after_op = new
+        cs = self._collab
         if cs is not None and cs.is_free():
             p0, e0, _n0 = note_edit.text_diff_range(text, new)
             who = self._collab_locked_for(text, p0, e0 - p0)
