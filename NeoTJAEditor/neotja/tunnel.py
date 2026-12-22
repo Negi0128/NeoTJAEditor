@@ -277,6 +277,14 @@ class Tunnel(QObject):
             self.waiting.emit(url, 0.0)
             self._watch.start(host_of(url))
 
+    def url(self):
+        """いまの入口。無ければ空。"""
+        return self._url or ""
+
+    def is_open(self):
+        """もう外から入れるか。"""
+        return bool(self._url and self._ok)
+
     def _on_named(self):
         """名前が引けた。もう誰でも入れる。"""
         if self._url is None or self._ok:
@@ -300,10 +308,12 @@ class Tunnel(QObject):
                 "同じ家の中だけの合作になります。" % READY_TIMEOUT_SEC)
 
     def _on_finished(self, _code, _status):
-        if self._ok:
-            self._url = None
-            self._ok = False
-            self.failed.emit("トンネルが切れました。合言葉は使えません。")
+        # 開通前でもコードは渡してあるので、落ちたらすぐ知らせる。
+        self._timer.stop()
+        self._watch.stop()
+        had, self._url, self._ok = self._url, None, False
+        self.failed.emit("トンネルが切れました。合言葉は使えません。" if had
+                         else "トンネルを作れませんでした。")
 
     def _on_error(self, _err):
         proc = self._proc

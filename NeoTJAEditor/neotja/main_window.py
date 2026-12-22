@@ -5522,6 +5522,7 @@ class MainWindow(QMainWindow):
     _COLLAB_ENDED = {
         "kicked": "ホストによってルームから外されました。",
         "full": "ルームは満員です。",
+        "old": "この招待コードは終わったルームのものです。",
         "fail": "ルームに接続できませんでした。",
         "lost": "ホストとの接続が切れました。",
     }
@@ -5600,16 +5601,56 @@ class MainWindow(QMainWindow):
             tun.stop()
             tun.deleteLater()
 
-    def _collab_tunnel_ready(self, url):
+    def _collab_web_code(self, url):
         from neotja.collab import CODE_PREFIX
-        self._collab_set_code(CODE_PREFIX + url)
+        return self._collab.with_key(CODE_PREFIX + url)
+
+    def collab_next_room(self):
+        """ホスト: 全員が抜けたあと、同じ入口のまま次の部屋を作る。
+
+        入口を立て直すと開通まで数分かかるので、使い回して待ちを無くす。
+        前の部屋のコードは使えなくなる(部屋の鍵が変わる)。"""
+        cs = self._collab
+
+        def alone():
+            return cs is not None and cs.role == "host" and len(cs.people()) == 1
+        if not alone():
+            return
+        if QMessageBox.question(
+                self, "次の部屋へ",
+                "いまのルームを閉じて、次のルームを作りますか？") != QMessageBox.Yes:
+            return
+        # 保存の確認だけする(ルームから出る確認は、もう済んでいる)。
+        self._multi_making = True
+        try:
+            if not self._unsaved_check() or not alone():
+                return
+        finally:
+            self._multi_making = False
+        if not cs.start_host(cs.port(), waiting=True, renew=True):
+            self.collab_stop()
+            self._show_start_screen()
+            self._collab_tell("ルームを作れませんでした。")
+            return
+        self._collab_code = ""
+        self._collab_enter_waiting(True)
+        tun = self._collab_tunnel
+        url = tun.url() if tun is not None else ""
+        if not url:
+            self._collab_start_tunnel(cs)       # 入口が無い(作れなかった等)
+        elif tun.is_open():
+            self._collab_set_code(self._collab_web_code(url))
+        else:
+            self._collab_set_code(self._collab_web_code(url), "準備中")
+
+    def _collab_tunnel_ready(self, url):
+        self._collab_set_code(self._collab_web_code(url))
         self.statusBar().showMessage(
             "合作: 離れた相手も入れるようになりました", 6000)
 
     def _collab_tunnel_waiting(self, url, secs):
         """コードは出た。開通はまだでも、もう渡せる(相手は自分で待つ)。"""
-        from neotja.collab import CODE_PREFIX
-        self._collab_set_code(CODE_PREFIX + url,
+        self._collab_set_code(self._collab_web_code(url),
                               "準備中 %d:%02d" % divmod(int(secs), 60))
 
     def _collab_tunnel_failed(self, why):

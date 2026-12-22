@@ -190,6 +190,9 @@ class CollabLobby(QWidget):
         row.addWidget(self.btn_export)
         lay.addLayout(row)
         row2 = QHBoxLayout()
+        self.btn_next = QPushButton("次の部屋へ")
+        self.btn_next.clicked.connect(self._mw.collab_next_room)
+        row2.addWidget(self.btn_next)
         row2.addStretch(1)
         self.btn_leave = QPushButton("退室")
         self.btn_leave.clicked.connect(self._leave)
@@ -213,6 +216,8 @@ class CollabLobby(QWidget):
         names = cs.people()
         self.lbl_head.setText("参加者 %d人" % len(names))
         self.btn_code.setEnabled(cs.role == "host")
+        self.btn_next.setVisible(cs.role == "host")
+        self.btn_next.setEnabled(len(names) == 1)   # 全員が抜けてから
         text = self._mw.editor.toPlainText()
         here = cs.peers_here()
         my_pos = self._mw.editor.textCursor().position()

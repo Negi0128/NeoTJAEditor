@@ -435,6 +435,44 @@ class WaitingRoomTest(unittest.TestCase):
                     self.assertTrue(_wait(lambda: c.central_stack.currentIndex() == 1
                                           and c.editor.toPlainText() == host.editor.toPlainText()))
 
+                    # 次の部屋へ。人が居る間は移れない。同じ入口のまま、
+                    # 前のコードでは入れず、新しいコードで入れる。
+                    old, port = hs.code(), hs.port()
+                    host._collab_lobby.refresh()
+                    self.assertFalse(host._collab_lobby.btn_next.isEnabled())
+                    self.assertTrue(a._collab_lobby.btn_next.isHidden())
+                    host.collab_next_room()
+                    self.assertTrue(hs.started)
+                    a.collab_stop()
+                    c.collab_stop()
+                    self.assertTrue(_wait(lambda: len(hs.people()) == 1))
+                    host._collab_lobby.refresh()
+                    host.editor.document().setModified(False)
+                    host.editor.modified_lines.clear()
+                    host.setWindowModified(False)
+                    host._collab_tunnel = mock.Mock(**{
+                        "url.return_value": "https://a-b.trycloudflare.com",
+                        "is_open.return_value": True})
+                    host._collab_lobby.btn_next.click()
+                    self.assertFalse(hs.started)
+                    self.assertIsNotNone(host._collab_wait_page)
+                    self.assertEqual((hs.port(), hs.chat_log), (port, []))
+                    self.assertEqual(
+                        host.collab_invite_code(),
+                        "neotja1:https://a-b.trycloudflare.com/" + hs.room_key)
+                    host._collab_tunnel.stop.assert_not_called()
+                    n = len(told)
+                    with mock.patch.object(hs, "code", lambda: old):
+                        names.append("たろう")
+                        a.collab_join()
+                        self.assertTrue(_wait(lambda: len(told) > n))
+                    self.assertIn("終わったルーム", told[-1])
+                    self.assertEqual(len(hs.people()), 1)
+                    for w, nm in ((a, "たろう"), (c, "Ken")):
+                        names.append(nm)
+                        w.collab_join()
+                    self.assertTrue(_wait(lambda: len(hs.people()) == 3))
+
                     # ホストが部屋を閉じたら、相手にも伝わる。
                     n = len(told)
                     host.collab_stop()
@@ -526,6 +564,21 @@ class SessionTest(unittest.TestCase):
                 self.assertEqual(ready, ["https://a-b.trycloudflare.com"])
             finally:
                 t.stop()
+
+    @real_qt_test
+    def test_tunnel_dying_early_is_told(self):
+        from neotja import tunnel
+        import sys
+        fake = [sys.executable, "-c",
+                "print('https://a-b.trycloudflare.com',flush=True)"]
+        with mock.patch.object(tunnel.NameWatch, "_ask", lambda s: None):
+            t = tunnel.Tunnel(cmd=fake)
+            bad = []
+            t.failed.connect(bad.append)
+            t.start(1)
+            self.assertTrue(_wait(lambda: bad, 5))
+            self.assertEqual((len(bad), t.url()), (1, ""))
+            t.stop()
 
     @real_qt_test
     def test_join_gives_up(self):

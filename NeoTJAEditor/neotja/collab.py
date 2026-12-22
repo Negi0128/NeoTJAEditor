@@ -24,6 +24,7 @@ OT も CRDT も要らない — 本文の同期は「○文字目から○文字
 import hashlib
 import json
 import os
+import secrets
 import subprocess
 import sys
 import time
@@ -223,6 +224,8 @@ class CollabSession(QObject):
 
     #: 入室待ち: ルームの入口がまだ開いていない。(待っている秒数)
     joinWaiting = Signal(float)
+    #: 部屋の鍵。同じ入口で次の部屋へ移ったときだけ付く。
+    room_key = ""
     #: 開くのを待っている係(neotja/tunnel.py の NameWatch)。
     _join_watch = None
     #: 繋がった/切れた/人が増えた。画面の表示を直す合図。
@@ -260,7 +263,7 @@ class CollabSession(QObject):
     #: 待合室: 使う TJA の知らせ(room_info)が変わった。
     roomChanged = Signal()
     #: 自分から出たのではなく、部屋が終わった。理由は
-    #: "kicked" / "full" / "lost"(切れた) / "fail"(繋がらなかった)。
+    #: "kicked" / "full" / "old"(前の部屋のコード) / "lost"(切れた) / "fail"(繋がらなかった)。
     ended = Signal(str)
 
     def __init__(self, name="", parent=None):
@@ -471,11 +474,14 @@ class CollabSession(QObject):
                 sock.close()
                 return
 
-    def start_host(self, port=DEFAULT_PORT, waiting=False):
+    def start_host(self, port=DEFAULT_PORT, waiting=False, renew=False):
         """待ち受ける。開けたら合言葉を返す。駄目なら None。
 
-        waiting=True なら待合室から始める(begin() まで本文を配らない)。"""
+        waiting=True なら待合室から始める(begin() まで本文を配らない)。
+        renew=True は同じ入口での次の部屋。コードに部屋の鍵を付け、前の部屋の
+        コードでは入れないようにする。"""
         self.stop()
+        self.room_key = secrets.token_hex(6) if renew else ""
         # **口は1つ。** 待ち受けるのは下の FrontDoor で、WebSocket の握手が
         # 来たぶんだけこちらの QWebSocketServer へ渡ってくる(こちらは listen
         # しない)。残りはスマホ用のページを配る口になる。握手が済めば今までと
@@ -509,13 +515,19 @@ class CollabSession(QObject):
         if self.role != "host":
             return None
         addrs = local_addresses()
-        return make_code(addrs[0] if addrs else "127.0.0.1", self._port)
+        return self.with_key(
+            make_code(addrs[0] if addrs else "127.0.0.1", self._port))
+
+    def with_key(self, code):
+        """部屋の鍵があれば、コードの末尾に付ける。"""
+        return "%s/%s" % (code, self.room_key) if self.room_key else code
 
     def codes(self):
         """アドレスが複数あるときの候補(どれが相手に届くかは分からない)。"""
         if self.role != "host":
             return []
-        return [make_code(a, self._port) for a in local_addresses()]
+        return [self.with_key(make_code(a, self._port))
+                for a in local_addresses()]
 
     def join(self, code):
         """ホストへ繋ぎに行く。"""
@@ -1156,6 +1168,11 @@ class CollabSession(QObject):
         if t == "hello" and self.role == "host":
             if sock in self._peers:
                 return
+            if (self.room_key
+                    and sock.requestUrl().path().strip("/") != self.room_key):
+                sock.sendTextMessage(encode({"t": "old_code"}))
+                sock.close()
+                return
             # **同じ名前は居させない。** 見分けは名前1本なので、かぶると
             # 「2人とも自分が編集者」になり、相手の居場所も1人ぶんに潰れる
             # (実測 2026-10-23: 同じ名前で2台つなぐと両方 holds_pen=True)。
@@ -1211,6 +1228,9 @@ class CollabSession(QObject):
             got = msg.get("courses")
             self.set_room_info(msg.get("title"), msg.get("subtitle"),
                                got if isinstance(got, list) else ())
+            return
+        if t == "old_code" and self.role == "guest":
+            self._end_reason = "old"
             return
         if t == "kicked" and self.role == "guest":
             self._end_reason = "kicked"
