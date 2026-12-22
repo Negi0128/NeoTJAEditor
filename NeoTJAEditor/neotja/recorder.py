@@ -699,11 +699,13 @@ def render_audio(song_pcm, hit_times, hit_kinds, *, start_sec, end_sec,
     return out
 
 
-def end_voice_path(kind):
-    """曲の終わりの演出の声(スキンの取り出し先にある wav)。無ければ ""。"""
+def end_voice_path(kind, voice=True):
+    """曲の終わりの演出の音(スキンの取り出し先にある wav)。無ければ ""。
+
+    voice=False なら、どんちゃんの声を抜いたほう。"""
     from neotja import end_effect
     from neotja import settings as settings_mod
-    rel = end_effect.SOUND.get(kind or "")
+    rel = end_effect.sound_rel(kind or "", voice)
     if not rel:
         return ""
     path = os.path.join(str(settings_mod.skin_dir()), rel)

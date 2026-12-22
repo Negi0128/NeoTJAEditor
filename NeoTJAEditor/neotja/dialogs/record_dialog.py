@@ -1205,11 +1205,12 @@ class RecordDialog(QDialog):
                          on_cancelled=self._on_prep_cancelled)
 
     def _end_voice(self):
-        """録画に混ぜる曲の終わりの声 (wav, 音源の秒)。入れないなら None。
+        """録画に混ぜる曲の終わりの音 (wav, 音源の秒)。出ないなら None。
+        「クリアボイスを入れる」を外したときは、声だけを抜いた音にする。
 
         画面(録画用ウィジェット)が「いつ・どの演出を出すか」を答えるので、
         声も絵と同じ瞬間に置ける。GUI スレッドで求め、数値だけ裏へ渡す。"""
-        if not self.chk_end_voice.isChecked() or self._widget is None:
+        if self._widget is None:
             return None
         cue_fn = getattr(self._widget, "end_effect_cue", None)
         if cue_fn is None:
@@ -1220,7 +1221,7 @@ class RecordDialog(QDialog):
             return None
         if not cue:
             return None
-        path = recorder.end_voice_path(cue[0])
+        path = recorder.end_voice_path(cue[0], self.chk_end_voice.isChecked())
         return (path, float(cue[1])) if path else None
 
     def _start_task(self, attr, fn, on_ok, on_ng, cancel=None, discard=None,

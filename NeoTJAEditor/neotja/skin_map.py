@@ -70,6 +70,9 @@ KIND_COMPOSE = "compose"
 #: System の原本を layers の順に size の画布へ重ねて1枚に組み立てる。
 KIND_DECODE = "decode"
 #: System の ogg をデコードして wav にする。
+KIND_NOVOICE = "novoice"
+#: System の 1P 用と 2P 用の ogg から、どんちゃんの声を抜いた wav を作る
+#: (voice_strip)。strip は (2P の倍率, 声の始まり秒, 終わり秒)。
 KIND_BUNDLED = "bundled"
 #: 作者の自作物。アプリに同梱する。
 KIND_UNRESOLVED = "unresolved"
@@ -1102,6 +1105,19 @@ SKIN_MAP["9_End/DondaFullCombo.wav"] = {
     "kind": KIND_DECODE, "source": "TNDE-R/Sounds/Donda Full Combo.ogg",
     "rect": None, "exact": True,
     "note": "ドンダフルコンボの声。演出の頭で1回鳴らす。",
+}
+# 〔クリアボイス〕を切ったとき用。クリアとクリア失敗の音には声が入っていない。
+SKIN_MAP["9_End/FullCombo_NoVoice.wav"] = {
+    "kind": KIND_NOVOICE, "source": "TNDE-R/Sounds/Full combo.ogg",
+    "layers": [{"source": "TNDE-R/Sounds/Full combo 2P.ogg"}],
+    "strip": (1.0, 1.13, 2.48), "rect": None, "exact": False,
+    "note": "フルコンボの音から声だけを抜いたもの。",
+}
+SKIN_MAP["9_End/DondaFullCombo_NoVoice.wav"] = {
+    "kind": KIND_NOVOICE, "source": "TNDE-R/Sounds/Donda Full Combo.ogg",
+    "layers": [{"source": "TNDE-R/Sounds/Donda Full Combo 2P.ogg"}],
+    "strip": (1.0 / 0.95, 1.17, 3.2), "rect": None, "exact": False,
+    "note": "ドンダフルコンボの音から声だけを抜いたもの。",
 }
 
 

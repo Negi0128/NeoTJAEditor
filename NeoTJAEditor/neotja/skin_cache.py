@@ -468,7 +468,7 @@ def _extract_bundled(entry, rel: str, out: Path) -> bool:
     return True
 
 
-def _extract_decode(system_dir: Path, entry, out: Path) -> bool:
+def _extract_decode(system_dir: Path, entry, out: Path, args=()) -> bool:
     """ogg を wav へデコードする。imageio-ffmpeg が抱えている ffmpeg を使う
     (動画書き出しで既に依存しているので、新しい要求は増えない)。
 
@@ -484,7 +484,7 @@ def _extract_decode(system_dir: Path, entry, out: Path) -> bool:
     except Exception as exc:  # noqa: BLE001
         _log.warning("ffmpeg が使えないので音のデコードを飛ばす: %s", exc)
         return False
-    cmd = [exe, "-y", "-loglevel", "error", "-i", str(src),
+    cmd = [exe, "-y", "-loglevel", "error", "-i", str(src), *args,
            "-acodec", "pcm_s16le", str(out)]
     try:
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL,
@@ -494,6 +494,25 @@ def _extract_decode(system_dir: Path, entry, out: Path) -> bool:
         _log.warning("デコードに失敗: %s (%s)", entry["source"], exc)
         return False
     return True
+
+
+def _extract_novoice(system_dir: Path, entry, out: Path) -> bool:
+    """1P 用と 2P 用の音から、声を抜いた wav を作る(voice_strip)。"""
+    from neotja import voice_strip
+    tmp = [out.with_name(out.stem + "_%d.tmp.wav" % i) for i in (1, 2)]
+    try:
+        srcs = (entry, entry["layers"][0])
+        # 1P は 44100Hz、2P は 48000Hz のものがある。重ねて比べるのでそろえる。
+        if not all(_extract_decode(system_dir, e, t, ("-ar", "44100"))
+                   for e, t in zip(srcs, tmp)):
+            return False
+        return voice_strip.make(tmp[0], tmp[1], out, *entry["strip"])
+    finally:
+        for t in tmp:
+            try:
+                t.unlink()
+            except OSError:
+                pass
 
 
 def decoded_wav_for(src) -> str:
@@ -614,6 +633,8 @@ def ensure_cache(system_dir, force: bool = False) -> dict:
         skin_map_mod.KIND_CROP: lambda e, r, o: _extract_crop(system_dir, e, o),
         skin_map_mod.KIND_BUNDLED: lambda e, r, o: _extract_bundled(e, r, o),
         skin_map_mod.KIND_DECODE: lambda e, r, o: _extract_decode(system_dir, e, o),
+        skin_map_mod.KIND_NOVOICE:
+            lambda e, r, o: _extract_novoice(system_dir, e, o),
         skin_map_mod.KIND_UNRESOLVED:
             lambda e, r, o: _extract_unresolved(system_dir, e, o),
     }

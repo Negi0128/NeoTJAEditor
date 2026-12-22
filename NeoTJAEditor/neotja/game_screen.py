@@ -4612,6 +4612,23 @@ class _GameScreenBase:
         中へ流さないので、属性ではなくこの関数で渡す。"""
         self._end_sound_cb = cb
 
+    #: compact / 軽量でも演出を出すか(作譜モード)。
+    _end_fx_compact = False
+
+    def set_end_effect_in_compact(self, on):
+        on = bool(on)
+        if on != self._end_fx_compact:
+            self._end_fx_compact = on
+            self.update()
+
+    def _end_effect_on(self):
+        """いま演出を出してよい画面か。作譜モードでは再生中だけ — 止めて
+        最後の小節の後ろへ書き足すとき、レーンが隠れないように。"""
+        if not self._compact and not self._lite:
+            return True
+        return self._end_fx_compact and bool(
+            getattr(self.chart_preview, "_playing", False))
+
     def _song_end_time(self):
         """譜面の最後の打つもの(音符・連打の終わり・風船が割れる時刻)。無ければ None。"""
         cp = self.chart_preview
@@ -4677,7 +4694,7 @@ class _GameScreenBase:
         絵の読み込みは見ない — 読むのは演出の手前(_draw_end_effect の
         prepare)に任せ、ここは読み済みのときだけ答える。曲の頭で重い
         読み込みを始めないため。"""
-        if self._compact or self._lite:
+        if not self._end_effect_on():
             return None
         end = self._song_end_time()
         if end is None:
@@ -5028,10 +5045,15 @@ class _GameScreenBase:
         p.restore()
 
         # --- 曲の終わりの演出(TNDE の 9_End)。レーンと HUD の上に被せる ---
-        # 軽量・作譜では出さない(新しい演出は軽量に出さない決め事)。
+        # 軽量では出さない(新しい演出は軽量に出さない決め事)。演出だけは
+        # 作譜モードの再生中にも出す(下のペインにはみ出さないよう切る)。
         if not self._compact and not self._lite:
             self._draw_score_rank(p, now)
+        if self._end_effect_on():
+            p.save()
+            p.setClipRect(0, 0, SCREEN_W, self._screen_height())
             self._draw_end_effect(p, now)
+            p.restore()
 
         # --- 画面の中の知らせ(再生速度・等速モード・打音 ほか) ---
         # レーン側も同じ文字を自分の上の余白へ描くが、**本家レイアウトでは

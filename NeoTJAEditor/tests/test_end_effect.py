@@ -90,10 +90,10 @@ class _Lane:
 
 def _screen(lane, need=1):
     s = types.SimpleNamespace(chart_preview=lane, _end_fx_prev=None, _end_sound_cb=None,
-                              _gauge=_Gauge(need), _compact=False, _lite=False,
+                              _gauge=_Gauge(need), _compact=False, _lite=False, _end_fx_compact=False,
                               end_effect_anchor="bar")
     for name in ("_song_end_time", "_end_effect_kind", "_draw_end_effect", "set_end_sound_cb",
-                 "end_effect_cue", "_end_effect_start", "_end_effect_time"):
+                 "end_effect_cue", "_end_effect_start", "_end_effect_time", "_end_effect_on"):
         setattr(s, name, types.MethodType(getattr(gs_mod._GameScreenBase, name), s))
     return s
 
@@ -110,6 +110,18 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(_screen(_Lane([1.0, 2.0], play=_Play(1, 0, 1)))._end_effect_kind(), "clear")
         self.assertEqual(_screen(_Lane([1.0, 2.0], play=_Play(1, 0, 1)), need=2)._end_effect_kind(), "failed")
         self.assertIsNone(_screen(_Lane([]))._end_effect_kind())
+
+    def test_edit_mode_shows_only_while_playing(self):
+        s = _screen(_Lane([10.0]))
+        on = types.MethodType(gs_mod._GameScreenBase._end_effect_on, s)
+        s._end_fx_compact = False
+        self.assertTrue(on())
+        s._compact = s._lite = True
+        self.assertFalse(on())              # 軽量・ほかのモード
+        s._end_fx_compact = True
+        self.assertTrue(on())               # 作譜の再生中
+        s.chart_preview._playing = False
+        self.assertFalse(on())              # 作譜で止めているとき
 
     def test_starts_after_delay_and_sounds_once(self):
         lane = _Lane([10.0])

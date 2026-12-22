@@ -92,6 +92,16 @@ START_DELAY = 1.8
 #: 演出の声(skin 内の相対パス。skin_map が TNDE の ogg をデコードして置く)。
 SOUND = {"donda": "9_End/DondaFullCombo.wav", "fullcombo": "9_End/FullCombo.wav",
          "clear": "9_End/Clear.wav", "failed": "9_End/Failed.wav"}
+#: 〔クリアボイス〕を切ったとき。どんちゃんの声だけを抜いた音(効果音は鳴らす)。
+#: クリアとクリア失敗には、もともと声が入っていない。
+SOUND_NO_VOICE = dict(SOUND, donda="9_End/DondaFullCombo_NoVoice.wav",
+                      fullcombo="9_End/FullCombo_NoVoice.wav")
+
+
+def sound_rel(kind, voice=True):
+    """演出の音の相対パス。無い種類なら None。"""
+    return (SOUND if voice else SOUND_NO_VOICE).get(kind)
+
 
 #: クリア失敗。TNDE が描き上げてある26コマ(600x230)を30コマ/秒で流し、
 #: そのあとは Clear_Failed1(倒れたバチが揺れる3段、各150)を繰り返す。
