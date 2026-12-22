@@ -1,4 +1,4 @@
-"""上のツールバーの〔ランチャーに戻る〕。"""
+"""メニューの「ランチャーに戻る」。"""
 import unittest
 from unittest import mock
 
@@ -19,7 +19,7 @@ class BackToLauncherTest(unittest.TestCase):
             win._open_path(str(p))
             QTest.qWait(50)
             self.assertFalse(win.is_start_screen_visible())
-            self.assertTrue(win.btn_launcher.isVisible())
+            self.assertTrue(win.act_launcher.isVisible())
 
             # 未保存があれば聞く。やめたら何も変わらない。
             win.editor.setFocus()
@@ -27,7 +27,7 @@ class BackToLauncherTest(unittest.TestCase):
             self.assertTrue(win.editor.modified_lines)
             with mock.patch.object(QMessageBox, "question",
                                    return_value=QMessageBox.Cancel) as q:
-                win.btn_launcher.click()
+                win.act_launcher.trigger()
             self.assertEqual(q.call_count, 1)
             self.assertFalse(win.is_start_screen_visible())
             self.assertEqual(win.current_file, str(p))
@@ -35,9 +35,10 @@ class BackToLauncherTest(unittest.TestCase):
             # 保存しないで戻る。元のファイルはそのまま、譜面は閉じる。
             with mock.patch.object(QMessageBox, "question",
                                    return_value=QMessageBox.No):
-                win.btn_launcher.click()
+                win.act_launcher.trigger()
             self.assertTrue(win.is_start_screen_visible())
             self.assertFalse(win.toolbar_top.isVisible())
+            self.assertFalse(win.act_launcher.isVisible())
             self.assertIsNone(win.current_file)
             self.assertFalse(win.isWindowModified())
             self.assertEqual(p.read_text(encoding="cp932"), TJA)
