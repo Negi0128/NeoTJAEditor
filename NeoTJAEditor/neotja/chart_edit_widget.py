@@ -4849,27 +4849,19 @@ class ChartEditWaveform(WaveformWidget):
             x = self._sec_to_x(float(t))
             col = QColor(color)
             left, right = self.LANE_X0, self.width()
-            # **画面の外に居るときは端へ寄せて矢印を出す。** 消してしまうと
-            # 「ここ見て」と言われてもどちらへ送ればいいか分からない
-            # (利用者の要望 2026-10-16)。
-            out = "" if left <= x <= right else ("←" if x < left else "→")
-            if not out:
-                p.setPen(QPen(col, 2, Qt.DashLine))
-                p.drawLine(x, self.RULER_H, x, h)
-            label = (out + str(name)) if out else str(name)
+            # 画面の外に居る人は出さない(利用者の指定 2026-12-24。前は端に
+            # 矢印つきの名札を寄せていた)。行き先はルームの窓から飛べる。
+            if not left <= x <= right:
+                continue
+            p.setPen(QPen(col, 2, Qt.DashLine))
+            p.drawLine(x, self.RULER_H, x, h)
+            label = str(name)
             tw = fm.horizontalAdvance(label) + 8
             th = fm.height() + 2
-            if out == "←":
-                lx = left + 2
-            elif out == "→":
-                lx = right - tw - 2
-            else:
-                lx = x + 3
-                if lx + tw > right:
-                    lx = x - 3 - tw
+            lx = x + 3
+            if lx + tw > right:
+                lx = x - 3 - tw
             ly = self.RULER_H + 2
-            if out:
-                col.setAlpha(150)       # 外に居るぶんは控えめに
             p.fillRect(lx, ly, tw, th, col)
             p.setPen(QColor("#10141d"))
             p.drawText(lx + 4, ly + fm.ascent() + 1, label)
