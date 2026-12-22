@@ -1480,14 +1480,12 @@ class NameplateRenderer:
         self.data = None
         self.layout = None      # None なら NAMEPLATE_LAYOUT の配置を使う
         self._paths = {}
-        self._baked = {}
         self._title_pm = False
         self._title_src = None
 
     def invalidate(self):
         """覚えている字形と焼いた絵を捨てる。字形を差し替えたときに呼ぶ。"""
         self._paths.clear()
-        self._baked.clear()
         self._title_pm = False
 
     # -- 部品 --------------------------------------------------------
@@ -1551,17 +1549,14 @@ class NameplateRenderer:
         p.translate(cx, box[1] + box[3] / 2.0 + off[1])
         if squeeze != 1.0:
             p.scale(squeeze, 1.0)
-        baked = (bake_text(p, self._baked, ck, path, outline, outline_w, fill)
-                 if outline_w > 0 else None)
-        if baked is None:
-            if outline_w > 0:
-                p.strokePath(path, QPen(QColor(outline), outline_w,
-                                        Qt.SolidLine, Qt.RoundCap,
-                                        Qt.RoundJoin))
-            p.fillPath(path, _text_brush(fill, path.boundingRect()))
-        else:
-            pm, at = baked
-            p.drawPixmap(at, pm)
+        # 字は絵にせず、輪郭のまま描く。1枚の絵にしてから半端な位置へ
+        # 貼ると、そのたびに甘くなる(ゲーム画面ではどのみち板ごと1枚に
+        # 焼くので、毎コマの負担にはならない)。
+        if outline_w > 0:
+            p.strokePath(path, QPen(QColor(outline), outline_w,
+                                    Qt.SolidLine, Qt.RoundCap,
+                                    Qt.RoundJoin))
+        p.fillPath(path, _text_brush(fill, path.boundingRect()))
         p.restore()
 
     @staticmethod
@@ -2726,7 +2721,7 @@ class _GameScreenBase:
     NAMEPLATE_BAKE_SIZE = (900, 460)
 
     def _nameplate_baked(self):
-        """焼いたネームプレートと貼る位置 (QPixmap, QPoint)。無ければ (None, None)。
+        """焼いたネームプレートと貼る位置 (QPixmap, QPointF)。無ければ (None, None)。
 
         中身・部品シート・字形のどれかが変わったときだけ焼き直す。"""
         sheet = nameplate_sheet(self._skin.get("nameplate_parts"))
@@ -2737,24 +2732,31 @@ class _GameScreenBase:
             r.family = self._title_family
             r.invalidate()
             self._np_baked = None
-        key = (_NP_EPOCH, id(sheet), self._title_family,
+        scale = max(0.25, min(4.0, self._dpr))
+        key = (_NP_EPOCH, id(sheet), self._title_family, round(scale, 4),
                tuple(sorted((k, str(v)) for k, v in (data or {}).items())))
         if self._np_baked is not None and self._np_baked_key == key:
             return self._np_baked
         r.data = data
         self._np_baked_key = key
-        self._np_baked = self._bake_nameplate(r)
+        self._np_baked = self._bake_nameplate(r, scale)
         return self._np_baked
 
-    def _bake_nameplate(self, r):
-        ox, oy = self.NAMEPLATE_BAKE_ORIGIN
-        w, h = self.NAMEPLATE_BAKE_SIZE
+    def _bake_nameplate(self, r, scale=1.0):
+        """描き先の倍率(録画の1080pは1.5、拡大表示・高DPIはその倍率)で焼く。
+
+        以前はいつも等倍で焼いていて、大きく描くときに引き伸ばされて
+        ぼやけていた(利用者の指摘 2026-12-23)。"""
+        # 左上は描き先の画素にぴったり合わせる(半端だと貼るときに甘くなる)。
+        ox, oy = (round(v * scale) for v in self.NAMEPLATE_BAKE_ORIGIN)
+        w, h = (int(math.ceil(v * scale)) for v in self.NAMEPLATE_BAKE_SIZE)
         canvas = QPixmap(w, h)
         canvas.fill(Qt.transparent)
         q = QPainter(canvas)
         q.setRenderHint(QPainter.SmoothPixmapTransform, True)
         q.setRenderHint(QPainter.Antialiasing, True)
         q.translate(-ox, -oy)
+        q.scale(scale, scale)
         try:
             r.draw(q)
         finally:
@@ -2763,7 +2765,9 @@ class _GameScreenBase:
         if box is None:
             return (None, None)
         x, y, bw, bh = box
-        return (canvas.copy(x, y, bw, bh), QPoint(ox + x, oy + y))
+        pm = canvas.copy(x, y, bw, bh)
+        pm.setDevicePixelRatio(scale)
+        return (pm, QPointF((ox + x) / scale, (oy + y) / scale))
 
     def _load_gauge_rainbow(self):
         """skin/GaugeRainbow/0..11.png を読む。1枚でも欠けたら None。"""
