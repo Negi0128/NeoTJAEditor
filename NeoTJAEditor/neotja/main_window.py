@@ -912,7 +912,7 @@ class MainWindow(QMainWindow):
         self.start_screen.settings_requested.connect(self.open_settings)
         self.start_screen.file_dropped.connect(self._open_dropped)
         self.start_screen.player_requested.connect(self._show_player)
-        self.start_screen.multi_create_requested.connect(self.multi_new_room)
+        self.start_screen.multi_create_requested.connect(self.collab_create_room)
         self.start_screen.multi_join_requested.connect(self.collab_join)
         self.start_screen.set_player_locked(not self.player_unlocked())
         # 同居 Player(neotja/player/host.py)。初めて「Player を起動」を
@@ -940,6 +940,8 @@ class MainWindow(QMainWindow):
     def _leave_start_screen(self):
         """起動画面を片付けて分割画面へ。開く/新規作成が決まったときに呼ぶ。
         何度呼んでも害は無い(すでに分割画面なら何もしない)。"""
+        if self._collab_wait_page is not None:
+            return      # 待合室で TJA を選んだだけ。Editor へは開始で入る
         stack = getattr(self, "central_stack", None)
         if self.is_player_visible():
             # Player の最中によそ(2つ目の起動で渡された TJA など)から
@@ -3209,6 +3211,8 @@ class MainWindow(QMainWindow):
     # File I/O
     # ------------------------------------------------------------------
     def _unsaved_check(self) -> bool:
+        if not self._collab_may_switch():
+            return False
         # DAW で切り貼りした音源が先(保存すると WAVE: が替わることがあり、
         # それは下の TJA の確認で一緒に保存できる)。
         dock = getattr(self, "preview_dock", None)
@@ -3468,8 +3472,6 @@ class MainWindow(QMainWindow):
             self.editor.checkpointsChanged.emit()
             self._refresh_title()
             self._mark_saved()
-            # 合作の UI は外してある(2026-11-12)ので、合作中かの確認
-            # (_collab_check_file)は呼ばない — neotja.collab を読み込まない。
             self._push_recent(path)
             # 起動画面から開いたときはここで分割画面へ。切り替えは解析
             # (_force_update)より前 — 右ペインが見えてから再生画面の倍率を
@@ -3898,6 +3900,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         # _updating means the unsaved check already ran and the updater batch is
         # armed and waiting on this process to exit - vetoing here would hang it.
+        self._closing = True        # 合作中かの確認はしない(下で必ず退室する)
         if self._updating or self._unsaved_check():
             # 動画の書き出しは裏で走っている(RecordDialog はモーダルではない)
             # ので、気づかずに閉じようとすることがある。中止してよいか聞く。
@@ -3908,6 +3911,7 @@ class MainWindow(QMainWindow):
                         self, "動画を書き出す",
                         "動画の書き出しが進行中です。中止して終了しますか？\n"
                         "（書きかけの動画は残りません）") != QMessageBox.Yes:
+                    self._closing = False
                     event.ignore()
                     return
             # ダイアログが開いていれば、走っていてもいなくてもここで畳む。
@@ -3956,6 +3960,7 @@ class MainWindow(QMainWindow):
                 self._discord = None
             event.accept()
         else:
+            self._closing = False
             event.ignore()
 
     # ------------------------------------------------------------------
@@ -4785,6 +4790,8 @@ class MainWindow(QMainWindow):
         self.preview_dock.refresh_theme()
         self._restyle_bottom_controls()
         self.start_screen.refresh_theme()
+        if self._collab_wait_page is not None:
+            self._collab_wait_page.refresh_theme()
         if self.player_page is not None:
             self.player_page.refresh_theme()
 
@@ -5180,6 +5187,10 @@ class MainWindow(QMainWindow):
         cs.songReceived.connect(self._collab_song_arrived)
         cs.opsReceived.connect(self._collab_take_ops)
         cs.playReceived.connect(self._collab_take_play)
+        cs.chatReceived.connect(self._collab_take_chat)
+        cs.roomChanged.connect(self._collab_sync_waiting)
+        cs.stateChanged.connect(self._collab_sync_waiting)
+        cs.ended.connect(self._collab_ended)
         cs.locksChanged.connect(lambda: self._collab_lobby and self._collab_lobby.refresh())
         self.preview_dock.audio.playingChanged.connect(self._collab_play_changed)
         cs.locksChanged.connect(self._collab_lock_check)
@@ -5212,7 +5223,12 @@ class MainWindow(QMainWindow):
 
     #: 離れた相手への入口(cloudflared)。ルームを閉じたら必ず止める。
     _collab_tunnel = None
-    _collab_room_dialog = None
+    #: 待合室(neotja/waiting_room.py)。居る間だけある。
+    _collab_wait_page = None
+    #: 招待コード(入口ができるまで空)。
+    _collab_code = ""
+    #: 終了の途中か(合作中かの確認を出さない)。
+    _closing = False
 
     def _collab_ask(self, mode):
         """名前(と合言葉)を聞く。やめたら None。"""
@@ -5292,38 +5308,194 @@ class MainWindow(QMainWindow):
             % (os.path.basename(root), "(音源も)" if wave_name else ""), 8000)
         return dst
 
-    # ---- NeoTJA MultiEditor の入口(起動画面の「ルーム」) ----
-    #: 新規作成でルームを作っている最中か(作る場所を合作フォルダにする)。
+    # ---- NeoTJA MultiEditor: 作成 → 待合室 → 開始(利用者の指定 2026-12-23) ----
+    #: 待合室で TJA を用意している最中か。新規作成の置き場所を合作フォルダに
+    #: し、ほかの口(メニューなど)から譜面を開くのと区別する。
     _multi_making = False
 
-    def multi_new_room(self):
-        """新規作成でルームを作る: いつもの新規作成を合作フォルダの中で行い、
-        できたらそのままルームを開く。"""
+    def collab_create_room(self):
+        """ルームを作って待合室へ。使う TJA は待合室で選ぶ。"""
         if not self._unsaved_check():
             return
+        got = self._collab_ask("create")
+        if got is None:
+            return
+        cs = self.collab()
+        cs.name = got[0]
+        if not cs.start_host(self.COLLAB_PORT, waiting=True):
+            self._collab_tell("ルームを作れませんでした。\n"
+                              "ほかの NeoTJAEditor でルームを開いていないか確認してください。")
+            return
+        self._collab_code = ""
+        self._collab_enter_waiting(True)
+        self._collab_start_tunnel(cs)
+
+    def collab_join(self):
+        """招待コードで入室して待合室へ。"""
+        if not self._unsaved_check():
+            return
+        got = self._collab_ask("join")
+        if got is None:
+            return
+        name, code = got
+        cs = self.collab()
+        cs.name = name
+        cs.client_id = self._collab_client_id()
+        if not cs.join(code):
+            self._collab_tell("招待コードが正しくありません。")
+            return
+        self._collab_enter_waiting(False)
+
+    def _collab_client_id(self):
+        """このアプリの見分け。キックされた人の入り直しを断るのに使う。"""
+        cid = self.config_data.get("collab_id")
+        if not cid:
+            import uuid
+            cid = self.config_data["collab_id"] = uuid.uuid4().hex
+            settings_mod.save_settings(self.config_data)
+        return cid
+
+    def _collab_tell(self, text):
+        QMessageBox.information(self, "合作", text)
+
+    def _collab_enter_waiting(self, host):
+        from neotja.collab import MAX_PEOPLE
+        from neotja.waiting_room import WaitingRoom
+        self._collab_drop_waiting()
+        page = WaitingRoom(host, MAX_PEOPLE)
+        page.leave_requested.connect(self._collab_leave_ask)
+        page.start_requested.connect(self._collab_begin)
+        page.tja_new_requested.connect(self._collab_wait_new)
+        page.tja_pick_requested.connect(self._collab_wait_pick)
+        page.tja_dropped.connect(self._collab_wait_use)
+        page.kick_requested.connect(self.collab_kick)
+        page.chat_sent.connect(lambda t: self._collab and self._collab.send_chat(t))
+        self._collab_wait_page = page
+        self.central_stack.addWidget(page)
+        self._close_preview_popout()
+        self.toolbar_top.hide()
+        self.central_stack.setCurrentWidget(page)
+        self._collab_sync_waiting()
+
+    def _collab_drop_waiting(self):
+        page, self._collab_wait_page = self._collab_wait_page, None
+        if page is not None:
+            page.hide()
+            self.central_stack.removeWidget(page)
+            page.deleteLater()
+
+    def _collab_sync_waiting(self):
+        """待合室の中身(参加者・使う TJA)を今のものにする。"""
+        page, cs = self._collab_wait_page, self._collab
+        if page is None or cs is None or not cs.is_on():
+            return
+        host = cs.host_name()
+        page.set_people([(n, self._collab_peer_color(n), n == host, n == cs.name)
+                         for n in cs.people()])
+        info = cs.room_info
+        page.set_tja(info.get("title"), info.get("subtitle"), info.get("courses"))
+        page.set_wait_text("ホストの開始を待っています" if host else "接続しています…")
+
+    def _collab_wait_new(self):
+        """待合室の「新規作成」。いつもの新規作成を合作フォルダの中で行う。"""
         before = (self.current_file, self.editor.document().revision())
         self._multi_making = True
         try:
-            self.new_file_dialog(browse_audio=True)
+            self.new_file_dialog()
+            if (self.current_file, self.editor.document().revision()) == before:
+                return                      # やめた
+            self._collab_offer_tja()
         finally:
             self._multi_making = False
-        if (self.current_file, self.editor.document().revision()) == before:
-            return                      # やめた
-        self.collab_host()
 
-    def multi_copy_room(self):
-        """手元の TJA を写してルームを作る。元のファイルには触らない。"""
-        from PySide6.QtWidgets import QFileDialog
-        if not self._unsaved_check():
-            return
+    def _collab_wait_pick(self):
+        """待合室の「TJA を選択」。"""
         path, _f = QFileDialog.getOpenFileName(
-            self, "ルームに持ち込む TJA", self.config_data.get("last_open_dir", ""),
+            self, "使用する TJA", self.config_data.get("last_open_dir", ""),
             "TJA (*.tja);;すべて (*.*)")
-        if not path:
+        if path:
+            self._collab_wait_use(path)
+
+    def _collab_wait_use(self, path):
+        """手元の TJA を写して使う。元のファイルには触らない。"""
+        self._multi_making = True
+        try:
+            if self._unsaved_check() and self._collab_copy_in(path):
+                self._collab_offer_tja()
+        finally:
+            self._multi_making = False
+
+    def _collab_offer_tja(self):
+        """用意した譜面を「使用する TJA」にして、待っている人へ知らせる。"""
+        from neotja.start_screen import scan_tja_header
+        cs = self._collab
+        if cs is None or cs.role != "host" or self._collab_move_into_dir() is None:
             return
-        dst = self._collab_copy_in(path)
-        if dst:
-            self.collab_host()
+        title, courses = scan_tja_header(self.current_file)
+        sub = ""
+        for line in self.editor.toPlainText().split("\n")[:80]:
+            if line.strip().upper().startswith("SUBTITLE:"):
+                sub = line.split(":", 1)[1].strip()
+                if sub[:2] in ("--", "++"):
+                    sub = sub[2:].strip()
+                break
+        cs.set_room_info(title, sub, courses)
+
+    def _collab_begin(self):
+        """ホストの「合作を開始」。全員を Editor へ入れる。"""
+        cs = self._collab
+        if cs is None or cs.role != "host" or not cs.room_info:
+            return
+        self._collab_drop_waiting()
+        self._leave_start_screen()
+        cs.song_offer(self._collab_wave_in_dir())
+        cs.begin()
+        self.open_collab_lobby()
+
+    def _collab_may_switch(self):
+        """別の譜面へ移ってよいか。合作中はルームから出てからにする
+        (そのまま開くと、全員の譜面がそれに置き換わってしまう)。"""
+        cs = self._collab
+        if (cs is None or not cs.is_on() or self._multi_making
+                or self._collab_applying or self._closing or self._updating):
+            return True
+        if QMessageBox.question(
+                self, "合作", "ルームから出て続けますか？") != QMessageBox.Yes:
+            return False
+        self.collab_stop()
+        return True
+
+    def _collab_take_chat(self, who, text):
+        page = self._collab_wait_page
+        if page is not None:
+            page.chat.add(who, self._collab_peer_color(who), text)
+        if self._collab_lobby is not None:
+            self._collab_lobby.add_chat(who, text)
+
+    def collab_kick(self, who):
+        cs = self._collab
+        if cs is None or cs.role != "host" or not who or who == cs.name:
+            return
+        if QMessageBox.question(
+                self, "キック", "「%s」をキックしますか？" % who) == QMessageBox.Yes:
+            cs.kick(who)
+
+    def collab_invite_code(self):
+        """渡す招待コード。入口がまだなら空、作れなかったら LAN 用。"""
+        cs = self._collab
+        return self._collab_code if cs is not None and cs.role == "host" else ""
+
+    #: 自分から出たのではない終わり方の説明。
+    _COLLAB_ENDED = {
+        "kicked": "ホストによってルームから外されました。",
+        "full": "ルームは満員です。",
+        "fail": "ルームに接続できませんでした。",
+        "lost": "ホストとの接続が切れました。",
+    }
+
+    def _collab_ended(self, reason):
+        self.collab_stop()
+        self._collab_tell(self._COLLAB_ENDED.get(reason, self._COLLAB_ENDED["lost"]))
 
     def _collab_copy_in(self, src):
         """src の TJA(と音源)を合作フォルダへ写して開く。写した道筋を返す。"""
@@ -5374,36 +5546,6 @@ class MainWindow(QMainWindow):
     def _collab_open_lobby_later(self):
         QTimer.singleShot(0, self.open_collab_lobby)
 
-    def collab_host(self):
-        """ルームを作る。家の中の招待コードはすぐ、ネット越しは出来たら足す。"""
-        got = self._collab_ask("create")
-        if got is None:
-            return
-        if self._collab_move_into_dir() is None:
-            return
-        cs = self.collab()
-        cs.name = got[0]
-        code = cs.start_host()
-        if not code:
-            return
-        # 合作フォルダへ写した音源を、入ってきた人へ送れるようにする。
-        # **start_host() のあとで登録する** — あれは中で stop() を呼び、
-        # 部屋ごとの持ち物を忘れるので、先に登録すると消される。
-        cs.song_offer(self._collab_wave_in_dir())
-        from neotja.dialogs.collab_room_dialog import CollabRoomDialog
-        dlg = CollabRoomDialog(cs.codes() or [code], self)
-        dlg.finished.connect(lambda _r: self._collab_forget_room_dialog())
-        self._collab_room_dialog = dlg
-        dlg.show()
-        self._collab_start_tunnel(cs)
-        self._collab_update_title()
-        self.open_collab_lobby()
-
-    def _collab_forget_room_dialog(self):
-        dlg, self._collab_room_dialog = self._collab_room_dialog, None
-        if dlg is not None:
-            dlg.deleteLater()
-
     def _collab_start_tunnel(self, cs):
         """離れた相手のための入口を立てる。
 
@@ -5411,6 +5553,7 @@ class MainWindow(QMainWindow):
         足すだけなので、作れなければ家の中だけの合作として続ける。"""
         from neotja.tunnel import Tunnel
         self._collab_stop_tunnel()
+        self._collab_set_code("", "用意しています…")
         tun = Tunnel(self)
         tun.ready.connect(self._collab_tunnel_ready)
         tun.failed.connect(self._collab_tunnel_failed)
@@ -5426,54 +5569,41 @@ class MainWindow(QMainWindow):
 
     def _collab_tunnel_ready(self, url):
         from neotja.collab import CODE_PREFIX
-        code = CODE_PREFIX + url
-        if self._collab_room_dialog is not None:
-            self._collab_room_dialog.set_net_code(code)
+        self._collab_set_code(CODE_PREFIX + url)
         self.statusBar().showMessage(
             "合作: 離れた相手も入れるようになりました", 6000)
 
     def _collab_tunnel_waiting(self, _url, secs):
-        if self._collab_room_dialog is not None:
-            self._collab_room_dialog.set_net_waiting(secs)
+        left = int(self.COLLAB_TUNNEL_SEC - float(secs))
+        self._collab_set_code("", "用意しています… 残りおよそ %d 秒" % left
+                              if left > 0 else "用意しています… もう少しです")
 
     def _collab_tunnel_failed(self, why):
-        if self._collab_room_dialog is not None:
-            self._collab_room_dialog.set_net_error(why)
+        """インターネット用が作れなかった。同じ欄に LAN 用のコードを出す。"""
+        cs = self._collab
+        if cs is not None and cs.role == "host":
+            self._collab_set_code(cs.code())
         self.statusBar().showMessage("合作: %s" % why, 8000)
 
-    def collab_join(self):
-        got = self._collab_ask("join")
-        if got is None:
-            return
-        name, code = got
-        cs = self.collab()
-        cs.name = name
-        cs.song = self._collab_song_tag()
-        cs.join(code)
-        self._collab_update_title()
+    #: 入口ができるまでの見込み(秒)。実測 60 秒前後。
+    COLLAB_TUNNEL_SEC = 60.0
+    #: 待ち受ける口。試験では 0(空いている所)にする。
+    COLLAB_PORT = 7391
 
-    def _collab_check_file(self, path):
-        """合作中によその譜面を開いたら、巻き込まないように退室する。
-
-        合作はフォルダの中だけの約束(利用者の指定 2026-10-16)。開いたまま
-        繋がっていると、相手の書き換えがその譜面へ入ってしまう。"""
-        from neotja.collab import in_collab_dir
-        cs = self._collab
-        if cs is None or not cs.is_on() or in_collab_dir(path):
-            return
-        self.collab_stop()
-        QMessageBox.information(
-            self, "合作",
-            "合作フォルダの外の譜面を開いたので、ルームから出ました。\n"
-            "合作で触れるのはアプリの隣の「合作」フォルダの中だけです。")
+    def _collab_set_code(self, code, note=""):
+        self._collab_code = str(code or "")
+        if self._collab_wait_page is not None:
+            self._collab_wait_page.set_code(self._collab_code, note)
 
     def collab_stop(self):
         """退室。**入口も必ず閉じる**(開けたままだと外から入れてしまう)。"""
         self._collab_stop_tunnel()
-        if self._collab_room_dialog is not None:
-            self._collab_room_dialog.close()
+        self._collab_code = ""
         if self._collab is not None:
             self._collab.stop()
+        if self._collab_wait_page is not None:
+            self._collab_drop_waiting()
+            self._show_start_screen()
         self._collab_update_title()
 
     # ---- 音源の受け渡し ----
@@ -5539,9 +5669,12 @@ class MainWindow(QMainWindow):
     _collab_here_last = None
     #: 相手ごとの色。名前から決めるので、席順が変わっても色は変わらない。
     _COLLAB_COLORS = ("#7aa2f7", "#9ece6a", "#e0af68", "#bb9af7", "#f7768e",
-                      "#2ac3de")
+                      "#2ac3de", "#ff9e64", "#ff7ac6", "#73daca", "#c0caf5")
 
     def _collab_peer_color(self, name):
+        cs = self._collab
+        if cs is not None and name in cs.colors:    # ホストが重ならないよう決めたもの
+            return self._COLLAB_COLORS[cs.colors[name] % len(self._COLLAB_COLORS)]
         n = sum(ord(c) for c in str(name)) if name else 0
         return self._COLLAB_COLORS[n % len(self._COLLAB_COLORS)]
 
@@ -5663,11 +5796,11 @@ class MainWindow(QMainWindow):
     def _collab_on_change(self, pos, removed, added):
         """この窓で本文が変わった。合作していれば配る。"""
         cs = self._collab
-        if cs is None or not cs.is_on() or self._collab_applying:
+        if cs is None or not cs.is_on() or not cs.started or self._collab_applying:
             return
         # **書いていいのは編集モードの人だけ。** 読むだけの側でも、ファイルを
         # 開く・貰った譜面を保存して開くといった操作で本文は入れ替わる。合作中に
-        # 合作フォルダの外を開くと退室する(_collab_check_file)ので、ここへは
+        # 別の譜面を開くと退室する(_collab_may_switch)ので、ここへは
         # 来ない。
         ins = ""
         if added:
@@ -5889,9 +6022,11 @@ class MainWindow(QMainWindow):
         開いている譜面の上に相手の本文を貼ると、自分の作りかけを壊して
         しまう(利用者の指定 2026-10-16: 合作はあのフォルダの中だけ)。"""
         from neotja.collab import in_collab_dir
-        if text == self.editor.toPlainText():
+        waiting = self._collab_wait_page is not None
+        if text == self.editor.toPlainText() and not waiting:
             return
-        if not in_collab_dir(self.current_file):
+        if waiting or not in_collab_dir(self.current_file):
+            self._collab_drop_waiting()     # 開始された。Editor へ入る
             if self._collab_adopt_file(text):
                 self._collab_open_lobby_later()
                 return
@@ -5953,13 +6088,13 @@ class MainWindow(QMainWindow):
     def _collab_update_title(self):
         """窓の肩書きに合作の様子を出す。"""
         cs = self._collab
-        if cs is None or not cs.is_on():
+        if cs is None or not cs.is_on() or not cs.started:
             self._collab_tag = ""
         else:
             self._collab_tag = "  [合作 %s / %d人]" % (
-                "ルーム主" if cs.role == "host" else "参加", len(cs.everyone()))
+                "ホスト" if cs.role == "host" else "参加", len(cs.people()))
         self._refresh_title()
-        on = cs is not None and cs.is_on()
+        on = cs is not None and cs.is_on() and cs.started
         menu = getattr(self, "_menu_room", None)
         if menu is not None:
             menu.menuAction().setVisible(on)
@@ -5980,9 +6115,10 @@ class MainWindow(QMainWindow):
                 t.stop()
                 self.collab_follow_view_who = ""
                 self.collab_sync_play_who = ""
-                lobby = self._collab_lobby
-                if lobby is not None:
+                lobby, self._collab_lobby = self._collab_lobby, None
+                if lobby is not None:       # 次のルームでは作り直す
                     lobby.close()
+                    lobby.deleteLater()
 
     _collab_was_on = False
     _collab_autosave_timer = None
@@ -6366,6 +6502,8 @@ class MainWindow(QMainWindow):
                 *settings_mod.effective_hit_sound_paths(self.config_data))
             self.preview_dock.refresh_theme()
             self.start_screen.refresh_theme()
+            if self._collab_wait_page is not None:
+                self._collab_wait_page.refresh_theme()
             self.start_screen.set_player_locked(not self.player_unlocked())
             self.preview_dock.apply_daw_lock()
             self.preview_dock.refresh_nameplate()

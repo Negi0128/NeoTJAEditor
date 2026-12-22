@@ -144,52 +144,174 @@ class FreeEditTest(unittest.TestCase):
                 close_test_editor(guest)
 
 
-if __name__ == "__main__":
-    unittest.main()
+class WaitingRoomTest(unittest.TestCase):
+    """ルームを作成 → 待合室 → 入室 → 開始 → Editor(利用者の指定 2026-12-23)。"""
 
-
-class StartScreenRoomTest(unittest.TestCase):
     @real_qt_test
-    def test_copy_in_then_guest_joins_from_start_screen(self):
+    def test_create_wait_join_kick_chat_begin(self):
         import os
         from neotja import collab
         from neotja.main_window import MainWindow
-        from PySide6.QtWidgets import QApplication, QFileDialog
+        from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+        told = []
         with tempfile.TemporaryDirectory() as cdir, \
                 mock.patch.object(collab, "collab_dir", lambda: cdir), \
+                mock.patch.object(collab, "local_addresses", lambda: ["127.0.0.1"]), \
+                mock.patch.object(MainWindow, "COLLAB_PORT", 0), \
                 mock.patch.object(MainWindow, "_collab_start_tunnel", lambda self, cs: None), \
+                mock.patch.object(MainWindow, "_collab_tell", lambda self, t: told.append(t)), \
+                mock.patch.object(QMessageBox, "question", lambda *a, **k: QMessageBox.Yes), \
                 editor_session() as (host, root):
             src_text = open_test_chart(host, root, body="1000,\n2000,")
             src = os.path.join(str(root), "test.tja")
-            host._unsaved_check = lambda: True
-            with mock.patch.object(QFileDialog, "getOpenFileName", lambda *a, **k: (src, "")), \
-                    mock.patch.object(MainWindow, "_collab_ask",
-                                      lambda self, mode: ("ホスト", "")):
-                host.multi_copy_room()
-            hs = host._collab
-            self.assertTrue(hs is not None and hs.role == "host")
-            self.assertTrue(collab.in_collab_dir(host.current_file))
-            self.assertTrue(os.path.exists(os.path.join(cdir, "test.wav")))  # 音源も写った
-            with open(src, encoding="cp932") as f:
-                self.assertEqual(f.read(), src_text)                    # 元はそのまま
-            self.assertNotIn(os.path.abspath(host.current_file),
-                             host.config_data.get("recent_files", []))
-            guest = MainWindow(QApplication.instance())
-            try:
-                code = hs.code().replace("0.0.0.0", "127.0.0.1")
-                with mock.patch.object(MainWindow, "_collab_ask",
-                                       lambda self, mode: ("ゲスト", code)):
-                    guest.collab_join()
-                self.assertTrue(_wait(lambda: guest.editor.toPlainText()
-                                      == host.editor.toPlainText()))
-                self.assertTrue(_wait(lambda: collab.in_collab_dir(guest.current_file or "")))
-                self.assertEqual(guest.central_stack.currentIndex(), 1)  # 起動画面から出た
-            finally:
+            names = []
+            guests = []
+
+            def ask(win, mode):
+                return names.pop(0), (host._collab.code() if mode == "join" else "")
+
+            def join(name, cid):
+                g = MainWindow(QApplication.instance())
+                guests.append(g)
+                g.config_data["collab_id"] = cid
+                g._show_start_screen()
+                names.append(name)
+                g.collab_join()
+                return g
+
+            with mock.patch.object(MainWindow, "_collab_ask", ask):
                 try:
-                    guest._collab.stop()
-                except Exception:
-                    pass
-                hs.stop()
-                guest.editor.modified_lines.clear()
-                guest.setWindowModified(False)
-                close_test_editor(guest)
+                    host._show_start_screen()
+                    names.append("ホスト")
+                    host.start_screen.btn_multi_create.click()
+                    hs, page = host._collab, host._collab_wait_page
+                    self.assertEqual(hs.role, "host")
+                    self.assertIs(host.central_stack.currentWidget(), page)
+                    self.assertFalse(page.btn_start.isEnabled())    # TJA がまだ
+
+                    # LAN 用のコードは、入口が作れなかったときだけ出す。
+                    self.assertFalse(page.btn_copy.isEnabled())
+                    host._collab_tunnel_failed("x")
+                    self.assertEqual(host.collab_invite_code(), hs.code())
+                    self.assertTrue(page.btn_copy.isEnabled())
+
+                    a = join("たろう", "id-a")
+                    self.assertTrue(_wait(lambda: len(hs.people()) == 2))
+                    self.assertTrue(_wait(lambda: a._collab.people() == ["ホスト", "たろう"]))
+                    self.assertIs(a.central_stack.currentWidget(), a._collab_wait_page)
+                    self.assertFalse(a._collab.started)
+                    b = join("はなこ", "id-b")
+                    self.assertTrue(_wait(lambda: len(a._collab.people()) == 3))
+                    # 色は重ならず、どの画面でも同じ。
+                    cols = [host._collab_peer_color(n) for n in hs.people()]
+                    self.assertEqual(len(set(cols)), 3)
+                    self.assertEqual(cols, [a._collab_peer_color(n) for n in hs.people()])
+
+                    # チャットは全員へ1回ずつ。本文は HTML として読まない。
+                    a._collab_wait_page.chat.edit.setText("<b>よろしく</b>")
+                    a._collab_wait_page.chat.btn_send.click()
+                    want = [("たろう", "<b>よろしく</b>")]
+                    self.assertTrue(_wait(lambda: b._collab.chat_log == want))
+                    self.assertEqual((a._collab.chat_log, hs.chat_log), (want, want))
+                    self.assertIn("<b>よろしく</b>", page.chat.log.toPlainText())
+
+                    # キック。同じアプリからは名前を変えても入り直せない。
+                    host.collab_kick("はなこ")
+                    self.assertTrue(_wait(lambda: not b._collab.is_on()))
+                    self.assertTrue(_wait(lambda: hs.people() == ["ホスト", "たろう"]))
+                    self.assertTrue(b.is_start_screen_visible())
+                    self.assertIn("外されました", told[-1])
+                    n = len(told)
+                    names.append("べつの名")
+                    b.collab_join()
+                    self.assertTrue(_wait(lambda: len(told) > n))
+                    self.assertIn("外されました", told[-1])
+                    self.assertEqual(hs.people(), ["ホスト", "たろう"])
+
+                    # 使う TJA。待合室のまま、曲名が相手にも出る。元は触らない。
+                    with mock.patch.object(QFileDialog, "getOpenFileName",
+                                           lambda *a, **k: (src, "")):
+                        page.btn_pick.click()
+                    self.assertIs(host.central_stack.currentWidget(), page)
+                    self.assertTrue(collab.in_collab_dir(host.current_file))
+                    self.assertTrue(os.path.exists(os.path.join(cdir, "test.wav")))
+                    with open(src, encoding="cp932") as f:
+                        self.assertEqual(f.read(), src_text)
+                    self.assertTrue(_wait(lambda: a._collab.room_info == hs.room_info
+                                          and a._collab.room_info))
+                    self.assertFalse(a._collab.started)
+
+                    # 開始。全員が Editor に入り、同じ譜面になる。
+                    page.btn_start.click()
+                    self.assertTrue(_wait(lambda: a._collab.started
+                                          and a.editor.toPlainText() == host.editor.toPlainText()))
+                    for w in (host, a):
+                        self.assertIsNone(w._collab_wait_page)
+                        self.assertEqual(w.central_stack.currentIndex(), 1)
+                        self.assertFalse(w.toolbar_top.isHidden())
+                        self.assertTrue(collab.in_collab_dir(w.current_file))
+                        self.assertNotIn(os.path.abspath(w.current_file),
+                                         w.config_data.get("recent_files", []))
+                    _type_at(a, "2000,", "// a\n")
+                    self.assertTrue(_wait(lambda: "// a" in host.editor.toPlainText()))
+                    # チャットは続きから。
+                    self.assertTrue(_wait(lambda: a._collab_lobby is not None))
+                    self.assertIn("よろしく", a._collab_lobby.chat.log.toPlainText())
+
+                    # あとから入った人は、そのまま Editor へ。
+                    c = join("Ken", "id-c")
+                    self.assertTrue(_wait(lambda: c.central_stack.currentIndex() == 1
+                                          and c.editor.toPlainText() == host.editor.toPlainText()))
+
+                    # ホストが部屋を閉じたら、相手にも伝わる。
+                    n = len(told)
+                    host.collab_stop()
+                    self.assertTrue(_wait(lambda: len(told) == n + 2))
+                    self.assertFalse(a._collab.is_on())
+                finally:
+                    for w in guests + [host]:
+                        if w._collab is not None:
+                            w.collab_stop()
+                    for g in guests:
+                        g.editor.modified_lines.clear()
+                        g.setWindowModified(False)
+                        close_test_editor(g)
+
+
+class SessionTest(unittest.TestCase):
+    @real_qt_test
+    def test_room_is_capped(self):
+        """10人(ホスト込み)を超えたら入れない。"""
+        from neotja import collab
+        with mock.patch.object(collab, "local_addresses", lambda: ["127.0.0.1"]):
+            h = collab.CollabSession("h")
+            h.start_host(0, waiting=True)
+            gs, ended = [], []
+            try:
+                for i in range(collab.MAX_PEOPLE):
+                    g = collab.CollabSession("g%d" % i)
+                    g.ended.connect(ended.append)
+                    g.join(h.code())
+                    gs.append(g)
+                self.assertTrue(_wait(lambda: ended == ["full"]))
+                self.assertEqual(len(h.people()), collab.MAX_PEOPLE)
+            finally:
+                for g in gs:
+                    g.stop()
+                h.stop()
+
+    @real_qt_test
+    def test_join_gives_up(self):
+        from neotja import collab
+        with mock.patch.object(collab, "JOIN_TRIES", 2), \
+                mock.patch.object(collab, "JOIN_RETRY_SEC", 0.1):
+            g = collab.CollabSession("g")
+            ended = []
+            g.ended.connect(ended.append)
+            g.join("neotja1:127.0.0.1:9")
+            self.assertTrue(_wait(lambda: ended == ["fail"], 15))
+            self.assertFalse(g.is_on())
+
+
+if __name__ == "__main__":
+    unittest.main()

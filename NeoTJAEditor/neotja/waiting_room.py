@@ -10,21 +10,20 @@
 """
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QTextCharFormat, QTextCursor
-from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QLineEdit,
-                               QPushButton, QSizePolicy, QTextEdit,
-                               QVBoxLayout, QWidget)
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel,
+                               QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
+from neotja.chat_panel import ChatPanel
 from neotja.settings import icon_path
 from neotja.start_screen import (COLUMN_WIDTH, COURSE_COLOR_KEY, ElidedText,
-                                 GlassCard, StartScreen, _icon_pixmap)
+                                 GlassCard, StartScreen, _icon_pixmap,
+                                 dropped_tja_path)
 from neotja.theme import COLORS, glass_colors
 from neotja.theme import rgba as _rgba, with_alpha as _c
 
 #: 参加者1人ぶんの行の高さ。10人でも縦に収まる高さにする。
 PERSON_ROW_HEIGHT = 44
-#: チャット1通の長さの上限(文字)。
-CHAT_MAX = 200
 
 
 def _label(text, name):
@@ -83,6 +82,8 @@ class WaitingRoom(QWidget):
     #: 使う TJA: 新しく作る / 手元のものを写して使う
     tja_new_requested = Signal()
     tja_pick_requested = Signal()
+    #: 使う TJA が落とされた(パス)
+    tja_dropped = Signal(str)
     #: この人を外す(名前)。ホストだけ。
     kick_requested = Signal(str)
     #: チャットを送る(本文)
@@ -91,6 +92,7 @@ class WaitingRoom(QWidget):
     def __init__(self, host=True, max_people=10, parent=None):
         super().__init__(parent)
         self.setObjectName("waitingRoom")
+        self.setAcceptDrops(True)
         self._host = bool(host)
         self._max = int(max_people)
         self._code = ""
@@ -210,23 +212,10 @@ class WaitingRoom(QWidget):
         cv.setContentsMargins(22, 18, 22, 18)
         cv.setSpacing(10)
         cv.addWidget(_label("チャット", "h1"))
-        self.chat_log = QTextEdit()
-        self.chat_log.setObjectName("chatLog")
-        self.chat_log.setReadOnly(True)
-        self.chat_log.setMinimumHeight(60)
-        self.chat_log.document().setDocumentMargin(0)
-        cv.addWidget(self.chat_log, 1)
-        cr = QHBoxLayout()
-        cr.setSpacing(10)
-        self.ed_chat = QLineEdit()
-        self.ed_chat.setObjectName("chatEdit")
-        self.ed_chat.setMaxLength(CHAT_MAX)
-        self.ed_chat.returnPressed.connect(self._send_chat)
-        cr.addWidget(self.ed_chat, 1)
-        self.btn_chat = QPushButton("送信")
-        self.btn_chat.clicked.connect(self._send_chat)
-        cr.addWidget(self.btn_chat)
-        cv.addLayout(cr)
+        self.chat = ChatPanel()
+        self.chat.log.document().setDocumentMargin(0)
+        self.chat.sent.connect(self.chat_sent)
+        cv.addWidget(self.chat, 1)
         right.addWidget(chat, 1)
         right.addSpacing(16)
         self.btn_start = QPushButton("合作を開始" if self._host
@@ -254,28 +243,17 @@ class WaitingRoom(QWidget):
             QApplication.clipboard().setText(self._code)
 
     # ------------------------------------------------------------------
-    def _send_chat(self):
-        text = self.ed_chat.text().strip()
-        if text:
-            self.ed_chat.clear()
-            self.chat_sent.emit(text)
+    def dragEnterEvent(self, ev):
+        if self._host and dropped_tja_path(ev):
+            ev.acceptProposedAction()
 
-    def add_chat(self, name, color, text):
-        """届いた(送った)チャットを足す。本文は文字としてだけ入れる
-        (HTML として読ませない。相手の書いたものなので)。"""
-        c = QTextCursor(self.chat_log.document())
-        c.movePosition(QTextCursor.End)
-        if not self.chat_log.document().isEmpty():
-            c.insertBlock()
-        f = QTextCharFormat()
-        f.setForeground(QColor(color))
-        f.setFontWeight(700)
-        c.insertText(str(name) + "  ", f)
-        f = QTextCharFormat()
-        f.setForeground(QColor(COLORS["fg"]))
-        c.insertText(" ".join(str(text).split())[:CHAT_MAX], f)
-        bar = self.chat_log.verticalScrollBar()
-        bar.setValue(bar.maximum())
+    dragMoveEvent = dragEnterEvent
+
+    def dropEvent(self, ev):
+        path = dropped_tja_path(ev) if self._host else None
+        if path:
+            ev.acceptProposedAction()
+            self.tja_dropped.emit(path)
 
     # ------------------------------------------------------------------
     @staticmethod
@@ -285,6 +263,11 @@ class WaitingRoom(QWidget):
             if w is not None:
                 w.hide()
                 w.deleteLater()
+
+    def set_wait_text(self, text):
+        """入室した側: 開始ボタンの所に出す文字(接続中・開始待ち)。"""
+        if not self._host:
+            self.btn_start.setText(text)
 
     def set_people(self, people):
         """people: [(名前, 色, ホストか, 自分か)]。ホストを先頭に渡す。"""

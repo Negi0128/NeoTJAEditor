@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog,
                                QMessageBox, QPushButton, QVBoxLayout,
                                QWidget)
 
+from neotja.chat_panel import ChatPanel
+
 
 def _dot(color):
     pm = QPixmap(14, 14)
@@ -61,7 +63,7 @@ class CollabLobby(QWidget):
         super().__init__(main_window, Qt.Tool)
         self._mw = main_window
         self.setWindowTitle("ルーム")
-        self.resize(420, 420)
+        self.resize(420, 560)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 12, 12, 12)
         self.lbl_head = QLabel("")
@@ -84,7 +86,18 @@ class CollabLobby(QWidget):
         who_row.addWidget(self.chk_view)
         who_row.addWidget(self.chk_play)
         who_row.addStretch(1)
+        self.btn_kick = QPushButton("キック")
+        self.btn_kick.clicked.connect(self._kick)
+        who_row.addWidget(self.btn_kick)
         lay.addLayout(who_row)
+
+        self.chat = ChatPanel()
+        self.chat.sent.connect(self._say)
+        lay.addWidget(self.chat, 1)
+        cs = getattr(main_window, "_collab", None)
+        if cs is not None:
+            for who, text in cs.chat_log:
+                self.add_chat(who, text)
 
         row = QHBoxLayout()
         self.btn_code = QPushButton("招待コードをコピー")
@@ -114,30 +127,25 @@ class CollabLobby(QWidget):
             self.lbl_head.setText("ルームに入っていません")
             self.list.clear()
             return
-        names = cs.everyone()
-        self.lbl_head.setText("%s(%d人)" % (
-            "ルーム主" if cs.role == "host" else "参加中", len(names)))
+        names = cs.people()
+        self.lbl_head.setText("参加者 %d人" % len(names))
         self.btn_code.setEnabled(cs.role == "host")
         text = self._mw.editor.toPlainText()
         here = cs.peers_here()
         my_pos = self._mw.editor.textCursor().position()
-        host_name = cs.name if cs.role == "host" else ""
         sel = self.list.currentItem().data(Qt.UserRole) if self.list.currentItem() else None
         self.list.clear()
         for who in names:
             me = who == cs.name
             pos = my_pos if me else (here.get(who, (None,))[0])
             where = where_of(text, pos) if pos is not None else ""
-            tags = []
-            if me:
-                tags.append("あなた")
-            if who == host_name or (cs.role == "guest" and who == (cs._roster[:1] or [""])[0]):
-                tags.append("ルーム主")
-            label = who + ("(%s)" % "・".join(tags) if tags else "")
+            label = who + (" 👑" if who == cs.host_name() else "")
             if where:
                 label += "   " + where
             it = QListWidgetItem(_dot(self._mw._collab_peer_color(who)), label)
             it.setData(Qt.UserRole, who)
+            if me:              # 自分の行は名前を自分の色にして見分ける
+                it.setForeground(QColor(self._mw._collab_peer_color(who)))
             self.list.addItem(it)
             if who == sel:
                 self.list.setCurrentItem(it)
@@ -152,6 +160,8 @@ class CollabLobby(QWidget):
         who = self._selected()
         other = bool(cs is not None and cs.is_on() and who and who != cs.name)
         self.btn_jump.setEnabled(other)
+        self.btn_kick.setVisible(cs is not None and cs.role == "host")
+        self.btn_kick.setEnabled(other)
         for chk, cur in ((self.chk_view, self._mw.collab_follow_view_who),
                          (self.chk_play, self._mw.collab_sync_play_who)):
             chk.setEnabled(other)
@@ -174,13 +184,22 @@ class CollabLobby(QWidget):
         who = self._selected()
         self._mw.collab_sync_play_who = who if on else ""
 
-    def _copy_code(self):
+    def _say(self, text):
         cs = getattr(self._mw, "_collab", None)
-        if cs is None or cs.role != "host":
-            return
-        codes = cs.codes() or [cs.code()]
-        QApplication.clipboard().setText(codes[0])
-        self._mw.statusBar().showMessage("招待コードをコピーしました", 4000)
+        if cs is not None:
+            cs.send_chat(text)
+
+    def add_chat(self, who, text):
+        self.chat.add(who, self._mw._collab_peer_color(who), text)
+
+    def _kick(self):
+        self._mw.collab_kick(self._selected())
+
+    def _copy_code(self):
+        code = self._mw.collab_invite_code()
+        if code:
+            QApplication.clipboard().setText(code)
+            self._mw.statusBar().showMessage("招待コードをコピーしました", 4000)
 
     def _export(self):
         mw = self._mw

@@ -63,8 +63,8 @@ class CollabEnterDialog(QDialog):
         self.ed_code = None
         if self._mode == "join":
             self.ed_code = QLineEdit()
-            self.ed_code.setPlaceholderText("渡された合言葉を貼ってください")
-            form.addRow("合言葉:", self.ed_code)
+            self.ed_code.setPlaceholderText("渡された招待コードを貼ってください")
+            form.addRow("招待コード:", self.ed_code)
         lay.addLayout(form)
 
         self._warn = QLabel("")

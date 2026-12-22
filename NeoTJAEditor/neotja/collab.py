@@ -53,6 +53,9 @@ JOIN_RETRY_SEC = 5.0
 
 #: 部屋に入れる人数(ホストを含む)。
 MAX_PEOPLE = 10
+#: チャット1通の長さの上限(文字)と、覚えておく数。
+CHAT_MAX = 200
+CHAT_KEEP = 200
 #: 同時に書くとき、書いた小節を守る長さ(秒)。最後の入力から数える。
 LOCK_SEC = 3.0
 
@@ -232,6 +235,13 @@ class CollabSession(QObject):
     locksChanged = Signal()
     #: 誰かが再生/一時停止した。(名前, 譜面時刻, 再生中か)。合わせるかは各自。
     playReceived = Signal(str, float, bool)
+    #: チャットが1通増えた(自分のぶんも)。(名前, 本文)
+    chatReceived = Signal(str, str)
+    #: 待合室: 使う TJA の知らせ(room_info)が変わった。
+    roomChanged = Signal()
+    #: 自分から出たのではなく、部屋が終わった。理由は
+    #: "kicked" / "full" / "lost"(切れた) / "fail"(繋がらなかった)。
+    ended = Signal(str)
 
     def __init__(self, name="", parent=None):
         super().__init__(parent)
@@ -291,6 +301,24 @@ class CollabSession(QObject):
         #: 自分の書き換えだけを積む履歴(元に戻す用)。
         from . import collab_ot as _O
         self.history = _O.UndoHistory()
+        #: 合作が始まっているか。待合室に居る間は False で、本文は流さない。
+        self.started = False
+        #: 待合室で見せる、使う TJA {"title","subtitle","courses"}。未定なら空。
+        self.room_info = {}
+        #: チャット [(名前, 本文)]。
+        self.chat_log = []
+        #: 人ごとの色の番号 {名前: 番号}。ホストが決めて名簿と一緒に配る。
+        self.colors = {}
+        #: このアプリの見分け(適当な文字列)。キックした人の入り直しを断る用。
+        self.client_id = ""
+        #: ホスト: 繋がったがまだ名乗っていない相手 / 名乗った相手の見分け。
+        self._pending = set()
+        self._ids = {}
+        #: ホスト: キックした人の見分けと名前。
+        self._banned_ids, self._banned_names = set(), set()
+        #: ゲスト: ホストに言われた終わりの理由。
+        self._end_reason = ""
+        self._joined = False
 
     # ------------------------------------------------------------------
     # 出入り
@@ -332,10 +360,83 @@ class CollabSession(QObject):
         ゲストでも、今までホストにしか渡せなかったのが誰にでも渡せる。"""
         if self.role != "host":
             return
-        self._send({"t": "who", "list": self.everyone()})
+        names = self.everyone()
+        self._pick_colors(names)
+        self._send({"t": "who", "list": names, "colors": self.colors})
 
-    def start_host(self, port=DEFAULT_PORT):
-        """待ち受ける。開けたら合言葉を返す。駄目なら None。"""
+    def _pick_colors(self, names):
+        """人ごとに重ならない色の番号を決める。居る間は変えない。"""
+        used = {self.colors[n] for n in names if n in self.colors}
+        for n in names:
+            if n not in self.colors:
+                i = 0
+                while i in used:
+                    i += 1
+                self.colors[n] = i
+                used.add(i)
+
+    def host_name(self):
+        """ホストの名前(名簿の先頭)。まだ分からなければ空。"""
+        if self.role == "host":
+            return self.name
+        return self._roster[0] if self._roster else ""
+
+    def people(self):
+        """部屋に居る人の名前。ホストが先頭で、全員の画面で同じ並び。"""
+        if self.role == "guest" and self._roster:
+            return list(self._roster)
+        return self.everyone() if self.role == "host" else [self.name]
+
+    # ------------------------------------------------------------------
+    # 待合室・チャット・キック(利用者の指定 2026-12-23)
+    # ------------------------------------------------------------------
+    def set_room_info(self, title, subtitle="", courses=()):
+        """ホスト: 使う TJA が決まった。待っている人へ知らせる。"""
+        self.room_info = {"title": str(title or ""), "subtitle": str(subtitle or ""),
+                          "courses": [str(c) for c in courses or ()]}
+        if self.role == "host":
+            self._send(dict(self.room_info, t="room"))
+        self.roomChanged.emit()
+
+    def begin(self):
+        """ホスト: 合作を始める。ここで初めて本文を配る。"""
+        if self.role != "host" or self.started:
+            return
+        self.started = True
+        self._ot_server = None
+        if self.read_text is not None:
+            self.send_full(self.read_text())
+        self.stateChanged.emit()
+
+    def send_chat(self, text):
+        text = " ".join(str(text or "").split())[:CHAT_MAX]
+        if not text or not self.is_on():
+            return
+        self._send({"t": "chat", "who": self.name, "text": text})
+        self._take_chat(self.name, text)
+
+    def _take_chat(self, who, text):
+        self.chat_log.append((who, text))
+        del self.chat_log[:-CHAT_KEEP]
+        self.chatReceived.emit(who, text)
+
+    def kick(self, name):
+        """ホスト: この人を外す。同じアプリ・同じ名前では入り直せない。"""
+        if self.role != "host":
+            return
+        for sock, who in list(self._peers.items()):
+            if who == name:
+                self._banned_names.add(name)
+                if self._ids.get(sock):
+                    self._banned_ids.add(self._ids[sock])
+                sock.sendTextMessage(encode({"t": "kicked"}))
+                sock.close()
+                return
+
+    def start_host(self, port=DEFAULT_PORT, waiting=False):
+        """待ち受ける。開けたら合言葉を返す。駄目なら None。
+
+        waiting=True なら待合室から始める(begin() まで本文を配らない)。"""
         self.stop()
         # **口は1つ。** 待ち受けるのは下の FrontDoor で、WebSocket の握手が
         # 来たぶんだけこちらの QWebSocketServer へ渡ってくる(こちらは listen
@@ -355,6 +456,8 @@ class CollabSession(QObject):
         self._door = door
         self._port = door.serverPort()
         self.role = "host"
+        self.started = not waiting
+        self._pick_colors([self.name])
         self._sum_timer.start()
         self.stateChanged.emit()
         return self.code()
@@ -386,7 +489,7 @@ class CollabSession(QObject):
         self.stop()
         sock = QWebSocket()
         sock.connected.connect(self._on_connected)
-        sock.disconnected.connect(self._on_guest_closed)
+        sock.disconnected.connect(lambda s=sock: self._on_guest_closed(s))
         sock.textMessageReceived.connect(
             lambda raw, s=sock: self._on_message(s, raw))
         sock.binaryMessageReceived.connect(self._on_binary)
@@ -403,17 +506,24 @@ class CollabSession(QObject):
 
     def _on_join_error(self, sock):
         """繋がらなかった。トンネルが広まる前かもしれないので試し直す。"""
-        if sock is not self._sock or self.role != "guest":
+        if sock is not self._sock or self.role != "guest" or self._joined:
             return
         self._join_left -= 1
         if self._join_left <= 0:
             self.notice.emit("合作: 繋がりません(%s)"
                              % sock.errorString())
+            # いまはこの線の知らせの最中なので、片付けはひと呼吸おいてから。
+            QTimer.singleShot(0, lambda: self._give_up(sock))
             return
         self.notice.emit(
             "合作: まだ繋がりません。%g 秒後にもう一度試します"
             "(あと %d 回)" % (JOIN_RETRY_SEC, self._join_left))
         QTimer.singleShot(int(JOIN_RETRY_SEC * 1000), self._retry_join)
+
+    def _give_up(self, sock):
+        if sock is self._sock and not self._joined:
+            self.stop()
+            self.ended.emit("fail")
 
     def _retry_join(self):
         sock = self._sock
@@ -435,13 +545,23 @@ class CollabSession(QObject):
             self._server.close()
             self._server.deleteLater()
             self._server = None
-        for sock in list(self._peers):
+        for sock in list(self._peers) + list(self._pending):
             sock.close()
         self._peers.clear()
-        if self._sock is not None:
-            self._sock.close()
-            self._sock.deleteLater()
-            self._sock = None
+        self._pending.clear()
+        self._ids.clear()
+        self._banned_ids.clear()
+        self._banned_names.clear()
+        self.started = self._joined = False
+        self._end_reason = ""
+        self.room_info = {}
+        self.chat_log = []
+        self.colors = {}
+        # 先に手放してから閉じる(自分で出たのを「切れた」と数えないため)。
+        old, self._sock = self._sock, None
+        if old is not None:
+            old.close()
+            old.deleteLater()
         self._here.clear()
         self._roster = []
         self._abort_recv()
@@ -486,7 +606,7 @@ class CollabSession(QObject):
         """自分が本文を変えた。みんなへ配る。
 
         順番はホストが決める(_free_local)。"""
-        if not self.is_on():
+        if not self.is_on() or not self.started:
             return
         self._free_local(int(pos), int(removed), inserted)
 
@@ -541,7 +661,7 @@ class CollabSession(QObject):
         from . import collab_ot as O
         self._ot_server = O.Server(self._ot_text())
         self._ot_server.rev = self.rev
-        if self._peers and self.read_text is not None:
+        if self.started and self._peers and self.read_text is not None:
             self.send_full(self.read_text())
 
     def _broadcast_ops(self, ops, rev, who, skip=None):
@@ -607,7 +727,7 @@ class CollabSession(QObject):
 
         **譜面には一切効かない飾り。** 落ちても困らないので、数が多すぎる
         ときは黙って間引く(呼ぶ側が間合いを決める)。"""
-        if not self.is_on():
+        if not self.is_on() or not self.started:
             return
         msg = {"t": "here", "who": self.name, "pos": int(pos)}
         if chart_t is not None:
@@ -763,7 +883,7 @@ class CollabSession(QObject):
 
     def _send_sum(self):
         """本文の指紋を配る(ホストだけ)。ずれていたら相手が言ってくる。"""
-        if self.role != "host" or not self._peers:
+        if self.role != "host" or not self._peers or not self.started:
             return
         if self.read_text is None:
             return
@@ -861,35 +981,47 @@ class CollabSession(QObject):
             sock.textMessageReceived.connect(
                 lambda raw, s=sock: self._on_message(s, raw))
             sock.disconnected.connect(lambda s=sock: self._on_peer_closed(s))
-            self._peers[sock] = "だれか"
-            self.stateChanged.emit()
+            # 名乗る(hello)までは部屋の人に数えない。
+            self._pending.add(sock)
 
     def _on_connected(self):
+        self._joined = True
         self.notice.emit("合作: 繋がりました")
-        self._send({"t": "hello", "who": self.name, "song": self.song})
+        self._send({"t": "hello", "who": self.name, "song": self.song,
+                    "id": self.client_id})
         self.stateChanged.emit()
 
     def _on_peer_closed(self, sock):
+        self._pending.discard(sock)
+        self._ids.pop(sock, None)
         name = self._peers.pop(sock, None)
         self._here.pop(name, None)
         sock.deleteLater()
-        if name:
-            self.notice.emit("合作: %s が抜けました" % name)
+        if name is None:
+            return
+        self.notice.emit("合作: %s が抜けました" % name)
         self._broadcast_who()
         self.stateChanged.emit()
 
-    def _on_guest_closed(self):
+    def _on_guest_closed(self, sock):
+        if sock is not self._sock or not self._joined:
+            return              # 自分で出た / まだ繋がっていない(試し直す)
+        reason = self._end_reason or "lost"
         self.notice.emit("合作: ホストとの繋がりが切れました")
-        self.role = "off"
-        self._sock = None
-        self._ot_client = None
-        self.stateChanged.emit()
+        QTimer.singleShot(0, lambda: self._finish(sock, reason))
+
+    def _finish(self, sock, reason):
+        if sock is self._sock:
+            self.stop()
+            self.ended.emit(reason)
 
     def _on_ops(self, sock, msg):
         ops = msg.get("ops")
         if not isinstance(ops, list):
             return
         if self.role == "host":
+            if not self.started:
+                return
             srv = self._ot_server
             who = self._peers.get(sock, "")
             got = None
@@ -928,21 +1060,39 @@ class CollabSession(QObject):
         if msg is None:
             return
         t = msg.get("t")
+        if self.role == "host" and t != "hello" and sock not in self._peers:
+            return                      # 名乗っていない相手の言うことは聞かない
         if t == "hello" and self.role == "host":
+            if sock in self._peers:
+                return
             # **同じ名前は居させない。** 見分けは名前1本なので、かぶると
             # 「2人とも自分が編集者」になり、相手の居場所も1人ぶんに潰れる
             # (実測 2026-10-23: 同じ名前で2台つなぐと両方 holds_pen=True)。
             # スマホの既定が「スマホ」なので、2人目は必ずぶつかる。
-            if sock not in self._peers and len(self._peers) + 1 >= MAX_PEOPLE:
+            want = str(msg.get("who") or "だれか")
+            cid = str(msg.get("id") or "")
+            if (cid and cid in self._banned_ids) or want in self._banned_names:
+                sock.sendTextMessage(encode({"t": "kicked"}))
+                sock.close()
+                return
+            if len(self._peers) + 1 >= MAX_PEOPLE:
                 sock.sendTextMessage(encode({"t": "full_room"}))
                 sock.close()
                 return
-            who = self._unique_name(str(msg.get("who") or "だれか"))
+            who = self._unique_name(want)
+            self._pending.discard(sock)
             self._peers[sock] = who
+            self._ids[sock] = cid
             # 付け直したことは本人に教える(本人の名前が鍵になるので)。
             sock.sendTextMessage(encode({"t": "you", "who": who}))
             self.notice.emit("合作: %s が入りました" % self._peers[sock])
-            if self.read_text is not None:
+            if self.room_info:
+                sock.sendTextMessage(encode(dict(self.room_info, t="room")))
+            # 名簿(色つき)を先に。チャットや譜面の名札の色に要る。
+            self._broadcast_who()
+            for cw, ct in self.chat_log:
+                sock.sendTextMessage(encode({"t": "chat", "who": cw, "text": ct}))
+            if self.started and self.read_text is not None:
                 self.send_full(self.read_text(), to=sock)
             # もう分かっている人の居場所も渡す。これが無いと、**後から
             # 入った人からは誰も見えない**(居場所はカーソルが動いた人しか
@@ -954,11 +1104,32 @@ class CollabSession(QObject):
                 if ct is not None:
                     m["ct"] = float(ct)
                 sock.sendTextMessage(encode(m))
-            self._broadcast_who()
             self.stateChanged.emit()
+            return
+        if t == "chat":
+            # 名前はホストが付け直す(ほかの人になりすませないように)。
+            who = (self._peers[sock] if self.role == "host"
+                   else str(msg.get("who") or ""))
+            text = " ".join(str(msg.get("text") or "").split())[:CHAT_MAX]
+            if who and text:
+                if self.role == "host":
+                    self._send({"t": "chat", "who": who, "text": text}, skip=sock)
+                self._take_chat(who, text)
+            return
+        if t == "room" and self.role == "guest":
+            got = msg.get("courses")
+            self.set_room_info(msg.get("title"), msg.get("subtitle"),
+                               got if isinstance(got, list) else ())
+            return
+        if t == "kicked" and self.role == "guest":
+            self._end_reason = "kicked"
             return
         if t == "who":
             self._roster = [str(x) for x in (msg.get("list") or [])]
+            got = msg.get("colors")
+            if isinstance(got, dict):
+                self.colors = {str(k): v for k, v in got.items()
+                               if isinstance(v, int)}
             # 居なくなった人の居場所は捨てる。**時間では消さない** —
             # じっとしている人は here を出さないので、古いからといって
             # 居ないとは限らない(名簿が唯一の手がかり)。
@@ -978,14 +1149,17 @@ class CollabSession(QObject):
             return
         if t == "full_room":
             self.notice.emit("合作: ルームは満員です(%d人まで)" % MAX_PEOPLE)
-            self._join_left = 0
+            self._end_reason = "full"
             return
-        if t == "full":
+        if t == "full" and self.role == "guest":
             self.rev = int(msg.get("rev") or 0)
             from . import collab_ot as O
             self._ot_client = O.Client(str(msg.get("text") or ""), self.rev)
             self.history.clear()        # 本文が丸ごと替わったので、積んだものは使えない
+            first, self.started = not self.started, True
             self.fullTextReceived.emit(str(msg.get("text") or ""), self.rev)
+            if first:
+                self.stateChanged.emit()
             return
         if t == "ops":
             self._on_ops(sock, msg)
@@ -1081,6 +1255,6 @@ class CollabSession(QObject):
                 self._send({"t": "resync"})
             return
         if t == "resync" and self.role == "host":
-            if self.read_text is not None:
+            if self.started and self.read_text is not None:
                 self.send_full(self.read_text(), to=sock)
             return
