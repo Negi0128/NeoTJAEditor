@@ -1114,6 +1114,13 @@ for _i in range(1, 9):
     }
 
 
+SKIN_MAP["ScoreRank.png"] = {
+    "kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/ScoreRank.png",
+    "rect": None, "exact": True,
+    "note": "スコアランク。140x120 が縦に7つ(粋 粋 粋 雅 雅 雅 極)。",
+}
+
+
 #: 種別ごとの件数(生成時点の実測値)。合計は skin/ の全ファイル数と一致する。
 #: これは「旧 skin/ を System から作り直せるか」を数えたもので、あとから
 #: **足した**素材(Bg_down_Clear.png / 2_Dancer/Normal/*.png)はここに数えない。旧 skin に無かった

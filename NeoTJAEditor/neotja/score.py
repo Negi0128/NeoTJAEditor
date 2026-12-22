@@ -23,6 +23,16 @@ import bisect
 import math
 
 TARGET_SCORE = 1_000_000
+
+#: スコアランクが付く点。粋(白・銅・銀)、雅(金・桃・紫)、極。
+#: 並びは TNDE の 5_Game/ScoreRank.png の上からの順。
+RANK_SCORES = (500_000, 600_000, 700_000, 800_000, 900_000, 950_000, 1_000_000)
+
+
+def rank_of(score):
+    """その点のランク(RANK_SCORES の番号)。50万点に届いていなければ None。"""
+    i = bisect.bisect_right(RANK_SCORES, score) - 1
+    return i if i >= 0 else None
 # 連打の打数を数えるときの秒間打数。表示用の roll_speed とは別物(上の説明参照)。
 ROLL_HITS_PER_SEC = 18.0
 # 連打1打あたりの点。
@@ -214,6 +224,14 @@ class ScoreTimeline:
             return None
         gain = self._cum[i - 1] - (self._cum[i - 2] if i >= 2 else 0)
         return self._times[i - 1], gain
+
+    def last_rank(self, seconds: float):
+        """その時刻までに最後に届いたランク (届いた時刻, 番号)。無ければ None。"""
+        rank = rank_of(self.at(seconds))
+        if rank is None:
+            return None
+        return (self._times[bisect.bisect_left(self._cum, RANK_SCORES[rank])],
+                rank)
 
     def roll_hits_at(self, seconds: float) -> int:
         """その譜面時刻までに叩いた連打・風船・くす玉の打数(加算と同じ数)。"""

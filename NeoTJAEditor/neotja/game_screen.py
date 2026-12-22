@@ -46,6 +46,7 @@ from neotja import end_effect
 from neotja import gauge as gauge_mod
 from neotja import settings as settings_mod
 from neotja import theme
+from neotja.score import RANK_SCORES, rank_of
 from neotja.chart_preview_widget import (ChartPreviewWidget, blit_fitted,
                                          blit_sprite, dev_info)
 
@@ -995,6 +996,16 @@ GENRE_PLATE = (1046, 75, 203, 23)
 GENRE_TEXT_SIZE = 16
 GENRE_TEXT_MIN_SIZE = 10
 GENRE_TEXT_OUTLINE_W = 4.0
+
+# --- スコアランク ----------------------------------------------------------
+# 点が届いた瞬間に左上へ出して、少ししたら消す(利用者の指定 2026-12-23)。
+# 絵は TNDE のもの。点の刻みは score.RANK_SCORES。
+RANK_CENTER = (87, 98)
+RANK_IN_SEC = 0.12          # 大きく出て縮みながら濃くなる
+RANK_IN_SCALE = 1.5
+RANK_HOLD_SEC = 2.4
+RANK_OUT_SEC = 0.25
+RANK_SEC = RANK_IN_SEC + RANK_HOLD_SEC + RANK_OUT_SEC
 # 長い曲名は縮めず、右端を揃えたまま左へはみ出させる。左はここまで。
 TITLE_LEFT_LIMIT = 8
 #: 収まらない曲名を小さくするときの下限(px)。本家と同じで、長い曲名は
@@ -2205,6 +2216,7 @@ class _GameScreenBase:
             ("balloon", "Balloon.png"),
             ("gogo_splash", "GoGoSplash.png"),
             ("soul_burst", "SoulExplosion.png"),
+            ("score_rank", "ScoreRank.png"),
         ) + tuple(("genre_%d" % i, os.path.join("13_Genre", "%d.png" % i))
                   for i in range(1, 9)):
             path = os.path.join(base, rel)
@@ -3252,6 +3264,50 @@ class _GameScreenBase:
             k = 1.0 + up * (1.0 - (el - SCORE_POP_ATTACK)
                             / (SCORE_POP_SEC - SCORE_POP_ATTACK))
         return round(k / SCORE_POP_STEP) * SCORE_POP_STEP
+
+    def _rank_event(self, now):
+        """いま出しておくスコアランク (届いてからの秒, 番号)。無ければ None。"""
+        play = self.chart_preview.play_state()
+        if play is None:
+            tl = self._score_timeline
+            got = tl.last_rank(now) if tl is not None else None
+        else:
+            # 自分で叩くときは、実際に入った点をさかのぼって届いた瞬間を探す。
+            rank, got = rank_of(play.score), None
+            if rank is not None:
+                after = play.score
+                for t, gain in reversed(play.gains_in(now - RANK_SEC, now)):
+                    if after - gain < RANK_SCORES[rank]:
+                        got = (t, rank)
+                        break
+                    after -= gain
+        if got is None or not 0.0 <= now - got[0] < RANK_SEC:
+            return None
+        return now - got[0], got[1]
+
+    def _draw_score_rank(self, p, now):
+        """スコアランク。次のランクに届いたら、前のものと入れ替わる。"""
+        sheet = self._skin.get("score_rank")
+        if sheet is None:
+            return
+        got = self._rank_event(now)
+        if got is None:
+            return
+        el, rank = got
+        scale, alpha = 1.0, 1.0
+        if el < RANK_IN_SEC:
+            u = el / RANK_IN_SEC
+            scale, alpha = RANK_IN_SCALE + (1.0 - RANK_IN_SCALE) * u, u
+        elif el > RANK_IN_SEC + RANK_HOLD_SEC:
+            alpha = (RANK_SEC - el) / RANK_OUT_SEC
+        w, h = sheet.width(), sheet.height() // len(RANK_SCORES)
+        dw, dh = w * scale, h * scale
+        p.save()
+        p.setOpacity(alpha)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        p.drawPixmap(QRectF(RANK_CENTER[0] - dw / 2.0, RANK_CENTER[1] - dh / 2.0,
+                            dw, dh), sheet, QRectF(0, h * rank, w, h))
+        p.restore()
 
     def _score_total_advance(self):
         """合計スコアの字送り(1枠の幅に対する割合)。
@@ -4937,6 +4993,7 @@ class _GameScreenBase:
         # --- 曲の終わりの演出(TNDE の 9_End)。レーンと HUD の上に被せる ---
         # 軽量・作譜では出さない(新しい演出は軽量に出さない決め事)。
         if not self._compact and not self._lite:
+            self._draw_score_rank(p, now)
             self._draw_end_effect(p, now)
 
         # --- 画面の中の知らせ(再生速度・等速モード・打音 ほか) ---
