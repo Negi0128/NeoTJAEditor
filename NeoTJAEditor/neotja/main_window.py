@@ -5227,7 +5227,6 @@ class MainWindow(QMainWindow):
         cs.notice.connect(lambda s: self.statusBar().showMessage(s, 6000))
         cs.stateChanged.connect(self._collab_update_title)
         cs.stateChanged.connect(self._collab_paint_peers)
-        self.editor.peerClicked.connect(self.collab_toggle_follow)
         self.preview_dock.chart_edit.peerClicked.connect(self.collab_toggle_follow)
         cs.stateChanged.connect(self._collab_here_keepalive)
         self.editor.document().contentsChange.connect(self._collab_on_change)
@@ -5803,7 +5802,6 @@ class MainWindow(QMainWindow):
             return
         if cs is None or not cs.is_on():
             ce.set_peer_marks(())
-            self.editor.set_peer_marks(())
             self._collab_paint_editor_peers({})
             return
         if self.collab_follow_who and self.collab_follow_who not in cs.people():
@@ -5819,13 +5817,13 @@ class MainWindow(QMainWindow):
         self._collab_paint_editor_peers(here)
 
     def _collab_paint_editor_peers(self, here):
-        """文字エディタの側。相手の居る行に色を敷く。
+        """文字エディタの側。相手の居る行に色を敷く(名札は出さない。
+        利用者の指定 2026-12-24)。
 
         ExtraSelection なので本文には一切触らない(選択の見た目だけ)。"""
         from PySide6.QtWidgets import QTextEdit
         from PySide6.QtGui import QColor, QTextFormat
         sels = []
-        tags = []
         doc = self.editor.document()
         last = doc.characterCount() - 1
         for who, (pos, _ct, _when) in sorted((here or {}).items()):
@@ -5839,9 +5837,7 @@ class MainWindow(QMainWindow):
             # 行ぜんたいに敷く(文字1つぶんだけ塗っても見えない)。
             sel.format.setProperty(QTextFormat.FullWidthSelection, True)
             sels.append(sel)
-            tags.append((who, c, self._collab_peer_color(who)))
         self.editor.setExtraSelections(sels)
-        self.editor.set_peer_marks(tags, self.collab_follow_who)
 
     # ---- 本文の出し入れ ----
     #: 許可の無い書き換えを元へ戻すのを待っているか。

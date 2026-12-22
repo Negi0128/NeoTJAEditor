@@ -94,19 +94,8 @@ class FreeEditTest(unittest.TestCase):
         c = host.editor.textCursor()
         c.setPosition(host.editor.toPlainText().index("3000,"))
         host.editor.setTextCursor(c)
-        self.assertTrue(_wait(lambda: ed.peer_tags() and ed.peer_tags()[0][0] == "ホスト"
-                              and ed._peer_marks[0][1].block().text() == "3000,"))
-        mine = ed.textCursor().position()
+        self.assertTrue(_wait(lambda: [s.cursor.block().text() for s in ed.extraSelections()] == ["3000,"]))
         with mock.patch.object(guest, "collab_jump_to"):
-            QTest.mouseClick(ed.viewport(), Qt.LeftButton,
-                             pos=ed.peer_tags()[0][1].center())
-            self.assertEqual(guest.collab_follow_who, "ホスト")
-            self.assertEqual(ed._peer_followed, "ホスト")
-            self.assertEqual(ed.textCursor().position(), mine)
-            QTest.mouseClick(ed.viewport(), Qt.LeftButton,
-                             pos=ed.peer_tags()[0][1].center())
-            self.assertEqual(guest.collab_follow_who, "")
-            # 作譜ペインの名札でも同じ。
             ce = guest.preview_dock.chart_edit
             ce.resize(900, 300)
             ce.set_peer_marks([("ホスト", ce.view_start + 0.2, "#7aa2f7"),
@@ -118,6 +107,12 @@ class FreeEditTest(unittest.TestCase):
             QTest.mouseClick(ce, Qt.LeftButton, pos=tags["ホスト"].center())
             self.assertEqual(guest.collab_follow_who, "ホスト")
             self.assertEqual(ce.cursor_time(), before)
+            # 押すと本物の居場所で描き直されるので、もう一度置く。
+            ce.set_peer_marks([("ホスト", ce.view_start + 0.2, "#7aa2f7")], "ホスト")
+            ce.grab()
+            QTest.mouseClick(ce, Qt.LeftButton,
+                             pos=dict(ce._peer_tags)["ホスト"].center())
+            self.assertEqual(guest.collab_follow_who, "")
             ce.set_peer_marks(())
         # 追っている人と同じ時刻に立つ(助走の3秒を二重に足していた)。
         guest.collab_follow("")
@@ -230,6 +225,35 @@ class FreeEditTest(unittest.TestCase):
                     names = zf.namelist()
                 self.assertTrue(any(n.endswith(".tja") for n in names))
                 self.assertTrue(any(n.endswith("test.wav") for n in names))
+                # フォルダへそのまま置く(同じ名前があれば聞く)。
+                from neotja.dialogs import collab_lobby as cl
+                out = os.path.join(cdir, "out"); os.mkdir(out)
+                wav = os.path.join(str(root), "test.wav")
+                tja = os.path.splitext(os.path.basename(host.current_file))[0] + ".tja"
+                with mock.patch.object(cl.QFileDialog, "getExistingDirectory",
+                                       lambda *a: out), \
+                        mock.patch.object(lob, "_export_source", lambda: (
+                            host.current_file, host.editor.toPlainText(), wav)), \
+                        mock.patch.object(cl.QMessageBox, "question",
+                                          return_value=cl.QMessageBox.No) as ask:
+                    lob._export_folder()
+                    self.assertFalse(ask.called)
+                    self.assertEqual(set(os.listdir(out)), {tja, "test.wav"})
+                    with open(os.path.join(out, tja), encoding="cp932") as f:
+                        self.assertEqual(f.read(), host.editor.toPlainText())
+                    with open(os.path.join(out, tja), "w") as f:
+                        f.write("mine")
+                    lob._export_folder()            # 断れば上書きしない
+                    self.assertTrue(ask.called)
+                    with open(os.path.join(out, tja)) as f:
+                        self.assertEqual(f.read(), "mine")
+                # 音源の名前は WAVE: に合わせる。フォルダの外は指させない。
+                name = lambda w: cl.export_files("a.tja", "WAVE:%s\n" % w, wav)[1][0]
+                self.assertEqual(name("song.ogg"), "song.ogg")
+                self.assertEqual(name("../x.ogg"), "test.wav")
+                self.assertEqual(name("C:/x.ogg"), "test.wav")
+                self.assertTrue(cl.export_files("a.tja", "TITLE:\U0001f941", "")[0][1]
+                                .startswith(b"\xef\xbb\xbf"))
 
                 # --- 送り直しで上書きされる前の手元は「競合-」に逃がす ---
                 guest._collab_applying = True    # 配らずに手元だけ変える(ずれを作る)

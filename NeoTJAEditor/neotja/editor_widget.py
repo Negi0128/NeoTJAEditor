@@ -1,5 +1,5 @@
 from PySide6.QtCore import Qt, QRect, QSize, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QTextCursor
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QTextCursor
 from PySide6.QtWidgets import QPlainTextEdit, QWidget, QToolTip
 
 from neotja.theme import COLORS
@@ -25,8 +25,6 @@ class TJAEditor(QPlainTextEdit):
     checkpointsChanged = Signal()
     #: 右クリック「音符の行を整理」。整える行の範囲(0始まり, 両端を含む)。
     tidyRowsRequested = Signal(int, int)
-    #: 合作: 相手の名札が押された(名前)。
-    peerClicked = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -326,87 +324,7 @@ class TJAEditor(QPlainTextEdit):
             return
         super().wheelEvent(event)
 
-    # ------------------------------------------------------------------
-    # 合作: 相手の名札(行の終わりに出す。本文には触らない)
-    # ------------------------------------------------------------------
-    _peer_marks = ()            # [(名前, 相手の位置の QTextCursor, 色)]
-    _peer_followed = ""         # 視点追従している相手(白い縁)
-
-    def set_peer_marks(self, marks, followed=""):
-        marks = tuple(marks or ())
-        if not marks and not self._peer_marks:
-            return
-        self._peer_marks, self._peer_followed = marks, followed
-        self.viewport().update()
-
-    def scrollContentsBy(self, dx, dy):
-        super().scrollContentsBy(dx, dy)
-        if dx and self._peer_marks:     # 右端に寄せた名札が流れて残らないように
-            self.viewport().update()
-
-    def peer_tags(self):
-        """いま見えている名札 [(名前, 四角, 色)]。"""
-        out = []
-        if not self._peer_marks:
-            return out
-        fm = self.fontMetrics()
-        view = self.viewport().rect()
-        for name, cur, color in self._peer_marks:
-            end = QTextCursor(cur)
-            end.movePosition(QTextCursor.EndOfBlock)
-            r = self.cursorRect(end)
-            if r.bottom() < 0 or r.top() > view.bottom():
-                continue
-            w = fm.horizontalAdvance(name) + 8
-            x = r.right() + 12
-            for _n, box, _c in out:     # 同じ行に居る人は横に並べる
-                if box.top() == r.top():
-                    x = max(x, box.right() + 5)
-            out.append((name, QRect(x, r.top(), w, r.height()), color))
-        # 右へはみ出す行は、並びごと左へ寄せる。
-        for top in {b.top() for _n, b, _c in out}:
-            row = [b for _n, b, _c in out if b.top() == top]
-            over = max(b.right() for b in row) - (view.right() - 4)
-            if over > 0:
-                for b in row:
-                    b.translate(-over, 0)
-        return out
-
-    def _peer_at(self, point):
-        for name, box, _c in self.peer_tags():
-            if box.contains(point):
-                return name
-        return ""
-
-    def paintEvent(self, event):
-        super().paintEvent(event)
-        if not self._peer_marks:
-            return
-        p = QPainter(self.viewport())
-        p.setFont(self.font())
-        for name, box, color in self.peer_tags():
-            p.fillRect(box, QColor(color))
-            if name == self._peer_followed:
-                p.setPen(QPen(QColor("#ffffff"), 2))
-                p.drawRect(box.adjusted(1, 1, -1, -1))
-            p.setPen(QColor("#10141d"))
-            p.drawText(box, Qt.AlignCenter, name)
-        p.end()
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton and self._peer_marks:
-            who = self._peer_at(event.position().toPoint())
-            if who:                     # 名札を押す = 視点追従。カーソルは動かさない
-                self.peerClicked.emit(who)
-                event.accept()
-                return
-        super().mousePressEvent(event)
-
     def mouseMoveEvent(self, event):
-        if self._peer_marks:
-            self.viewport().setCursor(
-                Qt.PointingHandCursor if self._peer_at(event.position().toPoint())
-                else Qt.IBeamCursor)
         data = self.highlight_data
         if data is not None:
             cursor = self.cursorForPosition(event.pos())

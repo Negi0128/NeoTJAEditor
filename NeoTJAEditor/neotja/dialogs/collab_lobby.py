@@ -1,19 +1,21 @@
 """NeoTJA MultiEditor のロビー(ルームに入っている間だけ出す窓)。
 
-誰が居て、どこを書いているか。招待コードを渡す・zip で持ち帰る・出る。
+誰が居て、どこを書いているか。招待コードを渡す・書き出して持ち帰る・出る。
 合作はルームの中だけで完結させる(利用者の指定 2026-12-22)ので、
 ルームでやることはここに集める。
 """
 from __future__ import annotations
 
 import os
+import re
+import shutil
 import zipfile
 
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPixmap, QIcon
 from PySide6.QtWidgets import (QApplication, QFileDialog,
                                QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
-                               QMessageBox, QPushButton, QVBoxLayout,
+                               QMenu, QMessageBox, QPushButton, QVBoxLayout,
                                QWidget)
 
 from neotja.chat_panel import ChatPanel
@@ -47,14 +49,50 @@ def where_of(text, pos):
     return "%s %d小節" % (course or "?", measure)
 
 
-def export_zip(path, tja_path, text, wave_path=""):
-    """譜面(と音源)を zip に入れる。中身は「曲名フォルダ/譜面.tja・音源」。"""
+def export_files(tja_path, text, wave_path=""):
+    """書き出す中身 [(ファイル名, bytes か 元ファイルの場所)]。
+
+    音源の名前は譜面の WAVE: に合わせる(手元の控えの名前が違っていても、
+    書き出した先でそのまま鳴るように)。"""
     stem = os.path.splitext(os.path.basename(tja_path or "合作.tja"))[0]
+    body = "\r\n".join(text.split("\n"))
+    try:
+        data = body.encode("cp932")
+    except UnicodeEncodeError:      # 絵文字など。「?」に化けさせない
+        data = body.encode("utf-8-sig")
+    out = [(stem + ".tja", data)]
+    if wave_path and os.path.isfile(wave_path):
+        m = re.search(r"^\s*WAVE\s*:\s*(.+?)\s*$", text, re.I | re.M)
+        name = (m.group(1) if m else "").replace("\\", "/")
+        parts = name.split("/")
+        if not name or ":" in name or "" in parts or ".." in parts:
+            name = os.path.basename(wave_path)
+        out.append((name, wave_path))
+    return out
+
+
+def export_zip(path, tja_path, text, wave_path=""):
+    """zip に入れる。中身は「曲名フォルダ/譜面.tja・音源」。"""
+    files = export_files(tja_path, text, wave_path)
+    stem = os.path.splitext(files[0][0])[0]
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("%s/%s.tja" % (stem, stem),
-                    text.encode("cp932", errors="replace"))
-        if wave_path and os.path.isfile(wave_path):
-            zf.write(wave_path, "%s/%s" % (stem, os.path.basename(wave_path)))
+        for name, src in files:
+            if isinstance(src, bytes):
+                zf.writestr("%s/%s" % (stem, name), src)
+            else:
+                zf.write(src, "%s/%s" % (stem, name))
+
+
+def export_folder(folder, files):
+    """選んだフォルダへ、そのまま並べて置く。"""
+    for name, src in files:
+        dst = os.path.join(folder, *name.split("/"))
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if isinstance(src, bytes):
+            with open(dst, "wb") as f:
+                f.write(src)
+        elif not (os.path.exists(dst) and os.path.samefile(src, dst)):
+            shutil.copyfile(src, dst)
 
 
 class LobbyRow(QWidget):
@@ -143,10 +181,13 @@ class CollabLobby(QWidget):
         row = QHBoxLayout()
         self.btn_code = QPushButton("招待コードをコピー")
         self.btn_code.clicked.connect(self._copy_code)
-        self.btn_zip = QPushButton("zip で書き出す…")
-        self.btn_zip.clicked.connect(self._export)
+        self.btn_export = QPushButton("書き出す…")
+        menu = QMenu(self.btn_export)
+        menu.addAction("zip", self._export_zip)
+        menu.addAction("tja と ogg", self._export_folder)
+        self.btn_export.setMenu(menu)
         row.addWidget(self.btn_code)
-        row.addWidget(self.btn_zip)
+        row.addWidget(self.btn_export)
         lay.addLayout(row)
         row2 = QHBoxLayout()
         row2.addStretch(1)
@@ -222,25 +263,50 @@ class CollabLobby(QWidget):
             QApplication.clipboard().setText(code)
             self._mw.statusBar().showMessage("招待コードをコピーしました", 4000)
 
-    def _export(self):
+    def _export_source(self):
         mw = self._mw
-        cur = mw.current_file or ""
-        stem = os.path.splitext(os.path.basename(cur))[0] or "合作"
-        start = os.path.join(mw.config_data.get("last_open_dir", "") or
-                             os.path.expanduser("~"), stem + ".zip")
-        path, _f = QFileDialog.getSaveFileName(self, "zip で書き出す", start, "zip (*.zip)")
-        if not path:
-            return
         try:
             wave = mw.preview_dock.wave_path() or ""
         except Exception:  # noqa: BLE001
             wave = ""
-        try:
-            export_zip(path, cur, mw.editor.toPlainText(), wave)
-        except OSError as e:
-            QMessageBox.warning(self, "zip で書き出す", "書き出せませんでした:\n%s" % e)
+        return mw.current_file or "", mw.editor.toPlainText(), wave
+
+    def _export_start(self):
+        return (self._mw.config_data.get("last_open_dir", "")
+                or os.path.expanduser("~"))
+
+    def _export_zip(self):
+        cur, text, wave = self._export_source()
+        stem = os.path.splitext(os.path.basename(cur))[0] or "合作"
+        path, _f = QFileDialog.getSaveFileName(
+            self, "zip で書き出す", os.path.join(self._export_start(), stem + ".zip"),
+            "zip (*.zip)")
+        if path:
+            self._export_run(lambda: export_zip(path, cur, text, wave), path, wave)
+
+    def _export_folder(self):
+        cur, text, wave = self._export_source()
+        folder = QFileDialog.getExistingDirectory(
+            self, "書き出すフォルダ", self._export_start())
+        if not folder:
             return
-        mw.statusBar().showMessage("書き出しました: %s" % path, 6000)
+        files = export_files(cur, text, wave)
+        same = [n for n, _s in files if os.path.exists(os.path.join(folder, n))]
+        if same and QMessageBox.question(
+                self, "書き出す", "同じ名前のファイルがあります。上書きしますか?\n\n"
+                + "\n".join(same)) != QMessageBox.Yes:
+            return
+        self._export_run(lambda: export_folder(folder, files), folder, wave)
+
+    def _export_run(self, work, where, wave):
+        try:
+            work()
+        except OSError as e:
+            QMessageBox.warning(self, "書き出す", "書き出せませんでした:\n%s" % e)
+            return
+        self._mw.statusBar().showMessage(
+            ("書き出しました: %s" if wave else
+             "書き出しました(音源がまだ無いので譜面だけです): %s") % where, 6000)
 
     def _leave(self):
         if QMessageBox.question(self, "退室", "ルームから出ますか？") != QMessageBox.Yes:
