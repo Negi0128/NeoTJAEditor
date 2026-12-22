@@ -11,9 +11,9 @@ import zipfile
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPixmap, QIcon
-from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QFrame,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog,
                                QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
-                               QMessageBox, QPushButton, QSpinBox, QVBoxLayout,
+                               QMessageBox, QPushButton, QVBoxLayout,
                                QWidget)
 
 
@@ -86,26 +86,6 @@ class CollabLobby(QWidget):
         who_row.addStretch(1)
         lay.addLayout(who_row)
 
-        # 担当(ホストだけ)。小節の範囲で、全部のコースにかかる。
-        self.assign_box = QFrame()
-        ar = QHBoxLayout(self.assign_box)
-        ar.setContentsMargins(0, 0, 0, 0)
-        self.sp_from = QSpinBox()
-        self.sp_to = QSpinBox()
-        for sp in (self.sp_from, self.sp_to):
-            sp.setRange(1, 9999)
-        self.btn_assign = QPushButton("担当に設定")
-        self.btn_assign.clicked.connect(self._assign)
-        self.btn_unassign = QPushButton("解除")
-        self.btn_unassign.clicked.connect(self._unassign)
-        ar.addWidget(self.sp_from)
-        ar.addWidget(QLabel("〜"))
-        ar.addWidget(self.sp_to)
-        ar.addWidget(QLabel("小節"))
-        ar.addWidget(self.btn_assign)
-        ar.addWidget(self.btn_unassign)
-        ar.addStretch(1)
-        lay.addWidget(self.assign_box)
         row = QHBoxLayout()
         self.btn_code = QPushButton("招待コードをコピー")
         self.btn_code.clicked.connect(self._copy_code)
@@ -154,9 +134,6 @@ class CollabLobby(QWidget):
             if who == host_name or (cs.role == "guest" and who == (cs._roster[:1] or [""])[0]):
                 tags.append("ルーム主")
             label = who + ("(%s)" % "・".join(tags) if tags else "")
-            if who in cs.assign:
-                a, b = cs.assign[who]
-                label += "   担当 %d〜%d" % (a, b)
             if where:
                 label += "   " + where
             it = QListWidgetItem(_dot(self._mw._collab_peer_color(who)), label)
@@ -164,7 +141,6 @@ class CollabLobby(QWidget):
             self.list.addItem(it)
             if who == sel:
                 self.list.setCurrentItem(it)
-        self.assign_box.setVisible(cs.role == "host")
         self._sync_buttons()
 
     def _selected(self):
@@ -182,13 +158,6 @@ class CollabLobby(QWidget):
             chk.blockSignals(True)
             chk.setChecked(bool(other and cur == who))
             chk.blockSignals(False)
-        host = cs is not None and cs.role == "host"
-        self.btn_assign.setEnabled(bool(host and who))
-        self.btn_unassign.setEnabled(bool(host and who and who in cs.assign))
-        if host and who in cs.assign and not self.sp_from.hasFocus() and not self.sp_to.hasFocus():
-            a, b = cs.assign[who]
-            self.sp_from.setValue(a)
-            self.sp_to.setValue(b)
 
     def _jump(self):
         who = self._selected()
@@ -204,22 +173,6 @@ class CollabLobby(QWidget):
     def _toggle_play(self, on):
         who = self._selected()
         self._mw.collab_sync_play_who = who if on else ""
-
-    def _assign(self):
-        cs = getattr(self._mw, "_collab", None)
-        who = self._selected()
-        if cs is None or not who:
-            return
-        cs.set_assign(who, self.sp_from.value(), self.sp_to.value())
-        self.refresh()
-
-    def _unassign(self):
-        cs = getattr(self._mw, "_collab", None)
-        who = self._selected()
-        if cs is None or not who:
-            return
-        cs.set_assign(who, None)
-        self.refresh()
 
     def _copy_code(self):
         cs = getattr(self._mw, "_collab", None)

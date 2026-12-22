@@ -86,20 +86,6 @@ class FreeEditTest(unittest.TestCase):
                 self.assertTrue(_wait(lambda: "// mine" in host.editor.toPlainText()
                                       and guest.editor.toPlainText() == host.editor.toPlainText()))
 
-                # --- 担当: ゲストの担当(3〜4小節)はホストから書けない ---
-                hs.set_assign("ゲスト", 3, 4)
-                self.assertTrue(_wait(lambda: gs.assign.get("ゲスト") == (3, 4)))
-                hc = host.editor.textCursor()
-                hc.setPosition(host.editor.toPlainText().index("3000,"))
-                host.editor.setTextCursor(hc)
-                self.assertTrue(host.editor.isReadOnly())
-                gc = guest.editor.textCursor()
-                gc.setPosition(guest.editor.toPlainText().index("3000,"))
-                guest.editor.setTextCursor(gc)
-                self.assertFalse(guest.editor.isReadOnly())             # 本人は書ける
-                hs.set_assign("ゲスト", None)
-                self.assertTrue(_wait(lambda: not gs.assign))
-
                 # --- 再生を同期: ゲストがホストに合わせる ---
                 got = []
                 guest.collab_sync_play_who = "ホスト"
