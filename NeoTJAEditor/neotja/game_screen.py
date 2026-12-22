@@ -46,7 +46,7 @@ from neotja import end_effect
 from neotja import gauge as gauge_mod
 from neotja import settings as settings_mod
 from neotja import theme
-from neotja.score import RANK_SCORES, rank_of
+from neotja.score import RANK_PERCENTS, rank_of, rank_score
 from neotja.chart_preview_widget import (ChartPreviewWidget, blit_fitted,
                                          blit_sprite, dev_info)
 
@@ -999,14 +999,35 @@ GENRE_TEXT_OUTLINE_W = 4.0
 
 # --- スコアランク ----------------------------------------------------------
 # 点が届いた瞬間に左上へ出して、少ししたら消す(利用者の指定 2026-12-23)。
-# 絵は TNDE のもの。点の刻みは score.RANK_SCORES。
-RANK_CENTER = (87, 98)
-# 「急に出てきすぎ」(利用者の指摘 2026-12-23)なので、ゆっくり濃くする。
-RANK_IN_SEC = 0.5           # 少しだけ大きい所から縮みながら濃くなる
-RANK_IN_SCALE = 1.15
-RANK_HOLD_SEC = 2.0
-RANK_OUT_SEC = 0.5
-RANK_SEC = RANK_IN_SEC + RANK_HOLD_SEC + RANK_OUT_SEC
+# 絵は TNDE のもの。動き・位置は実機の録画(1080p60)を1コマずつ、絵を
+# 重ねて測った値の 720p 換算(利用者の指定した動画)。
+#   0 〜 0.225秒   13px 下から等速で上がりながら、等速で濃くなる
+#   〜 0.39秒      1.067倍まで膨らんで戻る(5コマずつ)
+#   〜 2.417秒     静止
+#   〜 2.667秒     等速で 23px 上がりながら消える
+RANK_CENTER = (101, 92)
+RANK_IN_SEC = 0.225
+RANK_IN_RISE = 13.0
+RANK_POP_SEC = 1.0 / 6.0
+RANK_POP_SCALE = 1.067
+RANK_OUT_AT = 2.417
+RANK_OUT_SEC = 0.25
+RANK_OUT_RISE = 23.0
+RANK_SEC = RANK_OUT_AT + RANK_OUT_SEC
+
+
+def rank_motion(el):
+    """出てから el 秒のスコアランクの (濃さ, 縦のずれ, 倍率)。"""
+    if el < RANK_IN_SEC:
+        u = el / RANK_IN_SEC
+        return u, RANK_IN_RISE * (1.0 - u), 1.0
+    if el < RANK_IN_SEC + RANK_POP_SEC:
+        u = (el - RANK_IN_SEC) / RANK_POP_SEC
+        return 1.0, 0.0, 1.0 + (RANK_POP_SCALE - 1.0) * (1.0 - abs(2.0 * u - 1.0))
+    if el < RANK_OUT_AT:
+        return 1.0, 0.0, 1.0
+    u = min(1.0, (el - RANK_OUT_AT) / RANK_OUT_SEC)
+    return 1.0 - u, -RANK_OUT_RISE * u, 1.0
 # 長い曲名は縮めず、右端を揃えたまま左へはみ出させる。左はここまで。
 TITLE_LEFT_LIMIT = 8
 #: 収まらない曲名を小さくするときの下限(px)。本家と同じで、長い曲名は
@@ -3268,16 +3289,18 @@ class _GameScreenBase:
     def _rank_event(self, now):
         """いま出しておくスコアランク (届いてからの秒, 番号)。無ければ None。"""
         play = self.chart_preview.play_state()
+        tl, got = self._score_timeline, None
+        if tl is None:
+            return None
         if play is None:
-            tl = self._score_timeline
-            got = tl.last_rank(now) if tl is not None else None
+            got = tl.last_rank(now)
         else:
             # 自分で叩くときは、実際に入った点をさかのぼって届いた瞬間を探す。
-            rank, got = rank_of(play.score), None
+            rank = rank_of(play.score, tl.full_score)
             if rank is not None:
-                after = play.score
+                need, after = rank_score(rank, tl.full_score), play.score
                 for t, gain in reversed(play.gains_in(now - RANK_SEC, now)):
-                    if after - gain < RANK_SCORES[rank]:
+                    if after - gain < need:
                         got = (t, rank)
                         break
                     after -= gain
@@ -3294,19 +3317,13 @@ class _GameScreenBase:
         if got is None:
             return
         el, rank = got
-        scale, alpha = 1.0, 1.0
-        if el < RANK_IN_SEC:
-            u = el / RANK_IN_SEC
-            u = u * u * (3.0 - 2.0 * u)         # 出だしと終わりをなだらかに
-            scale, alpha = RANK_IN_SCALE + (1.0 - RANK_IN_SCALE) * u, u
-        elif el > RANK_IN_SEC + RANK_HOLD_SEC:
-            alpha = (RANK_SEC - el) / RANK_OUT_SEC
-        w, h = sheet.width(), sheet.height() // len(RANK_SCORES)
+        alpha, dy, scale = rank_motion(el)
+        w, h = sheet.width(), sheet.height() // len(RANK_PERCENTS)
         dw, dh = w * scale, h * scale
         p.save()
         p.setOpacity(alpha)
         p.setRenderHint(QPainter.SmoothPixmapTransform, True)
-        p.drawPixmap(QRectF(RANK_CENTER[0] - dw / 2.0, RANK_CENTER[1] - dh / 2.0,
+        p.drawPixmap(QRectF(RANK_CENTER[0] - dw / 2.0, RANK_CENTER[1] + dy - dh / 2.0,
                             dw, dh), sheet, QRectF(0, h * rank, w, h))
         p.restore()
 

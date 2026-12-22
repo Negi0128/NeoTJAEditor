@@ -24,15 +24,26 @@ import math
 
 TARGET_SCORE = 1_000_000
 
-#: スコアランクが付く点。粋(白・銅・銀)、雅(金・桃・紫)、極。
+#: スコアランクが付く割合(%)。粋(白・銅・銀)、雅(金・桃・紫)、極。
 #: 並びは TNDE の 5_Game/ScoreRank.png の上からの順。
-RANK_SCORES = (500_000, 600_000, 700_000, 800_000, 900_000, 950_000, 1_000_000)
+#:
+#: **点そのものではなく、その譜面の満点に対する割合。** 実機の録画(全良・
+#: 満点 1,005,800)で、50万点ちょうどではなく 502,900 点、以下 704,060 /
+#: 804,640 / 905,220 点で出始め、極は最後の1打で出る(実測 2026-12-23)。
+RANK_PERCENTS = (50, 60, 70, 80, 90, 95, 100)
 
 
-def rank_of(score):
-    """その点のランク(RANK_SCORES の番号)。50万点に届いていなければ None。"""
-    i = bisect.bisect_right(RANK_SCORES, score) - 1
+def rank_of(score, full):
+    """満点 full の譜面でのその点のランク(番号)。半分に届かなければ None。"""
+    if full <= 0:
+        return None
+    i = bisect.bisect_right(RANK_PERCENTS, score * 100.0 / full) - 1
     return i if i >= 0 else None
+
+
+def rank_score(rank, full):
+    """そのランクに届く、いちばん低い点。"""
+    return -(-full * RANK_PERCENTS[rank] // 100)
 # 連打の打数を数えるときの秒間打数。表示用の roll_speed とは別物(上の説明参照)。
 ROLL_HITS_PER_SEC = 18.0
 # 連打1打あたりの点。
@@ -183,6 +194,9 @@ class ScoreTimeline:
             acc += v
             self._cum.append(acc)
         self.max_score = acc
+        #: スコアランクの基準の満点。連打を配点の見積もりより速く叩く設定でも
+        #: 基準は変えず、遅い設定なら全良で届く点にする(極が出なくならない)。
+        self.full_score = min(int(self.scoring["total"]), acc)
 
     @staticmethod
     def _tick_events(start, end, hits):
@@ -227,11 +241,11 @@ class ScoreTimeline:
 
     def last_rank(self, seconds: float):
         """その時刻までに最後に届いたランク (届いた時刻, 番号)。無ければ None。"""
-        rank = rank_of(self.at(seconds))
+        rank = rank_of(self.at(seconds), self.full_score)
         if rank is None:
             return None
-        return (self._times[bisect.bisect_left(self._cum, RANK_SCORES[rank])],
-                rank)
+        need = rank_score(rank, self.full_score)
+        return self._times[bisect.bisect_left(self._cum, need)], rank
 
     def roll_hits_at(self, seconds: float) -> int:
         """その譜面時刻までに叩いた連打・風船・くす玉の打数(加算と同じ数)。"""
