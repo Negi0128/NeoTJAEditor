@@ -4390,8 +4390,16 @@ class MainWindow(QMainWindow):
                 str(op.get("region", "")).upper())}
         # 命令を消した跡の行をつなぐときの折り返し(環境設定「リサイズ」)。
         op = dict(op, wraps=wraps_from_config(self.config_data))
+        cs = self._collab
+        shared = cs is not None and cs.is_free()
         try:
-            res = note_edit.run_op(text, rng, op)
+            # 合作中は、ゴーゴーと小節線の表示を開いたままにしない。
+            res = (note_edit.run_op_closed if shared
+                   else note_edit.run_op)(text, rng, op)
+        except note_edit.OpenRegionError:
+            self.statusBar().showMessage(
+                "合作: 終わりの印だけを消したり外したりはできません", 5000)
+            return None
         except TimingError as exc:
             self.statusBar().showMessage(str(exc), 8000)
             return None
@@ -4400,8 +4408,7 @@ class MainWindow(QMainWindow):
             return None
         new = res["text"]
         after_op = new
-        cs = self._collab
-        if cs is not None and cs.is_free():
+        if shared:
             p0, e0, _n0 = note_edit.text_diff_range(text, new)
             who = self._collab_locked_for(text, p0, e0 - p0)
             if who:
@@ -4420,7 +4427,7 @@ class MainWindow(QMainWindow):
         # (密な譜面。実測 2026-11-14)。
         # 同時に書くときは足さない(みんなが同時に足すと空の小節が並ぶ)。
         if (self.config_data.get("chart_edit_tail_measure", True)
-                and not (cs is not None and cs.is_free())):
+                and not shared):
             rng2 = (rng[0], rng[1] + new.count(chr(10)) - text.count(chr(10)))
             tail = note_edit.ensure_trailing_measure(new, rng2)
             if tail is not None:
@@ -6278,8 +6285,13 @@ class MainWindow(QMainWindow):
                 "合作: やり直せる操作がありません" if redo
                 else "合作: 戻せる自分の操作がありません", 3000)
             return
+        doc = self.editor.document()
+        # 1回の書き換えとして当てる。消す・入れるを別々に知らせると、途中の
+        # 姿(小節が一瞬消える等)が許可の無い操作に見えて戻されてしまう。
+        block = QTextCursor(doc)
+        block.beginEditBlock()
+        last = None
         try:
-            doc = self.editor.document()
             for op in group:
                 cur = self.editor.toPlainText()
                 if collab_ot.base_length(op) != len(cur):
@@ -6290,9 +6302,12 @@ class MainWindow(QMainWindow):
                     c.setPosition(to_qt(cur, pos + rm), QTextCursor.KeepAnchor)
                     c.insertText(ins)   # 自分の書き換えとして配られ、反対の山へ積まれる
                     cur = cur[:pos] + ins + cur[pos + rm:]
-                    self.editor.setTextCursor(c)
+                    last = c
         finally:
+            block.endEditBlock()
             h.end()
+        if last is not None:
+            self.editor.setTextCursor(last)
         self.setWindowModified(True)
 
     def _collab_play_changed(self, playing):

@@ -51,18 +51,29 @@ class FreeEditTest(unittest.TestCase):
         _type_at(guest, "4000,", "#SCROLL 1.5\n")
         self.assertTrue(_wait(lambda: "#SCROLL 1.5" in host.editor.toPlainText() and same()))
         guest._undo_here(False)
-        self.assertTrue(_wait(lambda: host.editor.toPlainText() == first and same()))
+        self.assertTrue(_wait(lambda: host.editor.toPlainText() == first and same()), host.editor.toPlainText() + "|G|" + guest.editor.toPlainText())
         # 作譜モードの「置く」も通る(2026-12-22〜24 はここが落ちていて、
         # 合作でなくても音符や BPM が置けなかった)。命令は許可が要る。
         guest._apply_chart_op({"kind": "key", "a": (3, 1), "grid": 4, "char": "2"})
         self.assertTrue(_wait(lambda: "4200," in host.editor.toPlainText() and same()))
         guest._undo_here(False)
-        self.assertTrue(_wait(lambda: host.editor.toPlainText() == first and same()))
+        self.assertTrue(_wait(lambda: host.editor.toPlainText() == first and same()), host.editor.toPlainText() + "|G|" + guest.editor.toPlainText())
         guest._apply_chart_op({"kind": "command", "a": (3, 0), "grid": 4,
                                "name": "BPMCHANGE", "value": 200})
         self.assertTrue(_wait(lambda: guest.editor.toPlainText() == first))
         _wait(lambda: False, 0.2)
         self.assertEqual(host.editor.toPlainText(), first)
+        # ゴーゴーは置いた小節の終わりで閉じ、隣に置くと1本につながる。
+        ce = guest.preview_dock.chart_edit
+        for m, want in ((1, "#GOGOSTART\n2000,\n#GOGOEND\n3000,"),
+                        (2, "#GOGOSTART\n2000,\n3000,\n#GOGOEND\n4000,")):
+            with mock.patch.object(ce, "_cursor_addr", lambda m=m: (m, 0)):
+                ce.toggle_gogo_at_cursor()
+            self.assertTrue(_wait(lambda: want in host.editor.toPlainText() and same()),
+                            host.editor.toPlainText())
+        guest._undo_here(False)
+        guest._undo_here(False)
+        self.assertTrue(_wait(lambda: host.editor.toPlainText() == first and same()), host.editor.toPlainText() + "|G|" + guest.editor.toPlainText())
         # 手元の歯止めをすり抜けて届いても、ホストが受け取らない。
         guest._collab_limited = False
         _type_at(guest, "4000,", "#BPMCHANGE 200\n")

@@ -3526,6 +3526,111 @@ def op_marker(text, course_range, m, slot, grid, kind, which, present,
     return _result(text, new, reparse=True)
 
 
+# ---------------------------------------------------------------------------
+# 合作中の印: 置いた小節の終わりで必ず元に戻す(利用者の指定 2026-12-24)
+# ---------------------------------------------------------------------------
+# 1人が閉じ忘れると、ほかの人の小節までゴーゴーになってしまう。そこで
+# 印は「カーソルから小節の終わりまで」を1つの帯として付け外しする。隣の小節も
+# 帯なら、間の終了と開始は残さず1本につながる。ほかの小節の状態は変えない。
+
+def set_marker_closed(text, course_range, m, slot, grid, kind, on):
+    """(小節, スロット) からその小節の終わりまでを ON / OFF にする。
+
+    戻り値は新しい text。変化が無ければ None。"""
+    if kind not in REGION_COMMANDS:
+        return None
+    if grid <= 0 or m < 0 or not (0 <= slot < grid):
+        return None
+    body = course_body_span(text, course_range)
+    if body is None:
+        return None
+    old = text
+    spans = measure_spans(text, body)
+    if m >= len(spans):
+        if not on:
+            return None
+        text, added = _append_empty_measures(text, body, spans,
+                                             m - len(spans) + 1, grid)
+        body = (body[0], body[1] + added)
+    on_name, off_name = REGION_COMMANDS[kind]
+    k0, k1 = _key(m, slot, grid), (m + 1, Fraction(0))
+    lines = _region_lines(text, body, kind)
+    before, after = _state_before(lines, k0), _state_through(lines, k1)
+
+    new = text
+    for k, _on, st, en in sorted(lines, key=lambda x: x[2], reverse=True):
+        if k0 <= k <= k1:
+            if en < len(new) and new[en] == "\n":
+                en += 1
+            new = new[:st] + new[en:]
+    body = (body[0], body[1] + len(new) - len(text))
+    if after != bool(on):
+        # 小節のすぐ後ろへ。次の小節の中へ入れる書き方(_insert_line_at)だと、
+        # 譜面の最後の小節では入れる先が無い。
+        pos = measure_spans(new, body)[m][1]
+        line = "#%s\n" % (on_name if after else off_name)
+        if pos and new[pos - 1] != "\n":
+            line = "\n" + line
+        new = new[:pos] + line + new[pos:]
+        body = (body[0], body[1] + len(line))
+    if before != bool(on):
+        new = _insert_line_at(new, body, measure_spans(new, body), m, slot, grid,
+                              "#" + (on_name if on else off_name))
+    return None if new is None or new == old else new
+
+
+def open_regions(text, course_range):
+    """譜面の終わりまで閉じていない帯の種類。"""
+    body = course_body_span(text, course_range)
+    if body is None:
+        return []
+    out = []
+    for kind in REGION_COMMANDS:
+        lines = _region_lines(text, body, kind)
+        if lines and lines[-1][1]:
+            out.append(kind)
+    return out
+
+
+class OpenRegionError(ValueError):
+    """この操作をすると、終わりの無い帯ができる。"""
+
+
+def run_op_closed(text, course_range, op):
+    """run_op の合作用。帯を開いたままにしない。
+
+    印は小節の終わりで閉じる。選んだ範囲を覆う操作が譜面の最後まで届いた
+    ときは最後に閉じる行を足す。それ以外(終わりの印だけを消す・動かす)で
+    開いたままになるなら OpenRegionError。"""
+    kind = op.get("kind")
+    if kind == "marker" and op.get("a") is not None:
+        g = _Grids(int(op.get("grid", 16)), op.get("grids"))
+        m, slot = op["a"]
+        on = (str(op.get("which", "on")) == "on") == bool(op.get("present", True))
+        new = set_marker_closed(text, course_range, m, slot, g.at(m),
+                                str(op.get("region", "")).upper(), on)
+        return None if new is None else _result(text, new, reparse=True)
+    res = run_op(text, course_range, op)
+    if res is None:
+        return None
+    new = res["text"]
+    rng = _shift_range(course_range, text, new)
+    was = open_regions(text, course_range)
+    left = [k for k in open_regions(new, rng) if k not in was]
+    if not left:
+        return res
+    if kind not in ("region", "region_items"):
+        raise OpenRegionError(left[0])
+    for k in left:
+        body = course_body_span(new, _shift_range(course_range, text, new))
+        pos = body[1]
+        line = "#%s\n" % REGION_COMMANDS[k][1]
+        if pos and new[pos - 1] != "\n":
+            line = "\n" + line
+        new = new[:pos] + line + new[pos:]
+    return dict(res, text=new)
+
+
 def op_marker_move(text, course_range, a, b, grid, kind, which):
     """開始/終了の印を a から b へ動かす(帯の端をつかんで動かす操作)。
 
