@@ -23,7 +23,7 @@ import sys
 import time
 
 from PySide6.QtCore import QObject, QProcess, QTimer, Signal
-from PySide6.QtNetwork import QDnsLookup
+from PySide6.QtNetwork import QDnsLookup, QHostAddress
 
 #: 同梱する実行ファイルの置き場(リポジトリでも exe の中でも同じ並び)。
 TOOLS_DIR = "tools"
@@ -40,8 +40,17 @@ URL_RE = re.compile(r"https://[a-z0-9][a-z0-9\-]*\.trycloudflare\.com")
 #: 名前が世界の DNS に載るのはもっと後(実測 2026-10-16: URL が出てから
 #: 60.4 秒後にようやく引けた。引けた瞬間 443 は即繋がった)。出た瞬間の
 #: URL を相手に渡すと「繋がりません」になるので、**引けるまで待ってから**
-#: 合言葉として出す。余裕を見て3分。
-READY_TIMEOUT_SEC = 180.0
+#: 合言葉として出す。
+#: 2026-12-23 に測り直すと 3〜9 分かかった。大元の名前サーバーにも
+#: 載っておらず、Cloudflare の口へ直接繋いでも 530 が返るので、こちらの
+#: 工夫では縮まらない。3分で諦めていたため、届く前に自分で閉じていた。
+#: 待つのは無料なので長めに取る(退室すればいつでも止まる)。
+READY_TIMEOUT_SEC = 1800.0
+#: 名前が引けたかを聞く相手。順ぐりに聞く。
+#:
+#: この PC の設定(ルーター)には聞かない。まだ無いうちに聞くと「無い」と
+#: いう答えが手前にしばらく残り、載ったあとも気づくのが遅れうる。
+DNS_SERVERS = ("8.8.8.8", "1.1.1.1")
 #: 名前が引けるか試す間合い(秒)。
 DNS_RETRY_SEC = 3.0
 
@@ -97,6 +106,8 @@ class Tunnel(QObject):
         #: 名前が引けたか(引けて初めて相手に渡せる)。
         self._ok = False
         self._dns = None
+        self._dns_turn = self._dns_fail = 0
+        self._dns_blocked = False
         self._t_url = 0.0
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -126,6 +137,8 @@ class Tunnel(QObject):
         self._buf = ""
         self._url = None
         self._ok = False
+        self._dns_turn = self._dns_fail = 0
+        self._dns_blocked = False
         proc = QProcess(self)
         # cloudflared は URL を標準エラーへ出す。分けずにまとめて読む。
         proc.setProcessChannelMode(QProcess.MergedChannels)
@@ -196,6 +209,10 @@ class Tunnel(QObject):
             return
         host = url.split("://", 1)[1].split("/", 1)[0]
         lk = QDnsLookup(QDnsLookup.A, host, self)
+        if not self._dns_blocked:
+            lk.setNameserver(QHostAddress(
+                DNS_SERVERS[self._dns_turn % len(DNS_SERVERS)]))
+            self._dns_turn += 1
         lk.finished.connect(lambda l=lk: self._on_dns(l))
         self._dns = lk
         lk.lookup()
@@ -213,6 +230,14 @@ class Tunnel(QObject):
             self._timer.stop()
             self.ready.emit(self._url)
             return
+        if err == QDnsLookup.NotFoundError:
+            self._dns_fail = 0
+        elif err != QDnsLookup.NoError:
+            # 外の名前サーバーへ聞けない回線(学校・会社など)。続くようなら
+            # この PC の設定で聞く。
+            self._dns_fail += 1
+            if self._dns_fail >= 2 * len(DNS_SERVERS):
+                self._dns_blocked = True
         # まだ。少し待ってもう一度。
         self.waiting.emit(self._url, _now() - self._t_url)
         QTimer.singleShot(int(DNS_RETRY_SEC * 1000), self._check_dns)

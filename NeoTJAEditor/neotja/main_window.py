@@ -5601,9 +5601,8 @@ class MainWindow(QMainWindow):
             "合作: 離れた相手も入れるようになりました", 6000)
 
     def _collab_tunnel_waiting(self, _url, secs):
-        left = int(self.COLLAB_TUNNEL_SEC - float(secs))
-        self._collab_set_code("", "用意しています… 残りおよそ %d 秒" % left
-                              if left > 0 else "用意しています… もう少しです")
+        # 残り時間は日によって1〜4分と違い、当てられない。経った時間を出す。
+        self._collab_set_code("", "用意しています… %d:%02d" % divmod(int(secs), 60))
 
     def _collab_tunnel_failed(self, why):
         """インターネット用が作れなかった。同じ欄に LAN 用のコードを出す。"""
@@ -5612,8 +5611,6 @@ class MainWindow(QMainWindow):
             self._collab_set_code(cs.code())
         self.statusBar().showMessage("合作: %s" % why, 8000)
 
-    #: 入口ができるまでの見込み(秒)。実測 60 秒前後。
-    COLLAB_TUNNEL_SEC = 60.0
     #: 待ち受ける口。試験では 0(空いている所)にする。
     COLLAB_PORT = 7391
 
