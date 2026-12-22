@@ -1,5 +1,6 @@
 import os
 import re
+import time
 
 from PySide6.QtCore import QThread, Signal
 
@@ -56,6 +57,8 @@ _YOUTUBE_HINTS = (
       "unable to extract", "nsig", "signature", "sabr"),
      "YouTube側の仕組みが変わり、アプリに入っている取り込み用の部品(yt-dlp)が"
      "付いていけていない可能性があります。アプリの更新をお待ちください。"),
+    (("http error 403", "403: forbidden"),
+     "YouTube側に取得を断られました。時間を置いてから試してみてください。"),
     (("unable to download webpage", "getaddrinfo", "timed out", "connection",
       "network is unreachable", "ssl"),
      "通信に失敗しました。インターネットにつながっているか確かめてください。"),
@@ -70,6 +73,29 @@ def youtube_failure_hint(message):
         if any(k in low for k in keys):
             return hint
     return ""
+
+
+#: 通信の途切れをやり直すまでの間(秒)。この数だけやり直す(1回の取り込み全体で)。
+RETRY_WAITS = (2.0, 5.0)
+
+#: 待っても変わらない断られ方。通信の言葉が混ざっていてもやり直さない。
+_REFUSED_RE = re.compile(
+    r"http error 4(?!08)\d\d|not a bot|sign in|private video|video unavailable"
+    r"|members.only|age.restrict|copyright|too many requests"
+    r"|certificate.verify.failed|requested format is not available", re.I)
+#: 一時的な通信の途切れ。
+_TRANSIENT_RE = re.compile(
+    r"http error (?:408|50[0234])|timed? ?out|getaddrinfo"
+    r"|name resolution|name or service not known"
+    r"|connection (?:was )?(?:reset|refused|aborted|broken|closed)"
+    r"|remote end closed|network is unreachable|incomplete ?read"
+    r"|unexpected_eof|winerror 100(?:50|51|53|54|60|61|65)", re.I)
+
+
+def is_transient(message):
+    """少し待てば通りそうな、通信の途切れか。"""
+    m = message or ""
+    return bool(_TRANSIENT_RE.search(m)) and not _REFUSED_RE.search(m)
 
 
 class DownloadCancelled(Exception):
@@ -193,7 +219,8 @@ class YtDlpDownloadWorker(QThread):
                 return
             try:
                 self._attempt_height = None
-                ogg_path, title, uploader, thumbnail_url = self._attempt_download(yt_dlp, ffmpeg_path, client)
+                ogg_path, title, uploader, thumbnail_url = (
+                    self._attempt_with_retry(yt_dlp, ffmpeg_path, client))
             except DownloadCancelled:
                 self._drop_low(low_best)
                 self.failed.emit("キャンセルされました。")
@@ -239,6 +266,34 @@ class YtDlpDownloadWorker(QThread):
             # 他サイトでBOT対策の話をされても的外れなので、素のエラーだけ出す
             # (利用者の指定 2026-10-05)。
             self.failed.emit(f"{last_error}")
+
+    #: この取り込みでやり直した回数。
+    _retried = 0
+
+    def _attempt_with_retry(self, yt_dlp, ffmpeg_path, client):
+        """1つのやり方で落とす。通信が途切れただけなら、少し待ってやり直す。
+
+        回数は全部のやり方で合わせて数える(やり方の数だけ増えると、
+        ネットが切れているときに失敗と分かるまでが長くなる)。"""
+        while True:
+            try:
+                return self._attempt_download(yt_dlp, ffmpeg_path, client)
+            except DownloadCancelled:
+                raise
+            except Exception as e:
+                if (self._cancelled or self._retried >= len(RETRY_WAITS)
+                        or not is_transient(str(e))):
+                    raise
+            wait = RETRY_WAITS[self._retried]
+            self._retried += 1
+            self.progress_pct.emit(-1.0)
+            self.progress.emit("通信が途切れました。やり直しています... (%d/%d)"
+                               % (self._retried, len(RETRY_WAITS)))
+            end = time.monotonic() + wait
+            while time.monotonic() < end:
+                if self._cancelled:
+                    raise DownloadCancelled("cancelled")
+                time.sleep(0.05)
 
     @staticmethod
     def _remove(path):

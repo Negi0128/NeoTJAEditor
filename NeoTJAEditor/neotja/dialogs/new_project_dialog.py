@@ -746,6 +746,16 @@ class NewProjectDialog(QDialog):
         w = self._worker
         self._worker = None
         if w is not None:
+            # 応答なしで見切った取り込みの合図が後から届いて、次に始めた
+            # 取り込みを止めてしまわないように、もう聞かない。
+            for sig, slot in ((w.progress, self._on_progress_text),
+                              (w.progress_pct, self._on_progress_pct),
+                              (w.finished_ok, self._on_download_ok),
+                              (w.failed, self._on_download_failed)):
+                try:
+                    sig.disconnect(slot)
+                except (RuntimeError, TypeError):
+                    pass
             self._retired_workers.append(w)
             w.finished.connect(lambda: self._retired_workers.remove(w)
                                if w in self._retired_workers else None)
