@@ -11,7 +11,7 @@
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel,
                                QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from neotja.chat_panel import ChatPanel
@@ -273,7 +273,12 @@ class WaitingRoom(QWidget):
         """people: [(名前, 色, ホストか, 自分か)]。ホストを先頭に渡す。"""
         self._empty(self._people)
         self.lbl_count.setText("%d / %d" % (len(people), self._max))
-        for name, color, is_host, is_me in people:
+        for i, (name, color, is_host, is_me) in enumerate(people):
+            if i:                       # 人と人の境目に薄い線
+                rule = QFrame()
+                rule.setObjectName("rule")
+                rule.setFixedHeight(1)
+                self._people.addWidget(rule)
             row = PersonRow(name, color, is_host, is_me,
                             can_kick=self._host and not is_me)
             row.kick_clicked.connect(self.kick_requested)

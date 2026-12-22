@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QApplication, QFileDialog,
                                QWidget)
 
 from neotja.chat_panel import ChatPanel
-from neotja.theme import COLORS
+from neotja.theme import COLORS, rgba, with_alpha
 
 
 def _dot(color):
@@ -123,6 +123,10 @@ class CollabLobby(QWidget):
         self.list = QListWidget()
         self.list.setSelectionMode(QListWidget.NoSelection)
         self.list.setFocusPolicy(Qt.NoFocus)
+        # 人と人の境目に薄い線(利用者の指定 2026-12-24)。
+        self.list.setStyleSheet(
+            "QListWidget::item { border: none; border-bottom: 1px solid %s; }"
+            % rgba(with_alpha(COLORS["fg_dim"], 0.45)))
         lay.addWidget(self.list, 1)
 
         head = QLabel("CHAT")
