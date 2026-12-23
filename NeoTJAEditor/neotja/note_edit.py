@@ -2369,48 +2369,6 @@ def op_region_items(text, course_range, items, kind, on, mode="runs"):
     return _result(text, new, reparse=True)
 
 
-def op_scroll_points(text, course_range, points, wraps=DEFAULT_WRAPS):
-    """#SCROLL を何か所もまとめて置く・消す(ギミック画面の線)。
-
-    points は [((分子, 分母), 値 か None)]。位置は小節番号+小節の中の割合。
-    同じ位置に #SCROLL が重なっていたら1つにする(効いていたのは最後だけ)。"""
-    if course_body_span(text, course_range) is None:
-        return None
-    new = text
-    removed = False
-    # 後ろから書く(前へ入れると後ろの行がずれる)
-    for (num, den), value in sorted(
-            points, key=lambda e: Fraction(*e[0]), reverse=True):
-        pos = Fraction(num, den)
-        m, frac = int(pos), pos % 1
-        slot, grid = frac.numerator, frac.denominator
-
-        def put(v):
-            return set_command(new, _shift_range(course_range, text, new),
-                               m, slot, grid, "SCROLL", v)
-        rng = _shift_range(course_range, text, new)
-        spans = measure_spans(new, course_body_span(new, rng))
-        if m < len(spans):
-            a, b = spans[m]
-            chunk, L = new[a:b], len(_measure_notes(new, (a, b)))
-            count = sum(1 for _o, line, i in _chunk_lines(chunk)
-                        if _command_name(line) == "SCROLL"
-                        and (Fraction(i, L) if L else Fraction(0)) == frac)
-            for _ in range(count if value is None else count - 1):
-                r = put(None)
-                if r is not None:
-                    new, removed = r, True
-        if value is not None:
-            r = put(value)
-            if r is not None:
-                new = r
-    if new == text:
-        return None
-    if removed:
-        new = _join_deleted_breaks(text, new, course_range, wraps)
-    return _result(text, new, reparse=True)
-
-
 def run_op(text, course_range, op):
     """画面から来た操作 dict を実行する。変化が無ければ None。
 
@@ -2453,9 +2411,6 @@ def run_op(text, course_range, op):
     if kind == "paste_items":
         return op_paste_items(text, course_range, op.get("clip"),
                               op.get("dest"))
-    if kind == "scroll_points":
-        return op_scroll_points(text, course_range, op.get("points") or [],
-                                op.get("wraps") or DEFAULT_WRAPS)
     if kind == "command_items":
         return op_command_items(text, course_range, op.get("items") or [],
                                 op.get("name"), op.get("value"))

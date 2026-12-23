@@ -2573,7 +2573,6 @@ class ChartPreviewWidget(QWidget):
         level/available_courses."""
         # 寸法を差し替えた(set_lane_geometry)ときに組み直せるよう控えておく。
         self._preview_data_cache = data
-        self._scroll_saved = None        # 仮の値は新しい譜面には残さない
         notes = sorted(data.get("notes") or [], key=lambda n: n[0])
         self._note_times = [n[0] for n in notes]
         self._note_chars = [n[1] for n in notes]
@@ -4368,65 +4367,6 @@ class ChartPreviewWidget(QWidget):
             self._bar_draw_key = key
         return self._bar_draw_list
 
-    # --- ギミック画面: 動かしている途中の #SCROLL を見せる ---------------
-    _scroll_saved = None
-    _grab_mark = None
-
-    def set_scroll_preview(self, plan):
-        """(命令の並び, 始まり, 終わり) の仮の値で描く。None で戻す。
-
-        始まり〜終わりのあいだの音符・小節線・連打だけが変わる。"""
-        saved = self._scroll_saved
-        if plan is None and saved is None:
-            return
-        if saved is None:
-            saved = self._scroll_saved = (
-                self._scroll_changes, self._note_scrolls, self._bar_scrolls,
-                self._rolls, self._balloons, self._kusudamas)
-        changes, notes, bars, rolls, balloons, kusu = saved
-        if plan is None:
-            self._scroll_saved = None
-        else:
-            changes, t0, t1 = plan
-            times = [c[0] for c in changes]
-
-            def at(t, was):
-                if not t0 - 1e-6 <= t < t1 - 1e-6:
-                    return was
-                return changes[self._idx_at(times, t + 1e-6)][1]
-            notes = [at(t, v) for t, v in zip(self._note_times, notes)]
-            bars = [at(t, v) for t, v in zip(self._bar_times, bars)]
-            rolls = [r[:4] + (at(r[0], r[4]),) + tuple(r[5:])
-                     for r in map(tuple, rolls)]
-            balloons, kusu = (
-                [b[:3] + (at(b[0], b[3]),) + tuple(b[4:])
-                 for b in map(tuple, spans)] for spans in (balloons, kusu))
-        self._scroll_changes = changes
-        self._scroll_times = [c[0] for c in changes]
-        self._note_scrolls, self._bar_scrolls = notes, bars
-        self._rolls, self._balloons, self._kusudamas = rolls, balloons, kusu
-        self._rebuild_span_draw_data()
-        self._rebuild_min_vis_speed()
-        self._request_repaint()
-
-    def set_grab_mark(self, mark):
-        """つかんで動かしている印 (元の x, いまの x, 字)。None で消す。"""
-        self._grab_mark = mark
-        self._request_repaint()
-
-    def _draw_grab_mark(self, p, top, bottom):
-        x0, x, text = self._grab_mark
-        p.setPen(QPen(QColor(255, 255, 255, 120), 2, Qt.DashLine))
-        p.drawLine(int(x0), top, int(x0), bottom)
-        p.setPen(QPen(QColor("#ffd24a"), 2))
-        p.drawLine(int(x), top, int(x), bottom)
-        p.setFont(self._font(14, True))
-        w = p.fontMetrics().horizontalAdvance(text) + 16
-        bx = max(4, min(int(self.LANE_WIDTH) - w - 4, int(x) + 8))
-        p.fillRect(bx, bottom - 28, w, 24, QColor(20, 24, 32, 230))
-        p.setPen(QColor("#ffffff"))
-        p.drawText(bx, bottom - 28, w, 24, Qt.AlignCenter, text)
-
     def _note_draw_times(self):
         """_note_times を _draw_t で丸めたもの。譜面か OFFSET が変わるまで使い回す
         (可視窓の音符ぶん、毎コマ 40〜200 回の呼び出しになっていた)。"""
@@ -5324,9 +5264,6 @@ class ChartPreviewWidget(QWidget):
                     sel_boxes.append((pre_x, r, i))
         if sel_boxes:
             self._draw_selected_notes(painter, sel_boxes, mid_y)
-
-        if self._grab_mark is not None:
-            self._draw_grab_mark(painter, band_top, band_bottom)
 
         # --- 叩いた瞬間の判定エフェクト (本家風) --------------------------
         # 直近ヒット音符からの経過時間だけで、判定枠から広がるしぶきと「良」の

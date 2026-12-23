@@ -26,7 +26,6 @@ from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu,
                                QWidget)  # noqa: F401  (QWidget は型注釈用)
 
 from neotja import note_edit
-from neotja.gimmick_view import GimmickRow
 from neotja.waveform_widget import WaveformWidget
 
 # 分割数の候補。1/1 から 1/192 まで(利用者の指定 2026-10-01。PeepoDrumKit の
@@ -464,8 +463,6 @@ class ChartEditWaveform(WaveformWidget):
         # 左の行名の列は動かないので、1枚に焼いて使い回す。
         self._labels_pm = None
         self._labels_key = None
-        #: ギミック表示(スクロールの線)。
-        self.gimmick = GimmickRow(self)
 
     # ------------------------------------------------------------------
     # 外から入れるもの
@@ -618,7 +615,6 @@ class ChartEditWaveform(WaveformWidget):
         # 下の親の set_commands は歌詞を知らないので、親の側で「同じ」と
         # 省かれると、前の歌詞が入ったままの _cmd_raw に歌詞を足してしまう。
         self._forget_input("commands")
-        self._scroll_raw = [(float(t), float(v)) for t, v in scroll_changes or []]
         # ゴーゴーの薄い色と小節線は帯に焼いてある(_static_strip を参照)。
         # 拍子の変化点は**全部**覚えておく(親は先頭の基準値を落として
         # 「変わった所」だけを札にする)。グリッドを拍の長さで割るのに、
@@ -644,8 +640,6 @@ class ChartEditWaveform(WaveformWidget):
             self._apply_offset_local(self.offset)
         self._bump_strip()
 
-    #: いまの #SCROLL [(譜面時刻, 値)]。先頭は曲の頭の基準値。
-    _scroll_raw = None
     #: いまの歌詞 [(譜面時刻, 文字)]。札の字面ではなく**元の文字**。
     _lyrics_raw = ()
     _lyric_drag = None
@@ -1738,11 +1732,6 @@ class ChartEditWaveform(WaveformWidget):
         if event.button() in (Qt.BackButton, Qt.ForwardButton):
             event.accept()
             return
-        if (self.gimmick.on and event.button() == Qt.LeftButton
-                and self.gimmick.double_click(event.position().x(),
-                                              event.position().y())):
-            event.accept()
-            return
         super().mouseDoubleClickEvent(event)
 
     def mousePressEvent(self, event):
@@ -1770,13 +1759,6 @@ class ChartEditWaveform(WaveformWidget):
                                  else -1)
             event.accept()
             return
-        if (self.gimmick.on and event.button() == Qt.LeftButton
-                and not self.offset_mode):
-            self.setFocus(Qt.MouseFocusReason)
-            if self.gimmick.press(event.position().x(), event.position().y(),
-                                  event.modifiers()):
-                event.accept()
-                return
         if event.position().x() < self.LANE_X0 and not self.offset_mode:
             self.setFocus(Qt.MouseFocusReason)
             # 左上の「1/16」だけは押せる。分割を選ぶつまみが出る
@@ -1902,10 +1884,6 @@ class ChartEditWaveform(WaveformWidget):
                 self._move_cursor_to_x(event.position().x())
             event.accept()
             return
-        if self.gimmick.on and self.gimmick.move(
-                event.position().x(), event.position().y(), event.modifiers()):
-            event.accept()
-            return
         if self._lyric_drag is not None and event.buttons() & Qt.LeftButton:
             self._update_lyric_drag(event.position().x())
             return
@@ -1956,9 +1934,6 @@ class ChartEditWaveform(WaveformWidget):
     def mouseReleaseEvent(self, event):
         if self._read_only:
             self._dragging = False
-            event.accept()
-            return
-        if event.button() == Qt.LeftButton and self.gimmick.release():
             event.accept()
             return
         if event.button() == Qt.LeftButton and self._lyric_drag is not None:
@@ -3509,16 +3484,11 @@ class ChartEditWaveform(WaveformWidget):
                 e.accept()
                 return True
             # ほかの Ctrl 付き(Ctrl+Z など)はアプリのショートカットのまま。
-            # 書きかけの線は先に書いておく(取り消す相手がずれないように)。
-            if mods & Qt.ControlModifier and key in (Qt.Key_Z, Qt.Key_Y,
-                                                     Qt.Key_S):
-                self.gimmick.flush()
             if not (mods & (Qt.ControlModifier | Qt.MetaModifier)):
                 # Esc は「範囲や連打の途中を取り消す」ときだけこちらで使う。
                 # それ以外は今までどおり窓の全画面解除へ。
                 if key == Qt.Key_Escape and (self._sel or self.has_range()
                                              or self._long is not None
-                                             or self.gimmick.drag is not None
                                              or self._offset_drag is not None
                                              or self._range_start is not None):
                     e.accept()
@@ -3550,11 +3520,6 @@ class ChartEditWaveform(WaveformWidget):
         Shift + ホイールは4小節ぶん。拡大縮小(修飾キー + ホイール)は
         今までどおり親へ渡す。送った景色は、赤い線が窓の追従の線まで来たら
         そのまま追従へ戻る(_follow_now)。"""
-        if (self.gimmick.on and not self.offset_mode and self.gimmick.wheel(
-                event.position().x(), event.position().y(),
-                self._wheel_notches(event), event.modifiers())):
-            event.accept()
-            return
         if self.offset_mode or (event.modifiers() & self.ZOOM_MODIFIERS):
             super().wheelEvent(event)
             return
@@ -3629,15 +3594,6 @@ class ChartEditWaveform(WaveformWidget):
             super().keyPressEvent(event)
             return
 
-        if self.gimmick.on:
-            if key == Qt.Key_Escape and self.gimmick.drag is not None:
-                self.gimmick.cancel()
-                return
-            if (key in (Qt.Key_Delete, Qt.Key_Backspace)
-                    and self.gimmick.sel is not None):
-                self.gimmick.sync()
-                self.gimmick.remove(self.gimmick.sel)
-                return
         if key == Qt.Key_Escape and not self.offset_mode and (
                 self._sel or self._range_start is not None):
             self.clear_selection()
@@ -3874,8 +3830,6 @@ class ChartEditWaveform(WaveformWidget):
         ("barline", "小節線の非表示", 28),
         ("gogo", "GOGO", 28),
     )
-    #: ギミック表示のときの行。
-    GIMMICK_ROWS = (("note", "音符", 0), ("scroll", "スクロール", 200))
     #: 行の中身の色。区間の行(小節線・ゴーゴー)は同じ灰色にそろえる
     #: (利用者の指定 2026-09-25: 色が増えると認識しにくい)。
     ROW_CONTENT_COLOR = "#c8c8c8"
@@ -3890,15 +3844,14 @@ class ChartEditWaveform(WaveformWidget):
     def on_ui_scale_changed(self):
         """倍率が変わったら、行の高さを作り直して焼いた帯を捨てる。"""
         super().on_ui_scale_changed()
-        self._apply_rows()
-
-    def _apply_rows(self):
         s = self._ui_scale
-        # 音符の行(高さ 0)は「余ったぶん全部」なので触らない。
-        self.ROWS = tuple(
-            (k, n, max(1, int(round(h * s))) if h > 0 and s < 0.999 else h)
-            for k, n, h in (self.GIMMICK_ROWS if self.gimmick.on
-                            else type(self).ROWS))
+        if s >= 0.999:
+            self.__dict__.pop("ROWS", None)            # 原寸に戻す
+        else:
+            # 音符の行(高さ 0)は「余ったぶん全部」なので触らない。
+            self.ROWS = tuple(
+                (k, n, max(1, int(round(h * s))) if h > 0 else h)
+                for k, n, h in type(self).ROWS)
         self._row_rects_cache = None
         self._row_font_cache = None
         self._row_width_cache = None
@@ -4584,30 +4537,8 @@ class ChartEditWaveform(WaveformWidget):
             hh = note_h if kind == "note" else h
             out[kind] = (y, hh)
             y += hh
-        # 出していない行は画面の外に置く(行を名指しする所がそのまま動く)。
-        for kind, _name, _h in type(self).ROWS:
-            out.setdefault(kind, (-10000, 0))
         self._row_rects_cache = (h_now, out)
         return out
-
-    def set_gimmick(self, on):
-        """「作譜」と「ギミック」の表示を切り替える。"""
-        on = bool(on)
-        if on == self.gimmick.on:
-            return
-        self.gimmick.flush()
-        self.gimmick.on = on
-        self.gimmick.sel = self.gimmick.hover = None
-        self.clear_selection()
-        self._apply_rows()
-        if on:
-            self.gimmick.fit()
-        self.update()
-
-    def seek_to_grid(self, t):
-        """音源時刻 t に一番近いグリッドへ赤い線を動かす。"""
-        self._move_cursor_to_x(self.LANE_X0 + (t - self.view_start)
-                               / self._seconds_per_pixel())
 
     def _strip_rects(self):
         """音符の行を「譜面帯」として返す(親の描画・既存の処理と同じ形)。"""
@@ -4655,7 +4586,6 @@ class ChartEditWaveform(WaveformWidget):
                 # グリッドは表示範囲の全小節に引くので、再生位置に依存しない。
                 # ドラッグ開始・終了で範囲命令を静的/動的描画に切り替える。
                 self._note_drag is not None, self._lyric_drag is not None,
-                self.gimmick.strip_key(),
                 self._grid, self._strip_rev, self._wave_gain,
                 self._show_legend, pal.get("bg"), pal.get("bg2"),
                 pal.get("border"), pal.get("fg"),
@@ -4761,10 +4691,6 @@ class ChartEditWaveform(WaveformWidget):
                        QColor(255, 120, 120, 18))
         self._draw_measure_lines(p, note_top, note_h, t0, t1)
         self._draw_edit_grid(p, note_top, note_h - wave_h, t0, t1)
-        if self.gimmick.on:
-            self.gimmick.paint_grid(p, w, t0, t1)
-            self._draw_ruler(p, t0, t1)
-            return
         if self._note_drag is None:
             self._draw_region_tracks(p, rows, t0, t1)
         # 命令の行(BPM・拍子・スクロール・歌詞)も時間の関数。右端は帯の
@@ -4835,15 +4761,12 @@ class ChartEditWaveform(WaveformWidget):
         self._draw_notes(p, self._lane_w(), t0, t1, note_cy)
         self._draw_long_preview(p, note_top, upper_h)
         self._draw_pending(p, note_top, upper_h)
-        if self.gimmick.on:
-            self.gimmick.paint_live(p, w, t0, t1)
-        else:
-            if self._lyric_drag is not None:
-                self._draw_lyric_bands(p, *rows["lyric"], t0, t1)
-            # 頭が左へ外れた歌詞の帯にも字を出す(_draw_lyric_sticky)。
-            self._draw_lyric_sticky(p, *rows["lyric"], t0, t1)
-            if self._note_drag is not None:
-                self._draw_region_tracks(p, rows, t0, t1)
+        if self._lyric_drag is not None:
+            self._draw_lyric_bands(p, *rows["lyric"], t0, t1)
+        # 頭が左へ外れた歌詞の帯にも字を出す(_draw_lyric_sticky)。
+        self._draw_lyric_sticky(p, *rows["lyric"], t0, t1)
+        if self._note_drag is not None:
+            self._draw_region_tracks(p, rows, t0, t1)
 
         # --- 行の区切り線 ---
         p.setPen(QPen(QColor(pal["border"])))
@@ -5017,8 +4940,7 @@ class ChartEditWaveform(WaveformWidget):
         pal = self._pal
         h = self.height()
         key = (self.LANE_X0, h, pal.get("bg2"), pal.get("fg"), pal.get("border"),
-               self.devicePixelRatioF(), tuple(rows.items()),
-               self.gimmick.label_key())
+               self.devicePixelRatioF(), tuple(rows.items()))
         if self._labels_key != key or self._labels_pm is None:
             dpr = self.devicePixelRatioF()
             # 右端の縦の区切り線(x = LANE_X0)まで入れるので 1px 広く焼く。
@@ -5171,13 +5093,10 @@ class ChartEditWaveform(WaveformWidget):
             # 行の名前は全部同じ色。種類ごとに色を振ると、目に入る情報が増えて
             # かえって読みにくい(利用者の指定 2026-09-25)。
             p.setPen(QColor(pal["fg"]))
-            p.drawText(10, y, self.LANE_X0 - 16,
-                       self.spx(34) if kind == "scroll" else rh,
+            p.drawText(10, y, self.LANE_X0 - 16, rh,
                        Qt.AlignVCenter | Qt.AlignLeft, name)
             p.setPen(QPen(QColor(pal["border"])))
             p.drawLine(0, y, self.LANE_X0, y)
-        if self.gimmick.on:
-            self.gimmick.paint_labels(p)
         p.setPen(QPen(QColor(pal["border"])))
         p.drawLine(self.LANE_X0, 0, self.LANE_X0, h)
 
