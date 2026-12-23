@@ -4818,13 +4818,23 @@ class PreviewDock(QDockWidget):
         finally:
             self._restoring_mode = False
 
-    def set_playback_speed(self, rate: float):
+    def playback_speed(self) -> float:
+        """いまの再生速度(倍率)。"""
+        return SPEED_STEPS[max(0, min(len(SPEED_STEPS) - 1,
+                                      self.speed_slider.value()))]
+
+    def set_playback_speed(self, rate: float, save: bool = True):
         """再生速度を段階へ丸めて当てる(キーからの入口)。
 
         速度の持ち主はスライダー1つ。ここはその値を動かすだけで、音声・
         レーン・打音・メトロノームへ配るのは valueChanged(下)の仕事。
-        全画面でスライダーを隠していても、キーなら速度を変えられる。"""
-        self.speed_slider.setValue(snap_speed_index(snap_speed(rate)))
+        全画面でスライダーを隠していても、キーなら速度を変えられる。
+        save=False は設定に残さない(合作の視点追従が相手に合わせるとき)。"""
+        before, self._restoring_speed = self._restoring_speed, not save
+        try:
+            self.speed_slider.setValue(snap_speed_index(snap_speed(rate)))
+        finally:
+            self._restoring_speed = before
 
     def _on_speed_slider_changed(self, value: int):
         # スライダーが速度の単一ソース。ここから audio と chart_preview の両方の

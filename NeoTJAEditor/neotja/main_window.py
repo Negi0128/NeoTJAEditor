@@ -5177,6 +5177,8 @@ class MainWindow(QMainWindow):
         cs.songReceived.connect(self._collab_song_arrived)
         cs.opsReceived.connect(self._collab_take_ops)
         cs.playReceived.connect(self._collab_take_play)
+        from neotja.collab_play import PlaySync
+        self._collab_sync = PlaySync(self, cs)
         cs.chatReceived.connect(self._collab_take_chat)
         cs.roomChanged.connect(self._collab_sync_waiting)
         cs.stateChanged.connect(self._collab_sync_waiting)
@@ -6212,7 +6214,7 @@ class MainWindow(QMainWindow):
                   - self.preview_dock.lead_seconds())
         except Exception:  # noqa: BLE001
             at = 0.0
-        cs.send_play(at, bool(playing))
+        cs.send_play(at, bool(playing), self.preview_dock.playback_speed())
 
     def _collab_take_play(self, who, seconds, playing):
         """誰かが再生/一時停止した。視点追従の相手なら合わせる。"""
@@ -6221,6 +6223,7 @@ class MainWindow(QMainWindow):
         pd = self.preview_dock
         self._collab_play_applying = True
         try:
+            self._collab_sync.match_rate(who)
             pd.seek_to_seconds(float(seconds), play=False)
             # いまの状態と見比べずに、言われたとおり鳴らす/止める(押した直後の
             # is_playing() はまだ嘘をつくため。2026-10-17 の試験で取りこぼした)。
@@ -6247,7 +6250,8 @@ class MainWindow(QMainWindow):
         self.collab_jump_to(who)
         at, on, when = cs.plays.get(who, (0.0, False, 0.0))
         if on:                          # もう再生している。経ったぶんだけ先から
-            self._collab_take_play(who, at + time.monotonic() - when, True)
+            gone = (time.monotonic() - when) * cs.play_rates.get(who, 1.0)
+            self._collab_take_play(who, at + gone, True)
 
     def collab_toggle_follow(self, who):
         """相手の名札を押した。もう追っている相手ならやめる。"""

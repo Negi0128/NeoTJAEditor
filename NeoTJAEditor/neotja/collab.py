@@ -246,6 +246,8 @@ class CollabSession(QObject):
     locksChanged = Signal()
     #: 誰かが再生/一時停止した。(名前, 譜面時刻, 再生中か)。合わせるかは各自。
     playReceived = Signal(str, float, bool)
+    #: 再生中の人の、いまの位置(数秒ごと)。(名前, 譜面時刻)
+    playPosReceived = Signal(str, float)
     #: チャットが1通増えた(自分のぶんも)。(名前, 本文)
     chatReceived = Signal(str, str)
     #: 待合室: 使う TJA の知らせ(room_info)が変わった。
@@ -319,6 +321,7 @@ class CollabSession(QObject):
         self.colors = {}
         #: みんなの最後の再生/停止 {名前: (譜面時刻, 再生中か, 届いた時刻)}。
         self.plays = {}
+        self.play_rates = {}
         #: なんでも書いてよいとホストが許可した人(名前)。ホストは含めない。
         self.allowed = set()
         #: このアプリの見分け(適当な文字列)。キックした人の入り直しを断る用。
@@ -622,6 +625,7 @@ class CollabSession(QObject):
         self.colors = {}
         self.allowed = set()
         self.plays = {}
+        self.play_rates = {}
         # 先に手放してから閉じる(自分で出たのを「切れた」と数えないため)。
         old, self._sock = self._sock, None
         if old is not None:
@@ -769,11 +773,22 @@ class CollabSession(QObject):
                 return "%sが書いている最中" % got[0]
         return ""
 
-    def send_play(self, seconds, playing):
-        """自分が再生/一時停止した。合わせるかどうかは受けた側が決める。"""
+    def send_play(self, seconds, playing, rate=None):
+        """自分が再生/一時停止した・再生したまま飛んだ。合わせるかどうかは
+        受けた側が決める。rate は再生速度(倍率)。"""
         if self.is_on():
-            self._send({"t": "play", "who": self.name, "at": float(seconds),
-                        "on": bool(playing)})
+            msg = {"t": "play", "who": self.name, "at": float(seconds),
+                   "on": bool(playing)}
+            if rate is not None:
+                msg["rate"] = float(rate)
+            self._send(msg)
+
+    def send_play_pos(self, seconds, rate):
+        """再生中の、いまの位置(数秒ごと)。play とは別の名前にしてある —
+        古い版は play を受けるたびに飛び直すので、音が途切れてしまう。"""
+        if self.is_on():
+            self._send({"t": "playpos", "who": self.name,
+                        "at": float(seconds), "rate": float(rate)})
 
     def _take_lock(self, msg):
         who = str(msg.get("who") or "")
@@ -1173,15 +1188,23 @@ class CollabSession(QObject):
             if out is not None:
                 self._send({"t": "ops", "ops": out[0], "base": out[1]})
             return
-        if t == "play":
+        if t in ("play", "playpos"):
             who = str(msg.get("who") or "")
             if who and who != self.name:
                 try:
-                    at, on = float(msg.get("at") or 0.0), bool(msg.get("on"))
+                    at = float(msg.get("at") or 0.0)
+                    on = t == "playpos" or bool(msg.get("on"))
+                    rate = msg.get("rate")
+                    rate = None if rate is None else float(rate)
                 except (TypeError, ValueError):
                     return
                 self.plays[who] = (at, on, time.monotonic())
-                self.playReceived.emit(who, at, on)
+                if rate is not None:
+                    self.play_rates[who] = rate
+                if t == "play":
+                    self.playReceived.emit(who, at, on)
+                else:
+                    self.playPosReceived.emit(who, at)
             if self.role == "host":
                 self._send(msg, skip=sock)
             return

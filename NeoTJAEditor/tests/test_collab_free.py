@@ -114,6 +114,26 @@ class FreeEditTest(unittest.TestCase):
         c.removeSelectedText()
         self.assertTrue(_wait(lambda: host.editor.toPlainText() == lines))
 
+    def _check_seek_while_playing(self, host, guest, hs):
+        """再生したまま別の所へ飛んでも、追っている側がそろう
+        (利用者の報告 2026-12-23)。"""
+        hd, gd = host.preview_dock, guest.preview_dock
+        gap = lambda: abs(host._collab_sync.position() - guest._collab_sync.position())
+        guest.collab_follow("ホスト")
+        hd.seek_to_seconds(0.0)
+        self.assertTrue(_wait(lambda: hd.audio.is_playing() and gd.audio.is_playing()))
+        _wait(lambda: False, 0.5)
+        hd.seek_to_seconds(4.0)
+        self.assertTrue(_wait(lambda: guest._collab_sync.position() > 3.9 and gap() < 0.25, 2.0),
+                        "ずれ %.2f 秒" % gap())
+        hd.set_playback_speed(0.5, save=False)
+        self.assertTrue(_wait(lambda: gd.playback_speed() == 0.5, 2.0))
+        hd.audio.pause()
+        self.assertTrue(_wait(lambda: not gd.audio.is_playing(), 2.0))
+        guest.collab_follow("")
+        self.assertTrue(_wait(lambda: gd.playback_speed() == 1.0, 1.0))
+        hd.set_playback_speed(1.0, save=False)
+
     def _check_click_follow(self, host, guest):
         """名札を押すと視点追従、もう一度でやめる(利用者の指定 2026-12-24)。"""
         from PySide6.QtCore import Qt
@@ -216,6 +236,7 @@ class FreeEditTest(unittest.TestCase):
 
                 self._check_steady_typing(host, guest)
                 self._check_click_follow(host, guest)
+                self._check_seek_while_playing(host, guest, hs)
 
                 # --- 再生を同期: ゲストがホストに合わせる ---
                 got = []
