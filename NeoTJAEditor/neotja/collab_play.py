@@ -32,7 +32,7 @@ class PlaySync(QObject):
         super().__init__(win)
         self._win = win
         self._cs = session
-        self._base = None           # (位置, 見た時刻, 速さ)
+        self._base = None           # 1つ前に見たもの (位置, 見た時刻, 速さ)
         self._moved = False         # 飛んだあと、落ち着くのを待っている
         self._beat = 0.0
         self._off = 0               # ずれが続いた回数
@@ -73,9 +73,11 @@ class PlaySync(QObject):
         if self._base is None:              # 押した知らせは send_play が出している
             self._base, self._beat = (at, now, rate), now
             return
-        a0, t0, r0 = self._base
+        # 1つ前とだけ比べる。始めからの進みと比べると、音が詰まって少しずつ
+        # 遅れたときまで「飛んだ」ことになり、相手を何度も飛ばしてしまう。
+        (a0, t0, r0), self._base = self._base, (at, now, rate)
         if rate != r0 or abs(at - (a0 + (now - t0) * r0)) > JUMP_SEC:
-            self._base, self._moved = (at, now, rate), True
+            self._moved = True
             return
         if self._moved:
             self._moved = False
@@ -84,7 +86,7 @@ class PlaySync(QObject):
             self._cs.send_play_pos(at, rate)
         else:
             return
-        self._base, self._beat = (at, now, rate), now
+        self._beat = now
 
     # ---- 追っている人に合わせる ----
     def take_pos(self, who, at):

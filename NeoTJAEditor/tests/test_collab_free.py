@@ -1,4 +1,6 @@
 """合作「みんな同時に書く」: 本物の窓2つを本物の通信でつなぐ。"""
+import os
+import shutil
 import tempfile
 import time
 import unittest
@@ -119,12 +121,19 @@ class FreeEditTest(unittest.TestCase):
         (利用者の報告 2026-12-23)。"""
         hd, gd = host.preview_dock, guest.preview_dock
         gap = lambda: abs(host._collab_sync.position() - guest._collab_sync.position())
+        # 音源を渡した形にする(無いと、譜面が変わるたびに無音を作り直して止まる)。
+        shutil.copy(hd.wave_path(), os.path.dirname(guest.current_file))
+        gd._wave_reload = True
+        guest._force_update()
+        self.assertTrue(_wait(lambda: gd.wave_path() and gd.audio._loaded))
+        _wait(lambda: False, 0.5)
         guest.collab_follow("ホスト")
         hd.seek_to_seconds(0.0)
         self.assertTrue(_wait(lambda: hd.audio.is_playing() and gd.audio.is_playing()))
         _wait(lambda: False, 0.5)
-        hd.seek_to_seconds(4.0)
-        self.assertTrue(_wait(lambda: guest._collab_sync.position() > 3.9 and gap() < 0.25, 2.0),
+        hd.seek_to_seconds(4.0, play=False)
+        self.assertTrue(_wait(lambda: gd.audio.is_playing() and gap() < 0.25
+                              and guest._collab_sync.position() > 3.9, 2.0),
                         "ずれ %.2f 秒" % gap())
         hd.set_playback_speed(0.5, save=False)
         self.assertTrue(_wait(lambda: gd.playback_speed() == 0.5, 2.0))
@@ -267,7 +276,7 @@ class FreeEditTest(unittest.TestCase):
                 row.btn_follow.click()
                 self.assertEqual(host.collab_follow_who, "")
                 from neotja.dialogs.collab_lobby import export_zip
-                import os, zipfile
+                import zipfile
                 zp = os.path.join(cdir, "out.zip")
                 export_zip(zp, host.current_file or "x.tja", host.editor.toPlainText(),
                            os.path.join(str(root), "test.wav"))

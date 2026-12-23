@@ -88,6 +88,14 @@ class PlaySyncTest(unittest.TestCase):
         self._run(0.5)
         self.assertEqual([(k, r) for k, _a, r in self.cs.sent], [("play", 0.5)])
 
+    def test_slow_audio_is_not_a_seek(self):
+        """音が詰まって遅れていくだけなら、飛んだことにしない。"""
+        for _ in range(25):
+            self.now += 0.1
+            self.win.at += 0.04
+            self.sync.tick()
+        self.assertEqual(self.cs.sent, [])
+
     def test_follower_and_stopped_do_not_send(self):
         self.win.collab_follow_who = "A"
         self._run(5.0)
