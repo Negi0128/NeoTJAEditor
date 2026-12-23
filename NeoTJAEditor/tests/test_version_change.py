@@ -38,9 +38,9 @@ class VersionChangeTests(unittest.TestCase):
                 self.assertFalse(dialog.change.isEnabled())
                 self.assertTrue(dialog.versions.item(0).isHidden())
                 # 旧 Player を配っていない版(15.4 以降)は Editor だけで選べる(いまの版以外)。
-                dialog._loaded([release('v16.1.0', player=False),
-                                release('v16.0.0', player=False)], False)
-                for tag in ('16.1', '16.0'):   # いまの版(VERSION)は選べないので避ける
+                dialog._loaded([release('v99.1.0', player=False),
+                                release('v99.0.0', player=False)], False)
+                for tag in ('99.1', '99.0'):   # いまの版(VERSION)と重ならない番号
                     dialog.search.setText(tag)
                     self.assertEqual(dialog.selected_release['tag_name'], 'v' + tag + '.0')
                     self.assertTrue(dialog.change.isEnabled(), tag)
