@@ -92,6 +92,7 @@ from neotja import theme
 # 関わらず常にダーク基調で見せる。ここで固定のダークパレットを参照する。
 _DARK = theme.THEMES["dark"]
 from neotja.chart_edit_widget import ChartEditWaveform
+from neotja.gimmick_view import LaneGrab
 from neotja.waveform_data import bar_grid_clicks
 from neotja.waveform_widget import WaveformWidget
 
@@ -2033,6 +2034,18 @@ class PreviewDock(QDockWidget):
             self.redo_button.clicked.connect(lambda: self._do_undo(True))
             self.undo_button.hide()
             self.redo_button.hide()
+            # 「作譜 / ギミック」の切り替え。レーンの左上に置く。
+            self.view_buttons = []
+            for text, on in (("作譜", False), ("ギミック", True)):
+                b = self._lane_button(text, self.VIEW_BUTTON_W, "")
+                b.clicked.connect(lambda _c=False, v=on: self.set_gimmick(v))
+                b.hide()
+                self.view_buttons.append(b)
+            row = self.chart_edit.gimmick
+            row.preview_cb = self.chart_preview.set_scroll_preview
+            row.sync_cb = lambda: self.before_play_cb and self.before_play_cb()
+            self.game_screen.lane_grab = LaneGrab(self.chart_preview, row)
+            self.game_screen.setMouseTracking(True)
         self._fps_timer.timeout.connect(self._update_fps_label)
         self._fps_timer.start(500)
 
@@ -4368,7 +4381,37 @@ class PreviewDock(QDockWidget):
             b.move(x, y)
             x += bw + gap
 
+    #: 「作譜 / ギミック」の切り替え。原寸の幅と、画面の中の位置。
+    view_buttons = ()
+    VIEW_BUTTON_W = 72
+    VIEW_BUTTON_POS = (336, 112)
+
+    def set_gimmick(self, on):
+        """作譜ペインを「作譜」か「ギミック」の表示にする。"""
+        self.chart_edit.set_gimmick(on)
+        self._place_view_buttons()
+        self.chart_edit.setFocus(Qt.OtherFocusReason)
+
+    def _place_view_buttons(self):
+        from neotja.ui_scale import px
+        s = self._lane_scale
+        x, y = (px(v, s) for v in self.VIEW_BUTTON_POS)
+        for i, b in enumerate(self.view_buttons):
+            b.setFixedSize(px(self.VIEW_BUTTON_W, s), px(LANE_BUTTON_H, s))
+            f = b.font()
+            f.setPixelSize(max(7, int(round(LANE_BUTTON_FONT_PX * s))))
+            b.setFont(f)
+            on = bool(i) == self.chart_edit.gimmick.on
+            b.setStyleSheet("QPushButton { padding: 0px;%s }" % (
+                " background: #2f6f86; color: #ffffff;" if on else ""))
+            b.move(x, y)
+            x += b.width()
+
     def _show_undo_buttons(self, show):
+        for b in self.view_buttons:
+            b.setVisible(show)
+            b.raise_()
+        self._place_view_buttons()
         for b in (self.undo_button, self.redo_button):
             if b is not None:
                 b.setVisible(show)

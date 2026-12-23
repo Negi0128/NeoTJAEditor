@@ -1970,6 +1970,40 @@ class _GameScreenBase:
         # 操作を締めているあいだ(Player の通常プレイ)はフォーカスも取らない。
         if not self.chart_preview.controls_locked():
             self.setFocus(Qt.MouseFocusReason)
+        x = self._lane_x(event)
+        if (x is not None and event.button() == Qt.LeftButton
+                and self.lane_grab.press(x)):
+            self.setCursor(Qt.SizeHorCursor)
+        event.accept()
+
+    #: レーンの音符・小節線をつかむ係(gimmick_view.LaneGrab)。無ければ何もしない。
+    lane_grab = None
+
+    def _lane_x(self, event, inside=True):
+        """イベントの位置をレーンの x へ。レーンの外なら None。"""
+        if self.lane_grab is None:
+            return None
+        pos = event.position() / self._render_scale
+        if inside and not (0 <= pos.x() - LANE_X < LANE_W
+                           and 0 <= pos.y() - LANE_Y < LANE_H):
+            return None
+        return pos.x() - LANE_X
+
+    def mouseMoveEvent(self, event):
+        grab = self.lane_grab
+        if grab is not None and grab.drag is not None:
+            grab.move(self._lane_x(event, inside=False),
+                      bool(event.modifiers() & Qt.ShiftModifier))
+        elif grab is not None:
+            x = self._lane_x(event)
+            self.setCursor(Qt.SizeHorCursor if x is not None and grab.hover(x)
+                           else Qt.ArrowCursor)
+        event.accept()
+
+    def mouseReleaseEvent(self, event):
+        if self.lane_grab is not None and event.button() == Qt.LeftButton:
+            self.lane_grab.release()
+            self.setCursor(Qt.ArrowCursor)
         event.accept()
 
     def draw_judge_effects_back(self, p, now):
