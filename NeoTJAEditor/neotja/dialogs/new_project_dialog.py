@@ -466,12 +466,12 @@ class NewProjectDialog(QDialog):
             lbl = field_label(text)
             lbl.setMinimumWidth(0)
             return lbl
-        fields.addWidget(short_label("TITLE"), 0, 0)
+        fields.addWidget(short_label("曲名"), 0, 0)
         fields.addWidget(self.ed_title, 0, 1, 1, 4)
 
         self.ed_subtitle = QLineEdit()
         self.ed_subtitle.setPlaceholderText("空欄可(未入力時は「--」になります)")
-        fields.addWidget(short_label("SUBTITLE"), 1, 0)
+        fields.addWidget(short_label("サブタイトル"), 1, 0)
         fields.addWidget(self.ed_subtitle, 1, 1, 1, 4)
 
         # BPM と OFFSET(利用者の指定 2026-11-12)。音源が決まると裏で解析して
@@ -945,7 +945,7 @@ class NewProjectDialog(QDialog):
             return
         title = self.ed_title.text().strip()
         if not title:
-            QMessageBox.warning(self, "警告", "TITLEを入力してください。")
+            QMessageBox.warning(self, "警告", "曲名を入力してください。")
             return
         self.result_title = title
         self.result_subtitle = self.ed_subtitle.text().strip()

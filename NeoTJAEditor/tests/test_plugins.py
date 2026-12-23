@@ -206,7 +206,7 @@ class EventsPanelTest(unittest.TestCase):
             _write(Path(d) / "e", pid="e", code="def setup(neo):\n    neo.on('nope', print)\n")
             _win, _cfg, mgr, _m = _manager(d)
             _enable(mgr, "e")
-            self.assertIn("知らない出来事", mgr.load_all()[0].error)
+            self.assertIn("対応していないイベント", mgr.load_all()[0].error)
 
     def test_panel_toggles_and_goes_away_on_unload(self):
         with tempfile.TemporaryDirectory() as d:

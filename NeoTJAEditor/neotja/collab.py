@@ -490,7 +490,7 @@ class CollabSession(QObject):
                                self)
         door = FrontDoor(srv, self)
         if not door.listen(QHostAddress.Any, int(port)):
-            self.notice.emit("合作: %d 番の口を開けませんでした(%s)"
+            self.notice.emit("合作: ルームを開けませんでした(ポート %d: %s)"
                              % (port, door.errorString()))
             door.deleteLater()
             srv.deleteLater()
@@ -533,7 +533,7 @@ class CollabSession(QObject):
         """ホストへ繋ぎに行く。"""
         got = parse_code(code)
         if got is None:
-            self.notice.emit("合作: 合言葉が読めません")
+            self.notice.emit("合作: 招待コードが正しくありません")
             return False
         url, shown = got
         self.stop()
@@ -1364,7 +1364,7 @@ class CollabSession(QObject):
                     or int(msg.get("rev") or -1) != cl.rev):
                 return                  # まだ届いていないぶんがある(比べられない)
             if want and text_hash(self.read_text()) != want:
-                self.notice.emit("合作: ずれを見つけたので貰い直します")
+                self.notice.emit("合作: ずれを見つけたので、譜面を受け取り直します")
                 self._send({"t": "resync"})
             return
         if t == "resync" and self.role == "host":

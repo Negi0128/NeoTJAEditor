@@ -186,7 +186,7 @@ class SettingsDialog(QDialog):
         "record_output_dir",
         "hit_sound_don_path", "hit_sound_ka_path", "hit_sound_use_custom",
         "audio_output_device", "wireless_offset_enabled", "wireless_offset_ms",
-        "player_select_bgm", "player_select_bgm_volume", "player_play_mode", "player_unlocked",
+        "player_play_mode", "player_unlocked",
         "preview_modes_legacy", "gpu_render", "gpu_vsync",
         "preview_max_fps",
         "nameplate_name", "nameplate_title", "nameplate_title_type",
@@ -588,7 +588,7 @@ class SettingsDialog(QDialog):
         w, outer = self._tab_body()
         outer.addWidget(self._hint(
             "F2・F3キーで起動する外部シミュレータの名前とexeパスを設定します。"
-            "F1キーは打音の ON/OFF に使っています。"))
+            "F1キーはオート演奏の ON/OFF に使っています。"))
 
         cfg = self.main_window.config_data["run_config"]
 
@@ -667,11 +667,11 @@ class SettingsDialog(QDialog):
 
         # --- リサイズ ---
         # 分解能・折り返しは「リサイズ機能まわり」で一続きの話なのでまとめる。
-        form = self._group(outer, "リサイズ")
+        form = self._group(outer, "ノーツ間隔リサイズ")
         self.resize_ext_check = QCheckBox("256分以上の分解能をデフォルトで表示")
         self.resize_ext_check.setChecked(cfg.get("resize_ext", False))
         self.resize_ext_check.setToolTip(
-            "リサイズのダイアログを開いた際、256分以上の細かい分解能を最初からリストに出します。")
+            "ノーツ間隔リサイズの窓を開いた際、256分以上の細かい分解能を最初からリストに出します。")
         form.addRow(self.resize_ext_check)
 
         self.wrap16_combo = QComboBox()
@@ -689,7 +689,7 @@ class SettingsDialog(QDialog):
 
         # --- 編集 ---
         form = self._group(outer, "編集")
-        self.note_input_sound_check = QCheckBox("ノーツ文字を入力した際にドン/カツ音を鳴らす")
+        self.note_input_sound_check = QCheckBox("ノーツ文字を入力した際にドン/カッの音を鳴らす")
         self.note_input_sound_check.setChecked(cfg.get("note_input_sound", True))
         form.addRow(self.note_input_sound_check)
         form.addRow(self._hint("譜面本体(#START〜#END)内で1〜9のノーツ文字を打鍵した瞬間に対応する打音を"
@@ -873,16 +873,16 @@ class SettingsDialog(QDialog):
         idx = self.audio_device_combo.findData(current)
         self.audio_device_combo.setCurrentIndex(idx if idx >= 0 else 0)
         self.audio_device_combo.setToolTip(
-            "音声の出力先です。この設定はミキサー再生方式のときのみ有効です。")
+            "音声の出力先です。")
         form.addRow("出力先", self.audio_device_combo)
         form.addRow(self._hint("「既定のデバイス」ならWindowsの既定に従います。変更すると保存時に"
-                               "音声出力を開き直します。(ミキサー再生方式のときのみ有効です)"))
+                               "音声出力を開き直します。"))
 
         reopen_btn = QPushButton("いますぐ音声出力を開き直す")
         reopen_btn.clicked.connect(
             lambda: self.main_window.preview_dock.reopen_audio_output())
         form.addRow(reopen_btn)
-        form.addRow(self._hint("ほかのアプリがWASAPI排他モードでデバイスを掴んだ等の理由で音が出なく"
+        form.addRow(self._hint("ほかのアプリが音声を独占したなどの理由で音が出なく"
                                "なったときの復帰用です。再生位置・音量・打音の予定はそのまま戻ります。"))
 
         # --- 打音の音源 ---
@@ -907,12 +907,12 @@ class SettingsDialog(QDialog):
         self.hit_ka_edit.setReadOnly(True)
 
         def browse_ka():
-            p, _ = QFileDialog.getOpenFileName(self, "カツ音源を選択", "", "音声ファイル (*.wav);;すべて (*)")
+            p, _ = QFileDialog.getOpenFileName(self, "カッ音源を選択", "", "音声ファイル (*.wav);;すべて (*)")
             if p:
                 self.hit_ka_edit.setText(p)
                 self.hit_custom_check.setChecked(True)
 
-        form.addRow("カツ(WAV)", self._path_row(self.hit_ka_edit, browse_ka))
+        form.addRow("カッ(WAV)", self._path_row(self.hit_ka_edit, browse_ka))
         form.addRow(self._hint(
             "オフのときは System（TNDE-R/Sounds/Taiko）の dong.ogg / ka.ogg が鳴ります。"
             "System が見つからないときは内蔵の合成音です。"))
@@ -937,7 +937,7 @@ class SettingsDialog(QDialog):
         self._bind_enabled(self.wireless_check, wireless_label, self.wireless_spin)
         form.addRow(self._hint(
             "Bluetoothイヤホンなどで音が遅れて聞こえるぶんを打ち消します。曲・打音・"
-            "メトロノームすべてに一律で効き、既存の打音レイテンシ補正とは別に足されます。\n"
+            "メトロノームのすべてに同じだけ効きます。\n"
             "正の値 = 音がそのミリ秒だけ遅れて耳に届くとみなす、という意味です。譜面が"
             "見た目より遅れて聞こえるなら値を増やしてください。"))
 
@@ -1359,7 +1359,7 @@ class SettingsDialog(QDialog):
                 "NamePlate.png が見つからないので、下の設定は効きません。"
                 "上の見本のとおり「1P どんちゃん」の姿で出ます。"
                 "「NamePlate フォルダを開く」から NamePlate.png を置くか、"
-                "「エディタ・ツール」タブで System フォルダを指定してください。")
+                "「書き出し・素材」で System フォルダを指定してください。")
 
     def _nameplate_inputs(self):
         """部品シートが無いときに灰色にする入力欄。"""
@@ -1425,8 +1425,8 @@ class SettingsDialog(QDialog):
         self.gpu_render_check.setChecked(cfg.get("gpu_render", True))
         form.addRow(self.gpu_render_check)
         form.addRow(self._hint(
-            "ゲーム画面の描画をグラフィックボードに任せます。実測で1コマ"
-            "3.4ms → 1.4ms。絵は変わりません。※反映にはアプリの再起動が"
+            "ゲーム画面の描画をグラフィックボードに任せて軽くします。"
+            "絵は変わりません。※反映にはアプリの再起動が"
             "必要です。グラフィック周りがおかしいときは切ってください"
             "（切っても今までどおり動きます）。"))
 
@@ -1640,9 +1640,9 @@ class SettingsDialog(QDialog):
             "このダイアログで設定した項目を、すべて既定値に戻します。\n\n"
             "・シミュレータ起動 (F2・F3 の名前とexeパス)\n"
             "・カスタムショートカット (Alt+0〜9 の10個)\n"
-            "・フォント / リサイズ / 編集 / 譜面プレビュー / 連打の計算\n"
+            "・フォント / ノーツ間隔リサイズ / 編集 / 作譜モード / 譜面プレビュー\n"
             "・動画の保存先\n"
-            "・音声 (出力デバイス、打音のWAVパス、ワイヤレス調整、選曲画面のBGM)\n"
+            "・音声 (出力デバイス、打音のWAVパス、ワイヤレス調整)\n"
             "・表示 (GPU描画・モニタ同期・最大fps)\n"
             "・ネームプレート (名前・称号・段位)\n"
             "・実験的機能\n\n"

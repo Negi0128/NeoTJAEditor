@@ -190,7 +190,7 @@ class CollabLobby(QWidget):
         row.addWidget(self.btn_export)
         lay.addLayout(row)
         row2 = QHBoxLayout()
-        self.btn_next = QPushButton("次の部屋へ")
+        self.btn_next = QPushButton("次のルームへ")
         self.btn_next.clicked.connect(self._mw.collab_next_room)
         row2.addWidget(self.btn_next)
         row2.addStretch(1)

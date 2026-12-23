@@ -51,7 +51,7 @@ _YOUTUBE_HINTS = (
     (("private video", "video unavailable", "members-only", "join this channel",
       "sign in to confirm your age", "age-restricted", "removed by the uploader",
       "not available in your country", "copyright"),
-     "この動画は落とせません(非公開・削除済み・年齢制限・地域制限など)。"
+     "この動画はダウンロードできません(非公開・削除済み・年齢制限・地域制限など)。"
      "ブラウザで見られるか確かめてください。"),
     (("requested format is not available", "page needs to be reloaded",
       "unable to extract", "nsig", "signature", "sabr"),
@@ -383,7 +383,7 @@ class YtDlpDownloadWorker(QThread):
             except (TypeError, ValueError):
                 self._attempt_height = None
             if not os.path.exists(got):
-                raise RuntimeError("落とした動画が見つかりません: %s" % got)
+                raise RuntimeError("ダウンロードした動画が見つかりません: %s" % got)
             return got, title, uploader, thumbnail_url
         ogg_path = os.path.splitext(got)[0] + ".ogg"
         if not os.path.exists(ogg_path):
@@ -445,7 +445,7 @@ class YtDlpDownloadWorker(QThread):
                 if not os.path.exists(got):
                     got = os.path.splitext(got)[0] + '.mp4'
             if not os.path.exists(got):
-                raise RuntimeError("落とした動画が見つかりません: %s" % got)
+                raise RuntimeError("ダウンロードした動画が見つかりません: %s" % got)
             return got, title, uploader, thumbnail_url
 
         ydl_opts = {

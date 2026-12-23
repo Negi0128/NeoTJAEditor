@@ -245,7 +245,7 @@ class PluginAPI:
         (例: neo.on("after_save", lambda path: ...))。
         before_save / before_export で False を返すと、保存・書き出しを取りやめる。"""
         if event not in EVENTS:
-            raise ValueError(f"知らない出来事です: {event}(使えるもの: {', '.join(EVENTS)})")
+            raise ValueError(f"対応していないイベントです: {event}(使えるもの: {', '.join(EVENTS)})")
         self._handlers.setdefault(event, []).append(func)
 
     def add_panel(self, title, widget):

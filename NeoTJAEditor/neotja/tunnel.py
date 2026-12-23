@@ -220,8 +220,8 @@ class Tunnel(QObject):
             exe = find_cloudflared()
             if not exe:
                 self.failed.emit(
-                    "トンネルの実行ファイル(%s)が見つかりません。"
-                    "同じ家の中だけの合作になります。" % EXE_NAME)
+                    "招待コードの準備に使うファイル(%s)が見つかりません。"
+                    "いまは同じネットワークの人だけが参加できます。" % EXE_NAME)
                 return False
             cmd = [exe, "tunnel", "--no-autoupdate",
                    "--url", "http://127.0.0.1:%d" % int(port)]
@@ -304,20 +304,20 @@ class Tunnel(QObject):
         self.stop()
         if url:
             self.failed.emit(
-                "入口の名前が %g 秒たっても世界に広まりませんでした。"
-                "同じ家の中だけの合作になります。" % READY_TIMEOUT_SEC)
+                "招待コードの準備が %g 秒で終わりませんでした。"
+                "いまは同じネットワークの人だけが参加できます。" % READY_TIMEOUT_SEC)
         else:
             self.failed.emit(
-                "トンネルの入口が %g 秒で作れませんでした。"
-                "同じ家の中だけの合作になります。" % READY_TIMEOUT_SEC)
+                "招待コードを %g 秒で作れませんでした。"
+                "いまは同じネットワークの人だけが参加できます。" % READY_TIMEOUT_SEC)
 
     def _on_finished(self, _code, _status):
         # 開通前でもコードは渡してあるので、落ちたらすぐ知らせる。
         self._timer.stop()
         self._watch.stop()
         had, self._url, self._ok = self._url, None, False
-        self.failed.emit("トンネルが切れました。合言葉は使えません。" if had
-                         else "トンネルを作れませんでした。")
+        self.failed.emit("外部との接続が切れました。招待コードは使えません。" if had
+                         else "招待コードを作れませんでした。")
 
     def _on_error(self, _err):
         proc = self._proc

@@ -71,7 +71,7 @@ class AddCourseDialog(QDialog):
         self.spin_level.setRange(1, 10)
         self.spin_level.setValue(DEFAULT_LEVEL)
         self.spin_level.setPrefix("★")
-        form.addWidget(field_label("LEVEL"), 2, 0)
+        form.addWidget(field_label("レベル"), 2, 0)
         form.addWidget(self.spin_level, 2, 1)
 
         # 元にするコース: そのコースの BPM・拍子(と任意で HS)だけを写して、

@@ -1685,7 +1685,7 @@ class PreviewDock(QDockWidget):
             except Exception:  # noqa: BLE001
                 import traceback
                 traceback.print_exc()
-                self._backend_notice = "ミキサー音声を初期化できなかったため従来方式に切り替えました。"
+                self._backend_notice = "ミキサー音声を使えなかったため、別の方式で再生します。"
                 self.audio = None
         if not self._mixer_active:
             self.audio = AudioEngine(self)
@@ -2205,7 +2205,7 @@ class PreviewDock(QDockWidget):
         self.btn_hit_sounds = QPushButton("打音")
         self.btn_hit_sounds.setCheckable(True)
         self.btn_hit_sounds.setChecked(True)
-        self.btn_hit_sounds.setToolTip("ゲーム風プレビューでノーツが判定ラインに重なった瞬間にドン/カツの音を鳴らします。")
+        self.btn_hit_sounds.setToolTip("音符が判定枠に重なった瞬間に、ドン・カッの音を鳴らします。")
         self.btn_hit_sounds.toggled.connect(self._on_hit_sounds_toggled)
         self._on_hit_sounds_toggled(True)
         # クリアボイス(曲の終わりの演出の声)を鳴らすか。統合画面では打音の
@@ -2252,7 +2252,7 @@ class PreviewDock(QDockWidget):
         volume_row.addWidget(self.lbl_volume)
         # 効果音(打音/メトロノーム共通)の音量比率。
         volume_row.addSpacing(16)
-        volume_row.addWidget(QLabel("SE(比率):"))
+        volume_row.addWidget(QLabel("効果音(比率):"))
         self.sfx_volume_slider = QSlider(Qt.Horizontal)
         self.sfx_volume_slider.setRange(0, 100)
         self.sfx_volume_slider.setFixedWidth(120)
@@ -2267,7 +2267,7 @@ class PreviewDock(QDockWidget):
         volume_row.addSpacing(16)
         self.btn_reopen_audio = QPushButton("音声を再接続")
         self.btn_reopen_audio.setToolTip(
-            "音声出力を開き直します。ほかのアプリがWASAPI排他モードで掴んだ等の理由で"
+            "音声出力を開き直します。ほかのアプリが音声を独占したなどの理由で"
             "音が出なくなったときに使ってください。再生位置・音量・打音の予定はそのまま復帰します。")
         self.btn_reopen_audio.clicked.connect(self.reopen_audio_output)
         volume_row.addWidget(self.btn_reopen_audio)

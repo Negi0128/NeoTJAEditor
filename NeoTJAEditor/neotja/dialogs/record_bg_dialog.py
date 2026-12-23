@@ -291,7 +291,7 @@ class RecordBackgroundDialog(QDialog):
         btn_pick = QPushButton("選ぶ...")
         btn_pick.clicked.connect(self._browse)
         self.btn_yt = QPushButton("YouTube...")
-        self.btn_yt.setToolTip("URL を貼って背景の動画を落とします。")
+        self.btn_yt.setToolTip("URL を貼って背景の動画をダウンロードします。")
         self.btn_yt.clicked.connect(self._from_youtube)
         btn_none = QPushButton("なし")
         btn_none.clicked.connect(lambda: self.ed_path.setText(""))
@@ -853,7 +853,7 @@ class RecordBackgroundDialog(QDialog):
             if self._closed:
                 return
             QMessageBox.warning(self, "YouTube から",
-                                "落とせませんでした。\n%s" % msg)
+                                "ダウンロードできませんでした。\n%s" % msg)
 
         on_pct = _guarded(on_pct)
         label = _guarded(prog.setLabelText)
@@ -888,7 +888,7 @@ class RecordBackgroundDialog(QDialog):
         bg = self.background()
         if not bg or not self._song:
             QMessageBox.information(self, "音から推定",
-                                    "曲の音源が分からないので当てられません。")
+                                    "曲の音源が無いので推定できません。")
             return
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
@@ -898,7 +898,7 @@ class RecordBackgroundDialog(QDialog):
         if got is None:
             QMessageBox.information(
                 self, "音から推定",
-                "当てられませんでした。\n"
+                "音源から推定できませんでした。\n"
                 "背景の動画に音が入っていないか、曲と違う音のようです。")
             return
         self.sp_offset.setValue(got)

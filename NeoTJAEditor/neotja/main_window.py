@@ -718,8 +718,8 @@ class MainWindow(QMainWindow):
         # ひな型を書き足す道具で、ほかの変換より先に使うものなので先頭に。
         self._toolbar_button(self.toolbar_bottom, "難易度を追加", self.open_add_course)
         self._toolbar_button(self.toolbar_bottom, "ハイスピ変換", self.open_scroll_splitter)
-        self._toolbar_button(self.toolbar_bottom, "リサイズ", self.open_measure_converter)
-        self._toolbar_button(self.toolbar_bottom, "反転", self.reverse_don_ka)
+        self._toolbar_button(self.toolbar_bottom, "ノーツ間隔リサイズ", self.open_measure_converter)
+        self._toolbar_button(self.toolbar_bottom, "あべこべ反転", self.reverse_don_ka)
         self._toolbar_button(self.toolbar_bottom, "ストロボ生成", self.open_strobe_tool)
         self._toolbar_button(self.toolbar_bottom, "TJA校正", self.open_tja_tidy)
 
@@ -1731,7 +1731,7 @@ class MainWindow(QMainWindow):
         # とき下がはみ出して再生画面を縮めるしかなかった。
         # 1. TITLE / SUBTITLE
         h = row()
-        h.addWidget(label("TITLE"))
+        h.addWidget(label("曲名"))
         self.fld_title = QLineEdit()
         self.fld_title.editingFinished.connect(
             lambda: self._apply_text_field("TITLE", self.fld_title))
@@ -1739,7 +1739,7 @@ class MainWindow(QMainWindow):
         # 伸びる余白を挟むと欄が縮むので、ここだけ固定の間隔にする。
         h.addWidget(self.fld_title, 1)
         h.addSpacing(14)
-        h.addWidget(label("SUBTITLE"))
+        h.addWidget(label("サブタイトル"))
         self.fld_subtitle = QLineEdit()
         self.fld_subtitle.setToolTip("先頭の -- / ++ は打ったとおりに残します。")
         self.fld_subtitle.editingFinished.connect(
@@ -1757,7 +1757,7 @@ class MainWindow(QMainWindow):
         self.btn_course.clicked.connect(pd._on_course_button)
         h.addWidget(self.btn_course, 1)
         gap(h)
-        h.addWidget(label("難易度"))
+        h.addWidget(label("レベル"))
         self.cmb_level = QComboBox()
         for n in range(1, 11):
             self.cmb_level.addItem("★%d" % n, n)
@@ -1883,7 +1883,7 @@ class MainWindow(QMainWindow):
         h.addSpacing(6)
         for text, slider, lbl in (("マスター", pd.master_volume_slider, pd.lbl_master_volume),
                                   ("曲(比率)", pd.volume_slider, pd.lbl_volume),
-                                  ("SE(比率)", pd.sfx_volume_slider, pd.lbl_sfx_volume)):
+                                  ("効果音(比率)", pd.sfx_volume_slider, pd.lbl_sfx_volume)):
             h.addWidget(label(text))
             slider.setFocusPolicy(Qt.NoFocus)
             # ドック時代の固定幅(120)をやめて、段の幅に合わせて伸び縮み。
@@ -4930,7 +4930,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(
                 self, "保存エラー",
                 "ANSI (cp932) で表せない文字が含まれているため保存できませんでした。\n"
-                "TITLE などに絵文字や特殊な文字が入っていないか確認してください。")
+                "曲名などに絵文字や特殊な文字が入っていないか確認してください。")
             return
         except OSError as e:
             QMessageBox.critical(self, "保存エラー", str(e))
@@ -5468,11 +5468,11 @@ class MainWindow(QMainWindow):
                 f.write(self.editor.toPlainText())
         except OSError as e:
             QMessageBox.warning(self, "合作",
-                                "合作フォルダへ写せませんでした:\n%s" % e)
+                                "合作フォルダへコピーできませんでした:\n%s" % e)
             return None
         self._open_path(dst)
         self.statusBar().showMessage(
-            "合作: 「%s」フォルダへ写しました%s"
+            "合作: 「%s」フォルダへコピーしました%s"
             % (os.path.basename(root), "(音源も)" if wave_name else ""), 8000)
         return dst
 
@@ -5717,7 +5717,7 @@ class MainWindow(QMainWindow):
             with open(dst, "w", encoding="cp932", errors="replace", newline="") as f:
                 f.write(raw)
         except OSError as e:
-            QMessageBox.warning(self, "合作", "合作フォルダへ写せませんでした:\n%s" % e)
+            QMessageBox.warning(self, "合作", "合作フォルダへコピーできませんでした:\n%s" % e)
             return None
         self._open_path(dst)
         return dst
@@ -5762,7 +5762,7 @@ class MainWindow(QMainWindow):
         if not alone():
             return
         if QMessageBox.question(
-                self, "次の部屋へ",
+                self, "次のルームへ",
                 "いまのルームを閉じて、次のルームを作りますか？") != QMessageBox.Yes:
             return
         # 保存の確認だけする(ルームから出る確認は、もう済んでいる)。
@@ -5856,7 +5856,7 @@ class MainWindow(QMainWindow):
             return
         if os.path.exists(os.path.join(root, os.path.basename(name))):
             return                       # もう持っている
-        self.statusBar().showMessage("合作: 音源を貰っています…", 6000)
+        self.statusBar().showMessage("合作: 音源を受け取っています…", 6000)
         cs.request_song(os.path.basename(name))
 
     def _collab_song_progress(self, done, total, sending):
@@ -5865,7 +5865,7 @@ class MainWindow(QMainWindow):
         pct = int(100.0 * done / total)
         self.statusBar().showMessage(
             "合作: 音源を%s %d%%  (%.1f / %.1f MB)"
-            % ("送っています" if sending else "貰っています", pct,
+            % ("送っています" if sending else "受け取っています", pct,
                done / 1048576.0, total / 1048576.0), 3000)
 
     def _collab_song_arrived(self, path):
@@ -6653,14 +6653,14 @@ class MainWindow(QMainWindow):
         new, rep = tja_tidy.tidy_text(old)
         if new == old:
             QMessageBox.information(self, "TJA校正",
-                                    "片づける所はありませんでした。")
+                                    "整える所はありませんでした。")
             return
         ok, why = tja_tidy.same_sound(old, new)
         if not ok:
             QMessageBox.warning(
                 self, "TJA校正",
                 "整えた結果が元と違ってしまったので、入れ替えませんでした。\n\n"
-                + why + "\n\nこの譜面の形を教えてもらえれば直します。")
+                + why + "\n\nこの譜面を Discord で送ってもらえれば対応します。")
             return
         n_old = len(old.splitlines())
         n_new = len(new.splitlines())
