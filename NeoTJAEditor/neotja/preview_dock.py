@@ -409,6 +409,14 @@ class ScaledHost(QWidget):
         self.refit()        # 新しい中身で道も決め直す(refit の中)
         self.raise_overlays()
 
+    #: 下から隠す高さ(実寸)。再生バーを絵の下端に重ねるときに使う
+    #: (PreviewDock.set_bar_inside)。
+    _crop_bottom = 0
+
+    def set_crop_bottom(self, h: int):
+        """下から h だけ隠す。大きさは次の refit で変わる。"""
+        self._crop_bottom = max(0, int(h))
+
     def scale(self) -> float:
         return self._scale
 
@@ -477,7 +485,7 @@ class ScaledHost(QWidget):
         # 中身が倍率を飲んでいるなら、その寸法はもう倍率ぶん大きい。
         s = 1.0 if self._self_scaling() else self._scale
         self.setFixedSize(max(1, int(round(cw * s))),
-                          max(1, int(round(ch * s))))
+                          max(1, int(round(ch * s)) - self._crop_bottom))
         self._buf = None
         self.update()
 
@@ -1825,7 +1833,7 @@ class PreviewDock(QDockWidget):
             parent=None if self._embedded else self,
             lane_widget=self.chart_preview, embedded=self._embedded,
         )
-        self.game_preview_window.set_pane_cb(self._update_pane_host)
+        self.game_preview_window.set_pane_cb(self._before_refit)
         # 曲の終わりの演出の声。画面が頭を通ったときに呼ぶ。
         self.game_screen.set_end_sound_cb(self._play_end_sound)
         self.game_preview_window.set_overlay_cb(self._on_overlay_visible)
@@ -2523,6 +2531,38 @@ class PreviewDock(QDockWidget):
                 except Exception:  # noqa: BLE001
                     _log.warning("演出の声を先読みできなかった", exc_info=True)
         threading.Thread(target=work, daemon=True).start()
+
+    #: 再生バーを 1280x720 の中に収めているか(別の窓に出しているあいだ)。
+    _bar_inside = False
+
+    def set_bar_inside(self, on: bool):
+        """再生バーのぶんを足さず、ぜんたいを 1280x720 に収める。
+
+        ふだんは絵(720)の下に再生バーが付くので 764 になる。別の窓に出した
+        ときは 16:9 ちょうどにする(利用者の希望 2026-12-24)。
+          * 絵だけのモード … バーをいちばん下(フッターの帯)に重ねる
+          * ペインの付くモード … ページをバーのぶん低くする(作譜は音符の行)"""
+        on = bool(on)
+        if on == self._bar_inside:
+            return
+        self._return_pane()         # 帯の高さは付けるときに決まる
+        self._bar_inside = on
+        bar = self._bottom_h_speed_only
+        self._bottom_h_stack += -bar if on else bar
+        self._fit_pane_height()
+        self._apply_bottom_height()
+        self.game_preview_window.refit()
+
+    def _before_refit(self):
+        """窓の大きさを取り直す直前。中身の置き場をここで決めておく。"""
+        gw = self.game_preview_window
+        # 同時再生は帯が下端まで使うので重ねない(窓に収まるよう縮む)。
+        crop = (self._bar_inside and not self._bottom_page_shown
+                and not getattr(gw, "_view_only", False)
+                and gw.scaled_host.content() is self.game_screen)
+        gw.scaled_host.set_crop_bottom(
+            self._speed_row.sizeHint().height() if crop else 0)
+        self._update_pane_host()
 
     def _update_pane_host(self):
         """ペインを画面の中へ入れるか、下部パネルへ戻すかを決め直す。

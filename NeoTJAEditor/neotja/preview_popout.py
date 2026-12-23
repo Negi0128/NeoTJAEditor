@@ -34,8 +34,8 @@ def popout_icon(popped, color):
 
 
 class PreviewPopout(QWidget):
-    #: 中身の原寸の幅(ゲーム画面)。
-    BASE_W = 1280
+    #: 中身の原寸。出したときの窓の大きさはいつもこれ。
+    BASE_W, BASE_H = 1280, 720
     MIN_SIZE = (640, 400)
     #: 窓を伸ばしたときに広げる上限。
     MAX_SCALE = 3.0
@@ -94,11 +94,9 @@ class PreviewPopout(QWidget):
         self._saved_splitter = main.splitter.saveState()
         gpw.set_embed_resized_cb(self._on_gpw_refit)
         gpw.setParent(self)
+        self._dock.set_bar_inside(True)
         main.enter_popout_layout()
-        geo = main.config_data.get("popout_geometry", "")
-        if not (geo and self.restoreGeometry(
-                QByteArray.fromBase64(geo.encode("ascii")))):
-            self.resize(self._natural_size())
+        self._place()
         gpw.show()
         self.show()
         self._dock.sync_popout_button(True)
@@ -120,6 +118,7 @@ class PreviewPopout(QWidget):
         self._active = False
         gpw.set_embed_resized_cb(None)
         gpw.setParent(main.player_host)
+        self._dock.set_bar_inside(False)
         main.leave_popout_layout(self._saved_splitter)
         gpw.show()
         self.hide()
@@ -181,17 +180,33 @@ class PreviewPopout(QWidget):
     # ------------------------------------------------------------------
     # 大きさ
     # ------------------------------------------------------------------
-    def _natural_size(self):
-        """原寸で出したときの窓の大きさ。モニタに入らなければ縮める。"""
-        gpw = self._gpw
-        s0 = gpw.scaled_host.scale() or 1.0
-        h = gpw.height() / s0
+    def _place(self):
+        """前に閉じた場所へ、決まった大きさで置く(利用者の希望 2026-12-24)。
+
+        覚えておくのは場所だけ。伸ばしたり最大化したりして閉じても、次は
+        いつもの大きさで出る。"""
+        geo = self._main.config_data.get("popout_geometry", "")
+        placed = bool(geo) and self.restoreGeometry(
+            QByteArray.fromBase64(geo.encode("ascii")))
+        self.setWindowState(Qt.WindowNoState)
+        scr = (self.screen() if placed else None) or self._main.screen()
+        size = self._natural_size(scr)
+        self.resize(size)
+        if placed and scr is not None:
+            # 小さくして閉じた場所のままだと、右や下へはみ出すことがある。
+            a = scr.availableGeometry()
+            g = self.geometry()
+            self.move(self.x() - max(0, g.right() - a.right()),
+                      self.y() - max(0, g.bottom() - a.bottom()))
+
+    def _natural_size(self, scr):
+        """出したときの窓の大きさ(1280x720)。モニタに入らなければ縮める。"""
         s = 1.0
-        scr = self._main.screen()
         if scr is not None:
             a = scr.availableGeometry()
-            s = min(1.0, a.width() / float(self.BASE_W), (a.height() - 40) / h)
-        return QSize(int(self.BASE_W * s), int(h * s + 0.5))
+            s = min(1.0, a.width() / float(self.BASE_W),
+                    (a.height() - 40) / float(self.BASE_H))
+        return QSize(int(self.BASE_W * s), int(self.BASE_H * s + 0.5))
 
     def _on_gpw_refit(self):
         # モード切替などで中身の高さが変わった。呼ばれたのは寸法を決めて

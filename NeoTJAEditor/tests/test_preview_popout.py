@@ -103,6 +103,55 @@ class PopoutTests(unittest.TestCase):
             self.assertFalse(win.is_preview_popped())
 
     @real_qt_test
+    def test_always_opens_at_1280x720(self):
+        from PySide6.QtTest import QTest
+        with editor_session() as (win, root):
+            win.resize(1600, 960)
+            win.show()
+            open_test_chart(win, root, "1111,\n1111,", bpm=150)
+            pd = win.preview_dock
+            gpw = pd.game_preview_window
+            a = win.screen().availableGeometry()
+            if a.width() < 1280 or a.height() < 760:
+                self.skipTest("モニタが小さい")
+            stack = pd._bottom_h_stack
+            for mode in (pd.MODE_TITLE, pd.MODE_LITE, pd.MODE_EDIT):
+                pd.set_bottom_mode(mode)
+                QTest.qWait(100)
+                inside = gpw.size()
+                win.toggle_preview_popout()
+                QTest.qWait(200)
+                pop = win._popout
+                self.assertEqual((pop.width(), pop.height()), (1280, 720), mode)
+                self.assertEqual((gpw.width(), gpw.height()), (1280, 720), mode)
+                self.assertEqual(gpw.scaled_host.scale(), 1.0)
+                # 再生バーは見えていて、窓の下端にぴったり付く。
+                bar = pd._speed_row
+                self.assertTrue(bar.isVisible())
+                self.assertEqual(bar.mapTo(pop, bar.rect().bottomLeft()).y(), 719)
+                # 出したままモードを替えても同じ大きさ。
+                for other in (pd.MODE_EDIT, pd.MODE_TITLE):
+                    pd.set_bottom_mode(other)
+                    QTest.qWait(100)
+                    self.assertEqual((gpw.width(), gpw.height()), (1280, 720))
+                pd.set_bottom_mode(mode)
+                # 伸ばしたり最大化したりして閉じても、次はいつもの大きさ。
+                pop.resize(900, 600)
+                QTest.qWait(100)
+                if mode == pd.MODE_EDIT:
+                    pop.showMaximized()
+                    QTest.qWait(200)
+                win.toggle_preview_popout()
+                QTest.qWait(200)
+                self.assertEqual(pd._bottom_h_stack, stack)
+                self.assertAlmostEqual(gpw.height(), inside.height(), delta=3)
+            win.toggle_preview_popout()
+            QTest.qWait(200)
+            self.assertFalse(win._popout.isMaximized())
+            self.assertEqual((win._popout.width(), win._popout.height()), (1280, 720))
+            win.toggle_preview_popout()
+
+    @real_qt_test
     def test_closing_the_app_keeps_the_layout(self):
         from PySide6.QtCore import QByteArray, Qt
         from PySide6.QtTest import QTest
