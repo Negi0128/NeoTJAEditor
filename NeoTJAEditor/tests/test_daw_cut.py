@@ -9,7 +9,7 @@ class DawCutTest(unittest.TestCase):
     @real_qt_test
     def test_cut_offset_and_undo(self):
         from PySide6.QtTest import QTest
-        with editor_session() as (win, root):
+        with editor_session(dispose=True) as (win, root):
             win.config_data["master_volume"] = 0.0
             win.config_data["daw_unlocked"] = True
             win.show()
@@ -71,7 +71,7 @@ class DawCutTest(unittest.TestCase):
         from neotja import user_dirs
         user = tempfile.mkdtemp()
         with mock.patch.object(user_dirs, "base_override", user), \
-                editor_session() as (win, root):
+                editor_session(dispose=True) as (win, root):
             win.config_data["master_volume"] = 0.0
             win.config_data["daw_unlocked"] = True
             win.show()
@@ -112,7 +112,7 @@ class DawCutTest(unittest.TestCase):
         from PySide6.QtGui import QMouseEvent
         from PySide6.QtTest import QTest
         from PySide6.QtWidgets import QApplication
-        with editor_session() as (win, root):
+        with editor_session(dispose=True) as (win, root):
             win.config_data["master_volume"] = 0.0
             win.config_data["daw_unlocked"] = True
             win.show()
@@ -165,7 +165,7 @@ class DawCutTest(unittest.TestCase):
     def test_play_selection_only(self):
         """範囲を選んで ▶: 範囲の頭から鳴らし、終わりで止まる。"""
         from PySide6.QtTest import QTest
-        with editor_session() as (win, root):
+        with editor_session(dispose=True) as (win, root):
             win.config_data["master_volume"] = 0.0
             win.config_data["daw_unlocked"] = True
             win.show()
@@ -198,7 +198,7 @@ class DawCutTest(unittest.TestCase):
         """L: 範囲をくり返し鳴らす。Space で止めると範囲の頭へ戻る。"""
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
-        with editor_session() as (win, root):
+        with editor_session(dispose=True) as (win, root):
             win.config_data["master_volume"] = 0.0
             win.config_data["daw_unlocked"] = True
             win.show()
@@ -243,7 +243,7 @@ class DawCutTest(unittest.TestCase):
         """Space で止めると、再生を始めた位置へ戻る(Audacity・REAPER と同じ)。"""
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
-        with editor_session() as (win, root):
+        with editor_session(dispose=True) as (win, root):
             win.config_data["master_volume"] = 0.0
             win.config_data["daw_unlocked"] = True
             win.show()
@@ -290,7 +290,7 @@ class DawCutTest(unittest.TestCase):
         余りのぶん次の小節線に止まる。"""
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
-        with editor_session() as (win, root):
+        with editor_session(dispose=True) as (win, root):
             win.config_data["master_volume"] = 0.0
             win.config_data["daw_unlocked"] = True
             win.show()
@@ -333,7 +333,7 @@ class DawCutTest(unittest.TestCase):
         今の範囲を押した所まで広げる(起点は変えない)。"""
         from PySide6.QtCore import Qt, QPoint
         from PySide6.QtTest import QTest
-        with editor_session() as (win, root):
+        with editor_session(dispose=True) as (win, root):
             win.config_data["master_volume"] = 0.0
             win.config_data["daw_unlocked"] = True
             win.show()
@@ -380,7 +380,7 @@ class DawCutTest(unittest.TestCase):
         """範囲の端を押してドラッグすると、その端だけ動く(グリッドに吸い付く)。"""
         from PySide6.QtCore import Qt, QPoint
         from PySide6.QtTest import QTest
-        with editor_session() as (win, root):
+        with editor_session(dispose=True) as (win, root):
             win.config_data["master_volume"] = 0.0
             win.config_data["daw_unlocked"] = True
             win.show()
@@ -430,7 +430,7 @@ class DawCutTest(unittest.TestCase):
         右クリックは 削除・コピー・貼り付け。範囲の外なら先にカーソルを送る。"""
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
-        with editor_session() as (win, root):
+        with editor_session(dispose=True) as (win, root):
             win.config_data["master_volume"] = 0.0
             win.config_data["daw_unlocked"] = True
             win.show()
@@ -499,7 +499,7 @@ class DawCutTest(unittest.TestCase):
         from PySide6.QtGui import QMouseEvent
         from PySide6.QtTest import QTest
         from PySide6.QtWidgets import QApplication
-        with editor_session() as (win, root):
+        with editor_session(dispose=True) as (win, root):
             win.config_data["master_volume"] = 0.0
             win.config_data["daw_unlocked"] = True
             win.show()
@@ -546,7 +546,7 @@ class DawCutTest(unittest.TestCase):
         from PySide6.QtGui import QMouseEvent
         from PySide6.QtTest import QTest
         from PySide6.QtWidgets import QApplication
-        with editor_session() as (win, root):
+        with editor_session(dispose=True) as (win, root):
             win.config_data["master_volume"] = 0.0
             win.config_data["daw_unlocked"] = True
             win.show()
@@ -600,7 +600,7 @@ class DawCutTest(unittest.TestCase):
     def test_undo_restores_selection_and_cursor(self):
         """元に戻すと、音といっしょに選んでいた範囲とカーソルも戻る。"""
         from PySide6.QtTest import QTest
-        with editor_session() as (win, root):
+        with editor_session(dispose=True) as (win, root):
             win.config_data["master_volume"] = 0.0
             win.config_data["daw_unlocked"] = True
             win.show()
@@ -642,7 +642,7 @@ class DawCutTest(unittest.TestCase):
     def test_keys(self):
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
-        with editor_session() as (win, root):
+        with editor_session(dispose=True) as (win, root):
             win.config_data["master_volume"] = 0.0
             win.config_data["daw_unlocked"] = True
             win.show()
@@ -719,7 +719,7 @@ class DawCutTest(unittest.TestCase):
         from neotja import user_dirs
         user = tempfile.mkdtemp()
         with mock.patch.object(user_dirs, "base_override", user), \
-                editor_session() as (win, root):
+                editor_session(dispose=True) as (win, root):
             win.config_data["master_volume"] = 0.0
             win.config_data["daw_unlocked"] = True
             win.show()
@@ -762,7 +762,7 @@ class DawCutTest(unittest.TestCase):
         from neotja import user_dirs
         user = tempfile.mkdtemp()
         with mock.patch.object(user_dirs, "base_override", user), \
-                editor_session() as (win, root):
+                editor_session(dispose=True) as (win, root):
             win.config_data["master_volume"] = 0.0
             win.config_data["daw_unlocked"] = True
             win.show()

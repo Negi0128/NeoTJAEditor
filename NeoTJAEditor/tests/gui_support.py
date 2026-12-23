@@ -64,7 +64,12 @@ def real_qt_test(function):
 
 
 @contextmanager
-def editor_session():
+def editor_session(dispose=False):
+    """dispose=True: 閉じた窓を本当に片付ける。
+
+    閉じただけの窓は残り続け、次の窓がテーマを当てるたびに残り全部を塗り直す
+    (本数の多い試験は1本ごとに遅くなり、止まったように見えていた)。ただし
+    窓を自分でもう1つ作る試験では落ちやすくなるので、既定では片付けない。"""
     global _app
     real = {settings.settings_path(), settings._primary_settings_path(), settings._fallback_settings_path()}
     def snapshot():
@@ -90,6 +95,11 @@ def editor_session():
             yield win, root
         finally:
             close_test_editor(win)
+            if dispose:
+                from PySide6.QtCore import QCoreApplication, QEvent
+                win.preview_dock.chart_preview._toast_timer.stop()
+                win.deleteLater()
+                QCoreApplication.sendPostedEvents(win, QEvent.DeferredDelete)
             settings.settings_path, settings._fallback_settings_path = original_path, original_fallback
             assert before == snapshot(), 'User settings changed'
 
