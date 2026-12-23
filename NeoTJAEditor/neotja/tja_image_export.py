@@ -1,7 +1,6 @@
-from neotja.measure_value import MEASURE_PATTERN, fmt_meter, parse_meter
+from neotja.measure_value import parse_meter
 import bisect
 import os
-import re
 
 from PIL import Image, ImageDraw, ImageFont
 

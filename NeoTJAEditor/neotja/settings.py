@@ -6,14 +6,14 @@ from pathlib import Path
 
 _SETTINGS_KEYS = (
     "run_config", "custom_shortcuts", "theme", "font_family", "font_size",
-    "resize_ext", "resize_wrap_16", "resize_wrap_12", "roll_speed", "short_roll_comp",
+    "resize_ext", "resize_wrap_16", "resize_wrap_12", "roll_speed",
     "preview_volume", "last_project_folder", "check_updates_on_startup", "auto_save_enabled",
     "hit_sound_don_path", "hit_sound_ka_path", "hit_sound_use_custom",
     "sfx_volume", "audio_backend",
     "master_volume", "audio_output_device",
     "wireless_offset_enabled", "wireless_offset_ms",
     "waveform_stereo", "se_text_enabled", "note_input_sound",
-    "recent_files", "window_geometry", "popout_geometry", "splitter_state_v15", "splitter_state", "preview_max_fps",
+    "recent_files", "window_geometry", "popout_geometry", "splitter_state_v15", "preview_max_fps",
     "gpu_render", "gpu_vsync", "gpu_screen_window", "preview_strobe_snap", "preview_sim_fps",
     "preview_show_fps", "preview_modes_legacy", "command_panel_follow",
     "play_reflect_edits",
@@ -30,10 +30,6 @@ _SETTINGS_KEYS = (
     "player_unlocked",
     # DAW モードの鍵(実験的機能。環境設定「DAW（実験的）」で開ける)。
     "daw_unlocked",
-    # 更新で NeoTJAPlayer だけ入れ替えられなかったときの印。**次の起動で
-    # 読み戻せないと意味が無い** — Editor 側は最新なので「更新の確認」は
-    # 「最新です」と答えるだけで、Player を取りに行く道が無くなる。
-    "player_update_pending",
     # 同居 Player(v15.5〜)の選曲: 最近開いた楽曲・保存済み楽曲(元ファイルへの
     # 参照)・登録フォルダ。default_settings() と両方に要る。
     "player_recent", "player_saved", "player_folders", "player_sort",
@@ -85,7 +81,7 @@ _SETTINGS_KEYS = (
     # ネームプレート。これも default_settings() と両方に要る。
     "nameplate_name", "nameplate_title", "nameplate_title_type",
     "nameplate_title_image", "nameplate_dan", "nameplate_dan_type",
-    "nameplate_dan_text_color", "show_tuner", "arrange_ref",
+    "nameplate_dan_text_color", "arrange_ref",
     "nameplate_title_dx", "nameplate_title_dy", "nameplate_title_size",
     "nameplate_name_dx", "nameplate_name_dy", "nameplate_name_size",
     "nameplate_dan_dx", "nameplate_dan_dy", "nameplate_dan_size",
@@ -207,9 +203,6 @@ def default_settings() -> dict:
         "nameplate_profiles": [],
         # 環境設定の「保存したネームプレート」で選んでいる番号。
         "nameplate_profile_index": 0,
-        # 位置合わせ用のキー(Ctrl+Shift+…)を効かせるか。ふだんは切っておく。
-        # 作る側が絵の位置を詰めるための道具で、遊ぶ人には要らないため。
-        "show_tuner": False,
         # 実験的機能: アレンジ譜面(表=本家 / 裏=アレンジ を重ねて見る)。
         "arrange_ref": False,
         # 実験的機能: NeoTJAPlayer の演奏モード(自分で叩いて判定する)。
@@ -224,10 +217,6 @@ def default_settings() -> dict:
         "resize_wrap_16": 16,
         "resize_wrap_12": 24,
         "roll_speed": 45,
-        # 短い連打の補正。2026-11-13 にやめたので**どこからも読まない**
-        # (連打の打数は tja_analyzer._roll_hits の一本の式)。古い設定ファイルに
-        # 残っていても読み込みで困らないよう、キーだけ残してある。
-        "short_roll_comp": "段階的補正 (60fps理論値)",
         "preview_volume": 0.8,
         "last_project_folder": "",
         # 新規作成の窓で、音源の解析結果を BPM / OFFSET の欄へ自動で入れるか
@@ -368,7 +357,6 @@ def default_settings() -> dict:
         "player_select_bgm_volume": 0.6,
         # 最近開いた/保存したファイルのパス(新しい順、最大10件)。
         "recent_files": [],
-        "player_update_pending": False,
         # 同居 Player の選曲。player_recent は [{"path", "title", "opened"}]
         # 新しい順、player_saved は [{"path", "title"}](参照だけ。外しても
         # 元の TJA は消さない)、player_folders は
@@ -394,7 +382,6 @@ def default_settings() -> dict:
         "popout_geometry": "",
         # 左の TJA と右の再生画面の境目の位置。
         "splitter_state_v15": "",
-        "splitter_state": "",
         # 実験的機能: 譜面プレビュー下部パネルの「作譜」モード(波形の上に
         # グリッドとカーソルを出し、キーで音符を直接置ける)を出すかどうか。
         # 既定はオフ。環境設定ダイアログ「実験的機能」タブのチェックボックスで

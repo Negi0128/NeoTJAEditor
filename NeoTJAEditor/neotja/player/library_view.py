@@ -29,9 +29,7 @@ from neotja.player.playlist_view import (
     AddModeBar, CourseMarkIcon, CoursePicker, PlaylistDialog, PlaylistRow,
     playlist_jacket_pixmap,
 )
-from neotja.start_screen import (
-    COURSE_COLOR_KEY, ElidedText, GlassCard, wordmark_family,
-)
+from neotja.start_screen import ElidedText, GlassCard, wordmark_family
 from neotja.theme import COLORS, glass_colors
 from neotja.theme import with_alpha as _c, rgba as _rgba
 from neotja.worker_util import detach_worker
@@ -165,16 +163,6 @@ def _short_dir(path):
     """置き場所を短く(親フォルダ2段)。全体はツールチップで見せる。"""
     parts = [s for s in os.path.normpath(os.path.dirname(path)).split(os.sep) if s]
     return "  ›  ".join(parts[-2:])
-
-
-def _chip_style(color_key):
-    g = glass_colors()
-    col = QColor(COLORS.get(color_key, COLORS["fg_dim"]))
-    return ("QLabel { color: %s; background-color: %s; border: 1px solid %s;"
-            " border-radius: 5px; padding: 0px 8px; font-size: 12px;"
-            " font-weight: bold; }"
-            % (col.name(), _rgba(_c(col, g["chip_fill_alpha"])),
-               _rgba(_c(col, g["chip_border_alpha"]))))
 
 
 def _is_under(path, root):
@@ -692,10 +680,6 @@ class SongRow(QWidget):
             p.drawRect(QRectF(r).adjusted(0.5, 0.5, -1.5, -1.5))
         p.end()
 
-    def set_saved(self, on):
-        self._saved = bool(on)
-        self._sync_star()
-
     def _sync_star(self):
         b = getattr(self, "btn_star", None)
         if b is None:
@@ -735,7 +719,7 @@ class ListHeader(QWidget):
     """表の見出しの行(一覧の上に固定)。押すとその列で並べ、もう一度で向きを
     逆に(▴/▾)。並べられない一覧(プレイリスト)ではただの見出し。
 
-    今までの SortBar と同じ口(mode・reverse・set_state・_pick・changed)。"""
+    外から使う口(mode・reverse・set_state・_pick・changed)。"""
 
     changed = Signal(str, bool)   # (mode, reverse)
 
@@ -1409,56 +1393,6 @@ class NavButton(QPushButton):
         # 選んでいるものは塗りだけで示す(横の線は描かない)。
 
 
-class SortBar(QWidget):
-    """並べ方の切り替え(つながったボタン)と、向きの ↑↓。"""
-
-    changed = Signal(str, bool)   # (mode, reverse)
-
-    def __init__(self, modes, parent=None):
-        super().__init__(parent)
-        h = QHBoxLayout(self)
-        h.setContentsMargins(0, 0, 0, 0)
-        h.setSpacing(0)
-        self.mode = modes[0]
-        self.reverse = False
-        self.buttons = {}
-        for i, m in enumerate(modes):
-            b = QPushButton(song_lists.SORT_LABELS[m])
-            b.setObjectName("seg")
-            b.setCheckable(True)
-            b.setCursor(Qt.PointingHandCursor)
-            b.setProperty("pos", "first" if i == 0 else ("last" if i == len(modes) - 1 else "mid"))
-            b.clicked.connect(lambda _=False, mode=m: self._pick(mode))
-            h.addWidget(b)
-            self.buttons[m] = b
-        h.addSpacing(6)
-        self.btn_dir = QPushButton()
-        self.btn_dir.setObjectName("sortDir")
-        self.btn_dir.setFixedSize(34, 32)
-        self.btn_dir.setCursor(Qt.PointingHandCursor)
-        self.btn_dir.clicked.connect(self._flip)
-        h.addWidget(self.btn_dir)
-        self.set_state(self.mode, False)
-
-    def set_state(self, mode, reverse):
-        if mode not in self.buttons:
-            mode = next(iter(self.buttons))
-        self.mode, self.reverse = mode, bool(reverse)
-        for m, b in self.buttons.items():
-            b.setChecked(m == mode)
-        desc = song_lists.is_descending(mode, reverse)
-        self.btn_dir.setText("↓" if desc else "↑")
-        self.btn_dir.setToolTip("降順" if desc else "昇順")
-
-    def _pick(self, mode):
-        self.set_state(mode, self.reverse)
-        self.changed.emit(self.mode, self.reverse)
-
-    def _flip(self):
-        self.set_state(self.mode, not self.reverse)
-        self.changed.emit(self.mode, self.reverse)
-
-
 class CategoryHead(QLabel):
     """左の列のシミュレーター(カテゴリ)の見出し。押すとその下のジャンルを
     畳む・開く。右端に小さな ▸/▾。"""
@@ -1899,18 +1833,6 @@ class LibraryView(QWidget):
         self.refresh_theme()
 
     # ------------------------------------------------------------------
-    @staticmethod
-    def _section(text):
-        lbl = QLabel(text)
-        lbl.setObjectName("section")
-        return lbl
-
-    @staticmethod
-    def _category_head(text):
-        lbl = QLabel(text)
-        lbl.setObjectName("category")
-        return lbl
-
     # ------------------------------------------------------------------
     # 並べ方
     def _sync_sort_bars(self):

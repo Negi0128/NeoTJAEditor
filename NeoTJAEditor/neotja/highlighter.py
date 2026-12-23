@@ -1,4 +1,4 @@
-from neotja.measure_value import MEASURE_PATTERN, fmt_meter, parse_meter
+from neotja.measure_value import parse_meter
 import re
 
 from PySide6.QtGui import QSyntaxHighlighter, QTextCharFormat, QColor, QFont

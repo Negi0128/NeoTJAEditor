@@ -5,7 +5,6 @@
 側で帯をまとめて縮める(multi_screen.band_scale)。
 """
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QLabel,
                                QVBoxLayout)
 

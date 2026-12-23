@@ -25,7 +25,6 @@ import hashlib
 import json
 import os
 import secrets
-import subprocess
 import sys
 import time
 
@@ -235,17 +234,6 @@ class CollabSession(QObject):
     #: 相手の居場所が動いた。(名前, 文字の位置, 譜面時刻)
     #: 譜面時刻は作譜ペインを見ていないとき -1。
     presenceReceived = Signal(str, int, float)
-    #: 「ここに こう打って」が届いた。(名前, 中身)
-    #:
-    #: **本文ではなく やりたいこと を受け取る口**(利用者の指定 2026-10-22)。
-    #: スマホの画面は TJA を書かない — 「おにの12小節目の5つ目にドン」とだけ
-    #: 言ってきて、書くのはこちら(note_edit)。そうしないと、作譜の決まり
-    #: (連打の途中には置けない / BALLOON: の並べ直し / 小節の割り直し)を
-    #: 2か所に書くことになり、そのうえ相手のファイルのコメントや未対応の
-    #: 命令が書き戻しで消える。
-    #: **受けるのはホストだけ。** 書いた結果はいつもの patch として全員へ
-    #: 流れるので、ここで増えるやり取りは片道1本だけ。
-    opReceived = Signal(str, dict)
     #: 画面の隅に出す知らせ。
     notice = Signal(str)
     #: 音源の受け渡しの進み具合。(済んだバイト, 全部, 送る側か)
@@ -279,7 +267,7 @@ class CollabSession(QObject):
         self._server = None
         #: ゲスト: ホストから届いた名簿(部屋に居る人ぜんぶ)。
         self._roster = []
-        #: 待ち受けている入口(WebSocket とスマホ用のページを振り分ける)。
+        #: 待ち受けている入口(collab_http.FrontDoor)。
         self._door = None
         self._port = 0
         #: 本文の通し番号。本文を変えた人が1つ増やす。
@@ -294,9 +282,6 @@ class CollabSession(QObject):
         #: 譜面を1コースだけ映すので、**ホストに合わせる**ための手がかりに
         #: する(利用者の指定 2026-10-22)。繋いでいなければ何も乗せない。
         self.read_course = None
-        #: いま流している分岐の系統を返す手(なければ None)。
-        #: 戻りは (level, path)。
-        self.read_branch = None
         #: 曲の見分け(名前と大きさ)。違う音源なら知らせるために持つ。
         self.song = ""
         #: 相手の居場所 {名前: (文字の位置, 譜面時刻 or None, 届いた時刻)}。
@@ -484,7 +469,7 @@ class CollabSession(QObject):
         self.room_key = secrets.token_hex(6) if renew else ""
         # **口は1つ。** 待ち受けるのは下の FrontDoor で、WebSocket の握手が
         # 来たぶんだけこちらの QWebSocketServer へ渡ってくる(こちらは listen
-        # しない)。残りはスマホ用のページを配る口になる。握手が済めば今までと
+        # しない)。それ以外には短い断りだけ返す。握手が済めば今までと
         # 同じく newConnection が出るので、合作側の作りは変わらない。
         srv = QWebSocketServer("NeoTJAEditor", QWebSocketServer.NonSecureMode,
                                self)
@@ -521,13 +506,6 @@ class CollabSession(QObject):
     def with_key(self, code):
         """部屋の鍵があれば、コードの末尾に付ける。"""
         return "%s/%s" % (code, self.room_key) if self.room_key else code
-
-    def codes(self):
-        """アドレスが複数あるときの候補(どれが相手に届くかは分からない)。"""
-        if self.role != "host":
-            return []
-        return [self.with_key(make_code(a, self._port))
-                for a in local_addresses()]
 
     def join(self, code):
         """ホストへ繋ぎに行く。"""
@@ -757,15 +735,9 @@ class CollabSession(QObject):
             self.send_full(self.read_text())
 
     def _broadcast_ops(self, ops, rev, who, skip=None):
-        """順番の付いた書き換えを配る。スマホ用に、いつもの patch でも流す
-        (スマホの画面は順番どおりに patch を当てるだけで合う)。"""
-        from . import collab_ot as O
+        """順番の付いた書き換えを配る。"""
         msg = {"t": "ops", "ops": ops, "rev": rev, "who": who}
         self._send(msg, skip=skip)
-        for op in ops:
-            for pos, rm, ins in O.to_edits(op):
-                self._send({"t": "patch", "pos": pos, "rm": rm, "ins": ins,
-                            "rev": rev, "who": who}, skip=skip)
 
     # ---- 小節の保護 ----
     def lock_measures(self, keys):
@@ -828,20 +800,6 @@ class CollabSession(QObject):
         course = self._course_now()
         if course:
             msg["course"] = course
-        br = self._branch_now()
-        if br is not None:
-            msg["branch"] = br
-        self._send(msg)
-
-    def send_op(self, op):
-        """「ここに こう打って」をホストへ出す(本文は書かない側の入口)。
-
-        書き換えるのはホストで、結果はいつもの patch で返ってくる。"""
-        if not self.is_on():
-            return
-        msg = dict(op)
-        msg["t"] = "op"
-        msg["who"] = self.name
         self._send(msg)
 
     def peers_here(self):
@@ -877,43 +835,6 @@ class CollabSession(QObject):
             return None
         return {"name": os.path.basename(p), "size": os.path.getsize(p)}
 
-    #: スマホ向けに作り直した音源(部屋ごとに1本だけ作って使い回す)。
-    _song_aac = ""
-
-    def _song_for(self, aac):
-        """送るファイル。
-
-        **スマホは ogg を鳴らせないことがある**(利用者の報告 2026-10-24:
-        「ogg はこの端末では読み込めません」。iOS の Safari は Ogg Vorbis を
-        decodeAudioData できない)。頼まれたときだけ m4a(AAC)へ作り直して
-        送る。PC のゲストは今までどおり**元のファイル**をもらう —
-        あちらは譜面の WAVE: が指す名前で置くので、中身を変えてはいけない。
-        """
-        p = self._song_path
-        if not aac or not p or not os.path.exists(p):
-            return p
-        if os.path.splitext(p)[1].lower() in (".m4a", ".mp3", ".wav",
-                                              ".aac"):
-            return p                     # そのまま鳴らせる形
-        if self._song_aac and os.path.exists(self._song_aac):
-            return self._song_aac
-        import tempfile
-        out = os.path.join(tempfile.gettempdir(),
-                           "neotja_song_%d.m4a" % os.getpid())
-        try:
-            from neotja.recorder import _ffmpeg_exe, _no_window
-            subprocess.run([_ffmpeg_exe(), "-v", "error", "-y", "-nostdin",
-                            "-i", p, "-vn", "-c:a", "aac", "-b:a", "192k",
-                            out], capture_output=True, timeout=180,
-                           **_no_window())
-        except Exception:  # noqa: BLE001
-            return p                     # 作れなければ元のまま送る
-        if os.path.exists(out) and os.path.getsize(out) > 0:
-            self._song_aac = out
-            self.notice.emit("合作: 音源をスマホで鳴る形にしました")
-            return out
-        return p
-
     def request_song(self, want_name=""):
         """ゲスト: 音源をくださいと言う。
 
@@ -924,15 +845,9 @@ class CollabSession(QObject):
             self._want_song = str(want_name or "")
             self._send({"t": "song_req"})
 
-    def _start_song_send(self, sock, aac=False, raw=False):
-        """ホスト: 音源を切りながら送り始める。
-
-        raw=True は**元のファイルをそのまま**という頼み(利用者の指定
-        2026-10-24)。スマホは鳴らすために m4a をもらうが、ZIP を書き出す
-        ときは元の ogg が要る。m4a から ogg へ戻すと非可逆を2度通って
-        音が落ちるので、**手元にある元ファイルを送る**。
-        """
-        path = self._song_path if raw else self._song_for(bool(aac))
+    def _start_song_send(self, sock):
+        """ホスト: 音源を切りながら送り始める(元のファイルをそのまま)。"""
+        path = self._song_path
         info = self._song_info(path)
         if info is None or sock is None:
             return
@@ -942,8 +857,6 @@ class CollabSession(QObject):
             return
         begin = {"t": "song_begin", "name": info["name"],
                  "size": info["size"]}
-        if raw:
-            begin["raw"] = 1          # 受け側は鳴らさず、保存用に取り置く
         sock.sendTextMessage(encode(begin))
         self._send_jobs[sock] = [fh, 0, info["size"]]
         QTimer.singleShot(0, lambda s=sock: self._pump_song(s))
@@ -1000,25 +913,6 @@ class CollabSession(QObject):
         except Exception:  # noqa: BLE001
             return ""
 
-    def _branch_now(self):
-        """いま流している分岐の系統。{"level":..., "path":[...]} か None。
-
-        分岐のある譜面は、系統ごとに小節の数え方が変わる(実測
-        2026-10-23: Neo は3小節、スマホは全部並べて5小節と数えた)。
-        **こちらが映しているものを伝えて、相手にも同じ数え方を
-        させる。** コースと同じ決まり(利用者の指定 2026-10-22)。"""
-        if self.read_branch is None:
-            return None
-        try:
-            got = self.read_branch()
-        except Exception:  # noqa: BLE001
-            return None
-        if not got:
-            return None
-        level, path = got
-        return {"level": str(level or ""),
-                "path": [str(x) for x in (path or [])]}
-
     def send_full(self, text, to=None):
         """本文を丸ごと送る(入った直後・ずれを直すとき)。"""
         if self.role == "host":
@@ -1030,9 +924,6 @@ class CollabSession(QObject):
         msg = {"t": "full", "text": text, "rev": self.rev,
                "song": self.song, "course": self._course_now(),
                "mode": self.mode}
-        br = self._branch_now()
-        if br is not None:
-            msg["branch"] = br
         if to is not None:
             to.sendTextMessage(encode(msg))
         else:
@@ -1300,7 +1191,7 @@ class CollabSession(QObject):
                 self._send(msg, skip=sock)
             return
         if t == "patch":
-            return                      # PC どうしは ops を使う(patch はスマホ用)
+            return                      # 古い版のホストが配る。ops を使うので読まない
         if t == "here":
             who = str(msg.get("who") or "")
             if who and who != self.name:
@@ -1313,11 +1204,6 @@ class CollabSession(QObject):
                     NO_TIME if ct is None else float(ct))
             if self.role == "host":
                 self._send(msg, skip=sock)   # ほかのゲストへも配る
-            return
-        if t == "op":
-            # 書くのはホストだけ。ゲストは結果の patch を待つ。
-            if self.role == "host":
-                self.opReceived.emit(str(msg.get("who") or ""), dict(msg))
             return
         if t == "song_begin" and self.role == "guest":
             self._abort_recv()
@@ -1351,8 +1237,7 @@ class CollabSession(QObject):
             self.songReceived.emit(dst)
             return
         if t == "song_req" and self.role == "host":
-            self._start_song_send(sock, msg.get("aac"),
-                                  msg.get("raw"))
+            self._start_song_send(sock)
             return
         if t == "sum" and self.role == "guest":
             if self.read_text is None:

@@ -413,9 +413,6 @@ class ChartBackdrop(QObject):
     def active(self):
         return bool(self.bg_path or self.art_path)
 
-    def has_background(self):
-        return bool(self.bg_path)
-
     def attach(self, screen):
         """ゲーム画面へ敷く。何も出すものが無ければ敷かない。"""
         if screen is not self._screen:

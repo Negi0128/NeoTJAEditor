@@ -305,12 +305,6 @@ class BatchPage(QWidget):
                 del self.jobs[r]
         self._reload_table()
 
-    def clear_all(self):
-        if self._running:
-            return
-        self.jobs = []
-        self._reload_table()
-
     def _reload_table(self):
         # 行数を変えるとセルに載せたプルダウンは捨てられるので、いったん
         # 全部消してから作り直す(行がずれたまま古いプルダウンが残るのを防ぐ)。

@@ -38,7 +38,7 @@ from PySide6.QtWidgets import (
     QPushButton, QScrollArea, QSizePolicy,
 )
 
-from neotja.constants import APP_NAME, VERSION
+from neotja.constants import VERSION
 from neotja.theme import COLORS, glass_colors, is_dark_theme
 from neotja.theme import with_alpha as _c, rgba as _rgba
 from neotja.settings import icon_path
@@ -329,31 +329,6 @@ class GlassCard(QFrame):
         p.end()
 
 
-class SquareHolder(QWidget):
-    """中の板を正方形に保つ入れ物(利用者の指定 2026-11-16)。
-    一辺は入れ物の幅と高さの小さいほう。上・横中央に寄せる。"""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._child = None
-        self.setMinimumSize(280, 280)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-
-    def set_child(self, w):
-        self._child = w
-        self._place()
-
-    def resizeEvent(self, ev):
-        super().resizeEvent(ev)
-        self._place()
-
-    def _place(self):
-        if self._child is None:
-            return
-        side = min(self.width(), self.height())
-        self._child.setGeometry((self.width() - side) // 2, 0, side, side)
-
-
 class PlayerPanel(GlassCard):
     """右の Player の大きなガラス板。アイコンの後ろに青い光を敷く。"""
 
@@ -446,9 +421,6 @@ class RecentRow(GlassCard):
         # 色帯は上から並べた先頭(いちばん難しい)の色。札が無ければ薄い字の色。
         top = self.courses[0] if self.courses else None
         self.set_bar_color(COLORS.get(COURSE_COLOR_KEY.get(top, "fg_dim"), COLORS["fg_dim"]))
-
-    def bar_color(self):
-        return QColor(self._bar_color) if self._bar_color is not None else None
 
     def refresh_theme(self):
         self._restyle()
@@ -804,9 +776,6 @@ class StartScreen(QWidget):
         """最近使った項目を並べる。戻す道は無い(起動し直すまで)。"""
         self._revealed = True
         self._update_recent_state()
-
-    def is_revealed(self):
-        return self._revealed
 
     def rows(self):
         return list(self._rows)

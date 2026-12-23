@@ -256,9 +256,7 @@ def rename_simulator(cfg, old, new):
 # 譜面ごとのジャケット・背景(表示用)
 # ----------------------------------------------------------------------
 # 曲別素材の実装は Editor と共有する。既存呼び出し元向けに同名を公開。
-from neotja.chart_art import (  # noqa: E402,F401
-    ART_KINDS, chart_art, set_chart_art, existing_art,
-)
+from neotja.chart_art import chart_art, set_chart_art, existing_art
 
 
 # ----------------------------------------------------------------------

@@ -1383,9 +1383,6 @@ class PlayerHost(QWidget):
         if self.body.is_fading():
             self.body.cancel()
 
-    def in_intro(self):
-        return self._seq is not None
-
     # ------------------------------------------------------------------
     # 録画(難易度選択の「録画」→ Editor と同じ録画の窓)
     #: 録画の窓を作る呼び出し(試験で差し替える)。None なら RecordDialog。

@@ -1,29 +1,14 @@
 # -*- coding: utf-8 -*-
-"""合作の待ち受け口で、WebSocket と一緒に**スマホ用のページも配る**。
+"""合作の待ち受け口。WebSocket の握手だけを合作へ渡し、ほかは短い断りを返す。
 
-利用者の指定 2026-10-22。スマホから作譜するための画面(assets/mobile.html)を、
-合作のホストが配る。別のアプリを入れてもらわずに、招待コードの URL を開けば
-そのまま繋がる形にするため。
+以前はスマホ用のページもここから配っていた(招待コードは Neo から入る形に
+なったので外した)。web 版(assets/mobile.html)は GitHub Pages が配る。
 
-**なぜ口を1つにするか。** ページを別の口で配ると、ブラウザから見て
-「ページの出どころ」と「WebSocket の行き先」が別のオリジンになる。トンネル
-越しではページが https で届くので、そこから ws:// へは**ブラウザが弾く**
-(混在内容)。同じ口から配れば wss:// がそのまま通り、トンネルも1本で足りる。
-
-**どうやって1つの口で2つを捌くか。** QWebSocketServer は自分で listen
-しなくても、`handleConnection(QTcpSocket)` で「もう繋がっている相手」を
-受け取れる。そこでこちらが QTcpServer として待ち受け、最初の数百バイトを
-**覗いて**(読まずに peek して)から振り分ける:
-
-    Upgrade: websocket がある  -> QWebSocketServer へそのまま渡す(今までどおり)
-    無い                        -> こちらで HTTP の返事を書いて閉じる
-
-覗くだけなので、渡した先の QWebSocketServer が握手をやり直せる。
+QWebSocketServer は自分で listen しなくても、`handleConnection(QTcpSocket)` で
+「もう繋がっている相手」を受け取れる。そこでこちらが QTcpServer として待ち受け、
+最初の数百バイトを**覗いて**(読まずに peek して)から振り分ける。覗くだけなので、
+渡した先の QWebSocketServer が握手をやり直せる。
 """
-import io
-import sys
-from pathlib import Path
-
 from PySide6.QtCore import QByteArray, QTimer
 from PySide6.QtNetwork import QTcpServer, QTcpSocket
 
@@ -32,25 +17,6 @@ PEEK_MAX = 4096
 #: 要求が来ないまま放っておく相手を切るまで(ms)。トンネルの様子見の接続が
 #: 残り続けないように。
 IDLE_MS = 15000
-
-
-def assets_dir() -> Path:
-    """同梱したものの置き場(skin_cache._bundled_dir と同じ所)。"""
-    meipass = getattr(sys, "_MEIPASS", None)
-    if meipass:
-        p = Path(meipass) / "neotja" / "assets"
-        if p.is_dir():
-            return p
-    return Path(__file__).resolve().parent / "assets"
-
-
-def mobile_page() -> bytes:
-    """スマホ用のページ。読めなければ短い断りを返す。"""
-    try:
-        return assets_dir().joinpath("mobile.html").read_bytes()
-    except OSError:
-        return ("<!doctype html><meta charset=utf-8>"
-                "<p>スマホ用の画面が見つかりませんでした。").encode("utf-8")
 
 
 def _response(status: str, body: bytes, ctype: str) -> bytes:
@@ -67,7 +33,7 @@ def _response(status: str, body: bytes, ctype: str) -> bytes:
 
 
 class FrontDoor(QTcpServer):
-    """合作の口。WebSocket は中の QWebSocketServer へ、ほかは HTML を返す。
+    """合作の口。WebSocket は中の QWebSocketServer へ渡す。
 
     `ws_server` は **listen させていない** QWebSocketServer を渡すこと。
     こちらが受けた相手を handleConnection で渡すと、握手が済んだところで
@@ -129,21 +95,11 @@ class FrontDoor(QTcpServer):
         return b"upgrade:" in low and b"websocket" in low
 
     def _serve(self, sock, head: bytes):
-        """ふつうの HTTP。配るのは1枚だけなので、道筋は見るが選ばない。"""
-        line = head.split(b"\r\n", 1)[0]
-        parts = line.split(b" ")
-        method = parts[0] if parts else b""
-        path = parts[1] if len(parts) > 1 else b"/"
-        if method not in (b"GET", b"HEAD"):
-            body = _response("405 Method Not Allowed", b"", "text/plain")
-        elif path.split(b"?", 1)[0] in (b"/", b"/index.html", b"/mobile.html"):
-            body = _response("200 OK", mobile_page(), "text/html; charset=utf-8")
-        elif path.split(b"?", 1)[0] == b"/favicon.ico":
-            body = _response("404 Not Found", b"", "text/plain")
-        else:
-            # 迷ったら入口へ。招待コードを少し間違えても画面が出るように。
-            body = _response("200 OK", mobile_page(), "text/html; charset=utf-8")
-        if method == b"HEAD":
+        """WebSocket でない相手(ブラウザで開いた人など)への返事。"""
+        text = "NeoTJAEditor の合作の入口です。アプリの「ルームに入室」から入ってください。"
+        body = _response("200 OK", text.encode("utf-8"),
+                         "text/plain; charset=utf-8")
+        if head.startswith(b"HEAD "):
             body = body.split(b"\r\n\r\n", 1)[0] + b"\r\n\r\n"
         sock.write(QByteArray(body))
         sock.flush()

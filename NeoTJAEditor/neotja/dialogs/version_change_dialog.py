@@ -1,5 +1,5 @@
 """必要なときだけ開く公開バージョン一覧。"""
-from PySide6.QtCore import Qt, QThread, Signal, QSize
+from PySide6.QtCore import QThread, Signal, QSize
 from PySide6.QtWidgets import (QDialog, QLabel, QPushButton, QLineEdit,
     QListWidget, QListWidgetItem, QTextBrowser, QHBoxLayout, QVBoxLayout)
 

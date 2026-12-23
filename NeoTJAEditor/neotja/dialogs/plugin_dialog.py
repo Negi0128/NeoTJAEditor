@@ -9,8 +9,8 @@ import shutil
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QDialog, QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
-    QMessageBox, QPushButton, QTextEdit, QVBoxLayout,
+    QDialog, QFileDialog, QHBoxLayout, QListWidget, QListWidgetItem, QMessageBox,
+    QPushButton, QTextEdit, QVBoxLayout,
 )
 
 from neotja import plugins as plugins_mod

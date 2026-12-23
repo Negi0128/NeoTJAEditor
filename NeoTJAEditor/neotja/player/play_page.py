@@ -113,10 +113,6 @@ class PlayPage(QWidget):
         if lock is not None:
             lock(False)
 
-    def detach_hide(self):
-        if self.gpw is not None:
-            self.gpw.hide()
-
     # ------------------------------------------------------------------
     # 途中メニュー
     def show_menu(self, backdrop=None):

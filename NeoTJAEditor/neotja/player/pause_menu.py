@@ -158,15 +158,6 @@ class PauseMenu(QWidget):
                 return it
         return None
 
-    def set_item_enabled(self, key, on):
-        it = self.item(key)
-        if it is None:
-            return
-        it.setEnabled(bool(on))
-        if not on and self.current == self.items.index(it):
-            self._step(1, sound=False)
-        self.update()
-
     def set_detail_mode(self, detail):
         """3番目の表記を「詳細モードに移行する」⇔「通常演奏に移行する」。"""
         it = self.item("detail")

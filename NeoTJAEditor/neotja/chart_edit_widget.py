@@ -1459,9 +1459,6 @@ class ChartEditWaveform(WaveformWidget):
         self._show_legend = bool(on)
         self.update()
 
-    def legend_visible(self) -> bool:
-        return self._show_legend
-
     def clear_pending(self):
         """正式な再解析が届いたので暫定表示を捨てる。"""
         if self._pending:
@@ -2153,17 +2150,6 @@ class ChartEditWaveform(WaveformWidget):
             t = max(0.0, t0 + k * step)
         self._free_seek(t)
         return True
-
-    def set_cursor_from_time(self, t):
-        """再生位置などからカーソルを合わせる。"""
-        addr = note_edit.time_to_address(
-            self._bar_times, t, self._measure_grid(
-                max(0, bisect.bisect_right(self._bar_times, t) - 1)))
-        if addr is None:
-            return
-        self._cur_measure, self._cur_slot = addr
-        self._clamp_cursor()
-        self.update()
 
     # ------------------------------------------------------------------
     # オブジェクトの選択(Windows のエクスプローラー式)
@@ -4204,19 +4190,6 @@ class ChartEditWaveform(WaveformWidget):
             n += self._measure_grid(m)
         return sign * (n + s1)
 
-    def _shift_addr(self, addr, delta):
-        """(小節, スロット) を delta グリッドぶんずらす。"""
-        m, s = addr[0], addr[1]
-        step = 1 if delta > 0 else -1
-        for _ in range(abs(int(delta))):
-            s += step
-            if s >= self._measure_grid(m):
-                m, s = m + 1, 0
-            elif s < 0:
-                m = max(0, m - 1)
-                s = self._measure_grid(m) - 1
-        return (m, s)
-
     def _sel_draw_lists(self):
         """選択の枠を描くための控え: (時刻順の [(時刻, 鍵, 行, 半幅)],
         帯の一覧, 帯で囲む鍵の集まり)。選択か譜面が変わったときだけ作り直す。
@@ -5539,10 +5512,6 @@ class ChartEditWaveform(WaveformWidget):
             p.drawEllipse(x - r, cy - r, r * 2, r * 2)
         p.setBrush(Qt.NoBrush)
 
-    def _key_time(self, key):
-        m, frac = key
-        return self._address_time(m, frac.numerator, frac.denominator)
-
     #: 範囲選択の色(PeepoDrumKit と同じ、緑の箱で囲う)。
     RANGE_COLOR = (124, 207, 124)
 
@@ -5564,5 +5533,3 @@ class ChartEditWaveform(WaveformWidget):
         p.setBrush(col)
         p.drawRoundedRect(lo, cy - 8, max(4, hi - lo), 16, 8, 8)
         p.setBrush(Qt.NoBrush)
-
-

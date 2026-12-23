@@ -342,17 +342,6 @@ def _count_cache_files(dest: Path) -> int:
     return n
 
 
-def cached_file_count() -> int:
-    """いまキャッシュに残っている素材の数。
-
-    System が見つからないときの案内で使う。0 なら描画側は本当に自前の絵
-    (= 内蔵スキン)だけで動くが、前に別の System から展開したものが残って
-    いれば、それはそのまま使われる。どちらなのかを黙っていると
-    「内蔵スキンで起動したはずなのに絵が出ている」ことになるので、
-    文面を出し分けるために数える。"""
-    return _count_cache_files(_store_dir())
-
-
 def _cache_is_usable(dest: Path, want: dict) -> bool:
     """展開を省いてよいか。指紋の一致だけでなく、**中身が本当に在るか**まで見る。
 

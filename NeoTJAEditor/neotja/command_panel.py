@@ -18,9 +18,10 @@ LANE_Y=196、枠はその 56px 上から)。窓は広げない・レーンには
 
 from neotja.measure_value import fmt_meter, fmt_part, parse_meter
 from PySide6.QtCore import Qt, QTimer, Signal, QEvent
-from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QFrame, QGridLayout,
-                               QHBoxLayout, QLabel, QPushButton, QSpinBox,
-                               QVBoxLayout)
+from PySide6.QtWidgets import (
+    QApplication, QComboBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout,
+    QLabel, QPushButton, QVBoxLayout,
+)
 
 
 class _SelectAllOnClick:
@@ -82,10 +83,6 @@ class _ScrollSpinBox(_CommandDoubleSpinBox):
         super().stepBy(steps)
         if self.value() != old:
             self.stepped.emit()
-
-
-class _CommandSpinBox(_SelectAllOnClick, QSpinBox):
-    pass
 
 
 class _MeterSpinBox(_CommandDoubleSpinBox):
@@ -652,16 +649,6 @@ class CommandPanel(QFrame):
         key = self._branch_combo.currentData()
         if key:
             self.selectBranch.emit(key)
-
-    def choose_branch(self, key):
-        """系統を選ぶ(プルダウンを操作したのと同じ)。試験からも使う。"""
-        if key == "auto":
-            self._branch_auto.click()
-            return
-        i = self._branch_combo.findData(key)
-        if i >= 0:
-            self._branch_combo.setCurrentIndex(i)
-            self._on_branch_combo(i)
 
     #: 選ばれている側だけ色を付ける。板ごとに当てるので、選び手は自分自身。
     _BRANCH_ON_CSS = ("QComboBox, QPushButton { color: #ffffff; background: %s;"

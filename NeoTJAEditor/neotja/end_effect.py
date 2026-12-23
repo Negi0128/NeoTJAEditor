@@ -16,7 +16,6 @@ import os
 import time
 from bisect import bisect_right
 
-from collections import deque
 
 from PySide6.QtCore import QPointF, QRectF, QThread, QTimer
 from PySide6.QtGui import QImage, QPainter, QPixmap

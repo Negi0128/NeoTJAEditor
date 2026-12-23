@@ -13,10 +13,10 @@ from PySide6.QtGui import (
     QPainter, QPixmap, QColor, QBrush, QRadialGradient, QIcon,
 )
 from PySide6.QtWidgets import (
-    QApplication, QBoxLayout, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
-    QLineEdit, QProgressDialog, QPushButton, QScrollArea, QSizePolicy,
-    QSpinBox, QSplitter, QStackedWidget, QStatusBar, QToolBar, QToolButton,
-    QVBoxLayout, QWidget,
+    QApplication, QBoxLayout, QComboBox, QDialog, QFileDialog, QFrame,
+    QHBoxLayout, QLabel, QMainWindow, QMessageBox, QLineEdit, QProgressDialog,
+    QPushButton, QScrollArea, QSpinBox, QSplitter, QStackedWidget, QStatusBar,
+    QToolBar, QToolButton, QVBoxLayout, QWidget,
 )
 
 from neotja import edit_fast, genre
@@ -31,8 +31,6 @@ from neotja.editor_widget import TJAEditor
 from neotja.theme import COLORS, glass_colors, is_dark_theme
 from neotja.theme import with_alpha as _c, rgba as _rgba
 from neotja.highlighter import TJAHighlighter, compute_highlight_data
-from neotja.ai_chart_gen import build_ai_variant_content
-from neotja.audio_engine import BpmOffsetDetectWorker, ChartGenWorker
 from neotja.preview_dock import PreviewDock, parse_preview_headers
 from neotja.ruler_widget import RulerWidget
 from neotja.start_screen import StartScreen, GlassCard, dropped_tja_path
@@ -2493,10 +2491,6 @@ class MainWindow(QMainWindow):
         tm.addAction("あべこべ反転  Ctrl+M", self.reverse_don_ka)
         # 「同時再生」はここには置かない。再生ウィンドウの**モード**なので、
         # 入り口はモード切替ボタン1つに寄せる(利用者の指定 2026-10-04)。
-        # 「BPM/OFFSET自動検出(実験的)」「AI譜面生成(実験的)」はメニューから
-        # 外した(利用者の指定 2026-11-13)。BPM/OFFSET は新規作成の窓で音源から
-        # 自動入力するようになったため。処理そのもの(auto_detect_bpm_offset /
-        # open_auto_chart_generator)は残してある。
 
         # 窓の「作譜」メニューは置かない(利用者の指定 2026-10-04)。同じ中身は
         # 作譜ペインの右クリックから出る(populate_command_menu)ので、
@@ -3275,9 +3269,6 @@ class MainWindow(QMainWindow):
     def _find_course_stats(self, course_key):
         return next((c for c in self.courses_info if c["key"] == course_key), None)
 
-    def _preview_course_stats(self, course_key):
-        return next((c for c in self._preview_courses if c["key"] == course_key), None)
-
     def _update_metronome_schedule(self):
         # Lighter-weight than _heavy_tasks: just re-picks which course's
         # #MEASURE/#BPMCHANGE the metronome/preview should follow when the
@@ -3428,7 +3419,7 @@ class MainWindow(QMainWindow):
             return
         self._apply_youtube_project(
             dlg.result_title, dlg.result_subtitle, dlg.result_wave_path, dlg.result_folder,
-            dlg.result_bpm, dlg.result_offset, dlg.enable_ai_gen,
+            dlg.result_bpm, dlg.result_offset,
         )
 
     @staticmethod
@@ -3451,7 +3442,7 @@ class MainWindow(QMainWindow):
             except OSError:
                 time.sleep(0.3)
 
-    def _apply_youtube_project(self, title, subtitle, wave_path, folder, bpm=None, offset=None, enable_ai_gen=False):
+    def _apply_youtube_project(self, title, subtitle, wave_path, folder, bpm=None, offset=None):
         safe_name = re.sub(r'[\\/:*?"<>|]', '_', title).strip() or "untitled"
         # 合作のルームを新規作成で始めるときは、合作フォルダの中へ作る。
         if self._multi_making:
@@ -3508,44 +3499,6 @@ class MainWindow(QMainWindow):
         self._force_update()
 
         self.preview_dock.expand()
-
-        # Opt-in (see new_project_dialog.py's 実験的機能を使用する section) -
-        # runs in the background against the template's only course (Oni)
-        # and writes a separate <basename>(AI).tja next to the file just
-        # created above, without touching it or the editor.
-        if enable_ai_gen:
-            headers = parse_preview_headers(content)
-            gen_bpm = headers["bpm"] or 120.0
-            gen_offset = headers["offset"] or 0.0
-            self.status_label.setText("AI譜面生成を実行中(実験的)...")
-            worker = ChartGenWorker(new_wave_path, gen_bpm, gen_offset, subdivision=16, density=0.5, parent=self)
-            self._new_project_chart_gen_worker = worker
-
-            def on_generated(body, _content=content, _path=tja_path):
-                # Silent write, not _save_ai_chart_variant - this runs
-                # unattended after project creation, so it must not pop a
-                # modal QMessageBox the user never asked to dismiss.
-                try:
-                    new_path = self._write_ai_variant_file(_content, "Oni", body, _path)
-                except UnicodeEncodeError:
-                    self.status_label.setText(
-                        "AI譜面生成の保存に失敗しました(実験的): "
-                        "ANSI (cp932) で表せない文字が含まれています。")
-                    return
-                except OSError as e:
-                    self.status_label.setText(f"AI譜面生成の保存に失敗しました(実験的): {e}")
-                    return
-                if new_path is None:
-                    self.status_label.setText("AI譜面生成: 対象コースが見つかりませんでした(実験的)。")
-                    return
-                self.status_label.setText(f"AI譜面生成(実験的)による追加ファイルを作成しました: {os.path.basename(new_path)}")
-
-            def on_failed(msg):
-                self.status_label.setText(f"AI譜面生成に失敗しました(実験的): {msg}")
-
-            worker.generated.connect(on_generated)
-            worker.failed.connect(on_failed)
-            worker.start()
 
     def _begin_loading(self, message: str):
         """重い読み込み処理の間、中央に「読み込み中」オーバーレイを出す。
@@ -4087,13 +4040,11 @@ class MainWindow(QMainWindow):
                 self.preview_dock.shutdown_audio()
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
-            # 実行中かもしれない自前ワーカー(BPM/OFFSET検出・更新確認・更新DL・
-            # AI譜面生成)を待機所へ退避する。これをしないと、走行中に閉じたとき
+            # 実行中かもしれない自前ワーカー(更新確認・更新DL)を待機所へ退避する。これをしないと、走行中に閉じたとき
             # "QThread: Destroyed while thread is still running" でアプリごと
             # 落ちうる。detach_worker は終了済み/None を安全に無視する。
             from neotja.worker_util import detach_worker
-            for attr in ("_bpm_detect_worker", "_update_check_worker",
-                         "_update_download_worker", "_new_project_chart_gen_worker"):
+            for attr in ("_update_check_worker", "_update_download_worker"):
                 detach_worker(getattr(self, attr, None))
             if getattr(self, "player_page", None) is not None:
                 self.player_page.shutdown()   # 選曲の見出し読みのワーカー
@@ -4809,19 +4760,6 @@ class MainWindow(QMainWindow):
         except Exception:  # noqa: BLE001
             return ""
 
-    def _collab_branch_now(self):
-        """合作で相手へ伝える「いま流している分岐の系統」。
-
-        作譜で書く先を決めるとき(_apply_chart_op の editing_branch)と
-        **同じものを渡す**。これが揃っていないと、分岐のある譜面で
-        小節の数え方が食い違う(実測 2026-10-23: Neo 3小節 / スマホ
-        5小節)。"""
-        try:
-            return (self._preview_branch_level,
-                    list(self._preview_branch_path or []))
-        except Exception:  # noqa: BLE001
-            return None
-
     def _course_key_at_cursor(self, text):
         """カーソル行が属するコース。プレビューが見ているコースと同じ規則。"""
         hit = self._cursor_index.get(self.editor.textCursor().blockNumber() + 1)
@@ -4830,115 +4768,6 @@ class MainWindow(QMainWindow):
             if idx is not None and 0 <= idx < len(self.courses_info):
                 return self.courses_info[idx].get("key")
         return self.courses_info[0].get("key") if self.courses_info else None
-
-    # ------------------------------------------------------------------
-    # BPM/OFFSET auto-detect (experimental)
-    # ------------------------------------------------------------------
-    def auto_detect_bpm_offset(self):
-        if not self.current_file:
-            QMessageBox.warning(self, "警告", "先にファイルを保存し、WAVE:に音源ファイルを指定してください。")
-            return
-        headers = parse_preview_headers(self.editor.toPlainText())
-        wave = headers["wave"]
-        if not wave:
-            QMessageBox.warning(self, "警告", "WAVE:に音源ファイルが指定されていません。")
-            return
-        wave_path = os.path.join(os.path.dirname(self.current_file), wave)
-        if not os.path.exists(wave_path):
-            QMessageBox.warning(self, "警告", f"音源ファイルが見つかりません: {wave}")
-            return
-        self.status_label.setText("BPM/OFFSETを自動検出中(実験的)...")
-        self._bpm_detect_worker = BpmOffsetDetectWorker(wave_path, self)
-        self._bpm_detect_worker.detected.connect(self._on_auto_detect_bpm_offset_ok)
-        self._bpm_detect_worker.failed.connect(self._on_auto_detect_bpm_offset_failed)
-        self._bpm_detect_worker.start()
-
-    def _on_auto_detect_bpm_offset_ok(self, bpm, offset):
-        self.replace_header_line("BPM", f"{bpm:g}")
-        self.replace_header_line("OFFSET", f"{offset:.3f}")
-        self.status_label.setText(f"BPM/OFFSETを自動検出しました(実験的): BPM {bpm:g} / OFFSET {offset:.3f}")
-        self._force_update()
-
-    def _on_auto_detect_bpm_offset_failed(self, msg):
-        self.status_label.setText(f"BPM/OFFSET自動検出に失敗しました(実験的): {msg}")
-
-    # ------------------------------------------------------------------
-    # AI譜面生成 (experimental) - always writes a separate <basename>(AI).tja
-    # rather than touching the currently open file/editor, so a rough or
-    # outright bad generation result can never clobber real work.
-    # ------------------------------------------------------------------
-    def open_auto_chart_generator(self):
-        if not self.current_file:
-            QMessageBox.warning(self, "警告", "先にファイルを保存し、WAVE:に音源ファイルを指定してください。")
-            return
-        content = self.editor.toPlainText()
-        headers = parse_preview_headers(content)
-        wave = headers["wave"]
-        if not wave:
-            QMessageBox.warning(self, "警告", "WAVE:に音源ファイルが指定されていません。")
-            return
-        wave_path = os.path.join(os.path.dirname(self.current_file), wave)
-        if not os.path.exists(wave_path):
-            QMessageBox.warning(self, "警告", f"音源ファイルが見つかりません: {wave}")
-            return
-
-        from neotja.dialogs.auto_chart_dialog import AutoChartDialog
-
-        cursor_line = self.editor.textCursor().blockNumber() + 1
-
-        def apply(course_key, generated_body):
-            self._save_ai_chart_variant(content, course_key, generated_body)
-
-        AutoChartDialog(self, content, wave_path, cursor_line, apply).exec()
-
-    def _write_ai_variant_file(self, content: str, course_key: str, generated_body: str, base_path: str):
-        """Builds and writes the `<basename>(AI).tja` variant - no dialogs,
-        no interaction with the live editor. Returns the path written, or
-        None if `course_key` doesn't exist in `content`. Shared by both the
-        interactive toolbar dialog (_save_ai_chart_variant, below) and the
-        silent post-creation step in _apply_youtube_project - the latter
-        runs unattended in the background, so it must never pop a modal
-        dialog to report its result."""
-        course_range = self.analyzer.course_line_range(content, course_key)
-        if course_range is None:
-            return None
-        new_content = build_ai_variant_content(content, course_range, generated_body)
-        base, ext = os.path.splitext(base_path)
-        new_path = f"{base}(AI){ext}"
-        # errors="replace" だと cp932 に無い文字(元ファイルのTITLE等に含まれる
-        # 絵文字など)が無言で「?」に化けるので strict のまま書き、
-        # 呼び出し側に UnicodeEncodeError として伝える。
-        self._write_text_atomic(new_path, new_content, "cp932")
-        return new_path
-
-    def _save_ai_chart_variant(self, content: str, course_key: str, generated_body: str, base_path: str = None):
-        """Interactive save used by the toolbar's AI譜面生成 dialog - confirms
-        overwrite and reports success/failure via QMessageBox."""
-        base_path = base_path or self.current_file
-        base, ext = os.path.splitext(base_path)
-        prospective_path = f"{base}(AI){ext}"
-        if os.path.exists(prospective_path):
-            ans = QMessageBox.question(
-                self, "確認", f"既にファイルが存在します。上書きしますか？\n{prospective_path}",
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
-            )
-            if ans != QMessageBox.Yes:
-                return
-        try:
-            new_path = self._write_ai_variant_file(content, course_key, generated_body, base_path)
-        except UnicodeEncodeError:
-            QMessageBox.critical(
-                self, "保存エラー",
-                "ANSI (cp932) で表せない文字が含まれているため保存できませんでした。\n"
-                "曲名などに絵文字や特殊な文字が入っていないか確認してください。")
-            return
-        except OSError as e:
-            QMessageBox.critical(self, "保存エラー", str(e))
-            return
-        if new_path is None:
-            QMessageBox.critical(self, "エラー", "対象コースが見つかりませんでした。")
-            return
-        QMessageBox.information(self, "AI譜面生成(実験的)", f"生成しました:\n{new_path}\n\n現在開いているファイルは変更されていません。")
 
     # ------------------------------------------------------------------
     # Theme
@@ -5149,9 +4978,6 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # Dialogs wired up in a later pass (Phase 1 dialog port)
     # ------------------------------------------------------------------
-    def _not_yet_available(self, name):
-        QMessageBox.information(self, name, f"{name} は準備中です。")
-
     def open_help(self):
         from neotja.dialogs.help_window import HelpWindow
         HelpWindow(self).exec()
@@ -5345,9 +5171,7 @@ class MainWindow(QMainWindow):
             str(self._collab_default_name() or "だれか"), self)
         cs.read_text = self.editor.toPlainText
         cs.read_course = self._collab_course_key
-        cs.read_branch = self._collab_branch_now
         cs.fullTextReceived.connect(self._collab_take_full)
-        cs.opReceived.connect(self._collab_take_op)
         cs.presenceReceived.connect(self._collab_take_presence)
         cs.songProgress.connect(self._collab_song_progress)
         cs.songReceived.connect(self._collab_song_arrived)
@@ -5378,16 +5202,6 @@ class MainWindow(QMainWindow):
         self.editor.document().contentsChange.connect(self._collab_on_change)
         self._collab = cs
         return cs
-
-    def _collab_song_tag(self):
-        """いま開いている音源の見分け(名前と大きさ)。違う曲なら知らせる。"""
-        try:
-            w = self.preview_dock.wave_path()
-        except Exception:  # noqa: BLE001
-            w = None
-        if not w or not os.path.exists(w):
-            return ""
-        return "%s/%d" % (os.path.basename(w), os.path.getsize(w))
 
     #: 離れた相手への入口(cloudflared)。ルームを閉じたら必ず止める。
     _collab_tunnel = None
@@ -6033,8 +5847,6 @@ class MainWindow(QMainWindow):
     # ---- 本文の出し入れ ----
     #: 許可の無い書き換えを元へ戻すのを待っているか。
     _collab_revert = False
-    #: ホスト: 許可の無い人(スマホ)の代わりに書いている最中か。
-    _collab_relay_limited = False
 
     def _collab_do_revert(self):
         """許可の無い書き換えを、みんなと同じ本文へ戻す(配っていない)。"""
@@ -6093,7 +5905,7 @@ class MainWindow(QMainWindow):
             ins = c.selectedText().replace(" ", "\n")
         if self._collab_revert:
             return                      # 戻し待ち。まとめて元へ戻る
-        if self._collab_limited or self._collab_relay_limited:
+        if self._collab_limited:
             agreed = cs.agreed_text()
             if agreed is not None and collab_ot.needs_permission(
                     agreed, self.editor.toPlainText()):
@@ -6165,139 +5977,6 @@ class MainWindow(QMainWindow):
             if who:
                 self.statusBar().showMessage(
                     "合作: この小節は%sです" % who, 4000)
-
-    #: いま「相手に代わって」書いているか。立っているあいだは、自分が
-    #: 編集者でなくても書いたぶんを配る(_collab_on_change)。
-    _collab_relaying = False
-
-    #: スマホから受け付ける操作。**住所(a/b)で指すものだけ。** 選んだ
-    #: オブジェクトを動かす類(move_items など)は、相手がこちらの解析結果の
-    #: 中身を持っていないと組み立てられないので渡さない。
-    COLLAB_OPS = frozenset((
-        "key", "long", "delete", "flip", "size", "move",
-        "command", "measure_insert", "marker", "region",
-    ))
-
-    def _collab_take_op(self, who, op):
-        """スマホから「ここに こう打って」が届いた。こちらが書く。
-
-        **作譜モードと同じ入口へそのまま流す**(_apply_chart_op →
-        note_edit.run_op)。割り直しも、連打の途中を断るのも、BALLOON: の
-        並べ直しも、末尾の空小節も、既にあるものがそっくり効く。書いた結果は
-        いつもの patch で全員へ流れ、Undo も1操作ぶんになる。
-
-        相手は本文を1文字も書かないので、触っていない所(コメント・未対応の
-        命令・ほかのコース)は元のまま残る。"""
-        cs = self._collab
-        if cs is None or cs.role != "host":
-            return
-        if not who:
-            return
-        if not self._collab_op_fits(op):
-            return
-        kind = str(op.get("kind") or "")
-        if kind == "measure":
-            # 小節まるごとは住所ではなく**文字の位置**で指す別の仕掛け
-            # (measure_edit)。ここで位置に直してから渡す。
-            self._collab_relaying = True
-            self._collab_relay_limited = who not in cs.allowed
-            try:
-                self._collab_measure_op(op)
-            finally:
-                self._collab_relaying = self._collab_relay_limited = False
-            return
-        if kind not in self.COLLAB_OPS:
-            return
-        inner = {k: v for k, v in op.items()
-                 if k not in ("t", "who", "op", "course")}
-        inner["kind"] = kind
-        # JSON の対応表は鍵が文字になる。小節番号は数で引くので戻す。
-        if isinstance(inner.get("grids"), dict):
-            try:
-                inner["grids"] = {int(k): int(v)
-                                  for k, v in inner["grids"].items()}
-            except (TypeError, ValueError):
-                inner.pop("grids", None)
-        course = str(op.get("course") or "") or None
-        self._collab_relaying = True
-        self._collab_relay_limited = who not in cs.allowed
-        try:
-            self._apply_chart_op(inner, course_key=course)
-        finally:
-            self._collab_relaying = self._collab_relay_limited = False
-        self._collab_do_revert()
-
-    def _collab_op_fits(self, op):
-        """送り主が思っている譜面と、こちらの本文が食い違っていないか。
-
-        **相手の解析がこちらとずれていたら、打ち込み先が別の場所になる。**
-        実際にずれる: 分岐(#BRANCHSTART)のある譜面をスマホの解析器にかけると、
-        3つの系統を**3小節として並べて**読む。同じ譜面で Neo は3小節、スマホは
-        5小節と数えた(実測 2026-10-23)。そのまま「3小節目」と言われても、
-        指している所が違う。
-
-        そこで打ち込みには「その小節はこうなっているはず(expect)」を添えて
-        もらい、**書く前に見比べる**。違えば書かずに本文を配り直す。分岐に
-        限らず、こちらがまだ知らない命令で構造が変わる譜面でも同じように
-        捕まえられる。"""
-        want = op.get("expect")
-        if want is None:
-            return True                 # 添えていないものは素通し(古い相手)
-        cs = self._collab
-        a = op.get("a")
-        try:
-            m = int(a[0])
-        except (TypeError, ValueError, IndexError):
-            return True
-        text = self.editor.toPlainText()
-        course_key = (str(op.get("course") or "")
-                      or self._preview_course_override
-                      or self._course_key_at_cursor(text))
-        rng = (self.analyzer.course_line_range(text, course_key)
-               if course_key else None)
-        # **書く側と同じ数え方で見ること。** 分岐のある譜面では、囲みを
-        # 付けないと全系統を並べて数えてしまい、書く側(いま流している系統
-        # だけを数える)と番号が食い違う。そのまま見比べると、ずれた
-        # 打ち込みを「合っている」と通してしまう(試験で実際に通った)。
-        with note_edit.editing_branch(self._preview_branch_level,
-                                      self._preview_branch_path):
-            body = note_edit.course_body_span(text, rng)
-            if body is None:
-                return False
-            spans = note_edit.measure_spans(text, body)
-            got = (note_edit._measure_notes(text, spans[m])
-                   if 0 <= m < len(spans) else None)
-        if got == str(want):
-            return True
-        self.statusBar().showMessage(
-            "合作: 譜面の読み方が食い違ったので打ち込みを見送り、"
-            "本文を送り直しました", 5000)
-        if cs is not None and cs.role == "host":
-            cs.send_full(text)
-        return False
-
-    def _collab_measure_op(self, op):
-        """スマホからの「何小節目を 複製/削除/手前に1つ」。"""
-        what = str(op.get("what") or "")
-        if what not in self._MEASURE_OPS:
-            return
-        text = self.editor.toPlainText()
-        course_key = (str(op.get("course") or "")
-                      or self._preview_course_override
-                      or self._course_key_at_cursor(text))
-        rng = (self.analyzer.course_line_range(text, course_key)
-               if course_key else None)
-        body = note_edit.course_body_span(text, rng)
-        if body is None:
-            return
-        spans = note_edit.measure_spans(text, body)
-        try:
-            m = int(op.get("m"))
-        except (TypeError, ValueError):
-            return
-        if not (0 <= m < len(spans)):
-            return
-        self._measure_op(what, pos=spans[m][0])
 
     def _collab_take_full(self, text, _rev):
         """本文を丸ごと貰った(入った直後・ずれを直すとき)。

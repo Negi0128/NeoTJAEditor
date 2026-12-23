@@ -204,11 +204,6 @@ class NewProjectDialog(QDialog):
         self.result_folder = None
         self.result_bpm = None
         self.result_offset = None
-        # 「実験的機能」「AI譜面生成」のチェックは画面から外した(利用者の
-        # 指定 2026-11-13)。main_window は enable_ai_gen を読むので、属性
-        # だけは常に False のまま残す。
-        self.enable_auto_detect = False
-        self.enable_ai_gen = False
         self._worker = None
         self._thumb_worker = None
         self._guess_worker = None

@@ -24,8 +24,7 @@ import math
 import os
 import time as _time
 
-from PySide6.QtCore import (Qt, QEvent, QPoint, QPointF, QRect, QRectF,
-                            QSize, QTimer)
+from PySide6.QtCore import Qt, QEvent, QPointF, QRect, QRectF, QSize, QTimer
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontDatabase, QFontMetricsF,
                            QImage, QLinearGradient, QPainter, QPainterPath,
                            QPen, QPixmap, QTransform)
@@ -1132,150 +1131,6 @@ def nameplate_changed():
     # 直後だけはその間隔を待たずに見にいかせる(NamePlate.png を差し替えて
     # 環境設定を閉じた、という手順ですぐ反映されるように)。
     _USER_SHEET_CHECKED = 0.0
-
-
-# --- 画面を見ながらの位置合わせ ---------------------------------------
-#
-# Player から Ctrl+Shift+矢印 で呼ぶ**調整用**。ここで決めた値を、上の定数の
-# 初期値に書き写せば固定できる。アプリを閉じると元に戻る(設定には保存
-# しない — 調整は作る側の作業で、利用者が触るものではないため)。
-#
-# 種類は3つ。
-#   "off"   … 位置だけ。値は (右, 下)。
-#   "rect"  … 位置と大きさ。値は (x, y, 幅, 高さ)。
-#   "size"  … 文字の大きさ(px)。1 未満にはしない。
-#   "space" … 字と字のあいだ(px)。負にもできる(詰める)。
-#   "line"  … 縁取りの太さ(px)。0.5 刻み。0 で縁取りなし。
-_TUNE_ITEMS = [
-    ("rainbow_head", "虹の先端の顔", "off"),
-    ("title", "ネームプレート/称号バー", "rect"),
-    ("plate", "ネームプレート/名前の板", "rect"),
-    ("badge", "ネームプレート/1P の丸", "rect"),
-    ("dan", "ネームプレート/段位", "rect"),
-    ("dan_back", "ネームプレート/段位の裏の黒", "rect"),
-    ("title_text", "ネームプレート/称号の字の位置", "off"),
-    ("name_text", "ネームプレート/名前の字の位置", "off"),
-    ("name_text_nodan", "ネームプレート/名前の字の位置(段位なし)", "off"),
-    ("dan_text", "ネームプレート/段位の字の位置", "off"),
-    ("title_size", "ネームプレート/称号の字の大きさ", "size"),
-    ("name_size", "ネームプレート/名前の字の大きさ", "size"),
-    ("dan_size", "ネームプレート/段位の字の大きさ", "size"),
-    ("title_space", "ネームプレート/称号の字の間隔", "space"),
-    ("name_space", "ネームプレート/名前の字の間隔", "space"),
-    ("dan_space", "ネームプレート/段位の字の間隔", "space"),
-    ("title_line", "ネームプレート/称号の縁の太さ", "line"),
-    ("name_line", "ネームプレート/名前の縁の太さ", "line"),
-    ("dan_line", "ネームプレート/段位の縁の太さ", "line"),
-]
-#: 起動時の値。Ctrl+Shift+0 でここへ戻す。
-_TUNE_BASE = None
-
-
-def tune_list():
-    """調整できるものの一覧 [(id, 表示名, 種類), ...]。"""
-    return list(_TUNE_ITEMS)
-
-
-def _tune_layout():
-    return NAMEPLATE_LAYOUTS.get(NAMEPLATE_LAYOUT) or {}
-
-
-def _tune_snapshot():
-    global _TUNE_BASE
-    if _TUNE_BASE is None:
-        _TUNE_BASE = {"rainbow_head": RAINBOW_HEAD_OFF,
-                      "layout": {k: dict(v)
-                                 for k, v in NAMEPLATE_LAYOUTS.items()}}
-
-
-def tune_get(tid):
-    """今の値。無い項目は None。"""
-    if tid == "rainbow_head":
-        return RAINBOW_HEAD_OFF
-    return _tune_layout().get(tid)
-
-
-def tune_text(tid):
-    """画面に出す文字。"""
-    v = tune_get(tid)
-    if v is None:
-        return "%s  (この配置には無い)" % tid
-    if isinstance(v, tuple) and len(v) == 4:
-        return "%s = (%d, %d, %d, %d)" % ((tid,) + tuple(int(x) for x in v))
-    if isinstance(v, tuple):
-        return "%s = (%d, %d)" % (tid, v[0], v[1])
-    if isinstance(v, float):
-        return "%s = %.1f" % (tid, v)
-    return "%s = %d" % (tid, v)
-
-
-def tune_apply(tid, dx=0, dy=0, dw=0, dh=0, dsize=0):
-    """調整する。動かしたあとの値を返す。"""
-    global RAINBOW_HEAD_OFF
-    _tune_snapshot()
-    if tid == "rainbow_head":
-        RAINBOW_HEAD_OFF = (RAINBOW_HEAD_OFF[0] + dx, RAINBOW_HEAD_OFF[1] + dy)
-        return RAINBOW_HEAD_OFF
-    lay = _tune_layout()
-    v = lay.get(tid)
-    if v is None:
-        return None
-    if isinstance(v, tuple) and len(v) == 4:
-        # 幅と高さは 1 未満にしない。0 にすると絵が消えて、戻す手が無くなる。
-        lay[tid] = (v[0] + dx, v[1] + dy,
-                    max(1, v[2] + dw), max(1, v[3] + dh))
-    elif isinstance(v, tuple):
-        lay[tid] = (v[0] + dx, v[1] + dy)
-    elif tid.endswith("_line"):
-        lay[tid] = max(0.0, round(float(v) + dsize * 0.5, 1))
-    elif tid.endswith("_space"):
-        lay[tid] = int(v) + dsize
-    else:
-        lay[tid] = max(1, int(v) + dsize)
-    return lay[tid]
-
-
-def tune_reset():
-    """起動時の値へ戻す。"""
-    global RAINBOW_HEAD_OFF
-    _tune_snapshot()
-    RAINBOW_HEAD_OFF = _TUNE_BASE["rainbow_head"]
-    for k, v in _TUNE_BASE["layout"].items():
-        NAMEPLATE_LAYOUTS[k] = dict(v)
-
-
-def tune_dump():
-    """今の値を、そのまま貼れる形で書き出す。"""
-    lines = ["RAINBOW_HEAD_OFF = (%d, %d)" % RAINBOW_HEAD_OFF,
-             'NAMEPLATE_LAYOUTS["%s"] = {' % NAMEPLATE_LAYOUT]
-    for key, val in _tune_layout().items():
-        if isinstance(val, tuple):
-            lines.append('    "%s": (%s),'
-                         % (key, ", ".join(str(int(x)) for x in val)))
-        elif isinstance(val, float):
-            lines.append('    "%s": %.1f,' % (key, val))
-        else:
-            lines.append('    "%s": %d,' % (key, val))
-    lines.append("}")
-    return "\n".join(lines)
-
-
-def nudge_rainbow_head(dx, dy):
-    """虹の先端の顔を動かして、動かしたあとの値を返す。
-
-    Player で Ctrl+Shift+矢印 から呼ぶ**調整用**。ここで決めた値を
-    RAINBOW_HEAD_OFF の初期値に書き写せば、次からその位置で出る。
-    アプリを閉じると 0 に戻る(設定には保存しない)。"""
-    global RAINBOW_HEAD_OFF
-    RAINBOW_HEAD_OFF = (RAINBOW_HEAD_OFF[0] + dx, RAINBOW_HEAD_OFF[1] + dy)
-    return RAINBOW_HEAD_OFF
-
-
-def reset_rainbow_head():
-    """虹の先端の顔のずれを 0 に戻す。"""
-    global RAINBOW_HEAD_OFF
-    RAINBOW_HEAD_OFF = (0, 0)
-    return RAINBOW_HEAD_OFF
 
 
 #: 中心線をならす幅(列)。素材の都合でできる小さな段差を消すため。
@@ -2706,29 +2561,6 @@ class _GameScreenBase:
             self._nameplate_title_pm = False   # 絵も読み直す
         return self._nameplate_json
 
-    def _nameplate_title_image(self):
-        """称号バーを丸ごと差し替える絵。指定が無ければ None。
-
-        環境設定の「称号の画像」。特別な称号は帯も文字も1枚に焼いた絵で
-        用意したい、という運用のため。指定が無いときは settings.json と
-        同じ場所の NamePlate_Title.png も見る(以前からの置き場)。"""
-        if self._nameplate_title_pm is not False:
-            return self._nameplate_title_pm
-        self._nameplate_title_pm = None
-        try:
-            from . import settings as _settings
-            import os as _os
-            named = self._nameplate_data().get("titleImage") or ""
-            path = named or str(_settings.settings_path().parent
-                                / NAMEPLATE_TITLE_IMAGE)
-            if _os.path.exists(path):
-                pm = QPixmap(path)
-                if not pm.isNull():
-                    self._nameplate_title_pm = pm
-        except Exception:  # noqa: BLE001
-            pass
-        return self._nameplate_title_pm
-
     def _draw_nameplate(self, p):
         """ネームプレート。**焼いた1枚を貼るだけ。**
 
@@ -4011,9 +3843,6 @@ class _GameScreenBase:
         self._apply_geometry()      # 高さと静的キャッシュの面倒はここで見る
         self.update()
 
-    def is_lite(self) -> bool:
-        return self._lite
-
     def _screen_height(self) -> int:
         # compact が最優先。軽量は「通常再生と縦横比を揃えたい」という理由で
         # 720 のままにしてあるが、音声波形/情報モードは下にペインを置くので、
@@ -4049,9 +3878,6 @@ class _GameScreenBase:
     def logical_size(self) -> QSize:
         """倍率をかける前の寸法(いつも 1280 x 画面の高さ)。"""
         return QSize(self._logical_w, self._logical_h)
-
-    def render_scale(self) -> float:
-        return self._render_scale
 
     def set_render_scale(self, s: float):
         """画面自身が飲む表示倍率。実寸を取り直して焼き直す。"""
@@ -5475,10 +5301,6 @@ class _GameScreenBase:
         self.draw_balloon_front(p, ox, oy)
 
     # ------------------------------------------------------------------
-    def lane_rect(self) -> QRect:
-        """レーン本体の矩形(照合・デバッグ用)。"""
-        return QRect(LANE_X, LANE_Y, LANE_W, LANE_H)
-
     def judge_center(self):
         """判定円の中心(画面座標)。実測値と突き合わせるのに使う。"""
         return (LANE_X + JUDGE_X_IN_LANE, LANE_Y + LANE_H // 2)

@@ -567,18 +567,6 @@ class SelectScreen(QWidget):
                               rf.width() * 0.92, rf.height() * 0.22),
                        Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, note)
 
-    def _swap_rect(self, i):
-        """めくるボタンの場所。カードの右上。"""
-        rects = self._card_rects()
-        if not (0 <= i < len(rects)):
-            return QRect()
-        r = rects[i]
-        sx = r.width() / float(CARD_W)
-        sy = r.height() / float(CARD_H)
-        x, y, w, h = SWAP_RECT
-        return QRect(r.x() + int(x * sx), r.y() + int(y * sy),
-                     int(w * sx), int(h * sy))
-
     @staticmethod
     def _back_rect():
         return QRect(BTN_BACK_POS[0], BTN_BACK_POS[1], BTN_W, BTN_H)

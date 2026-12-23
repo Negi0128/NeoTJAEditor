@@ -19,11 +19,6 @@ NAME_WIDTH_MAX = 8.0
 HALF_W, FULL_W = 1.0, 1.6
 
 
-def name_width(s):
-    """名札に出したときのおおよその幅。半角=1.0 / 全角=1.6。"""
-    return sum(HALF_W if ord(c) < 128 else FULL_W for c in str(s or ''))
-
-
 def clip_name(s):
     """上限の幅に収まるところまでで切る。"""
     out, w = [], 0.0

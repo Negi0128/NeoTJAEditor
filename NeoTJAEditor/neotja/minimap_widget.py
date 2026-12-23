@@ -78,14 +78,6 @@ class ChartMinimap(QWidget):
     # ------------------------------------------------------------------
     # 外から入れるもの
     # ------------------------------------------------------------------
-    def set_palette_colors(self, pal):
-        """テーマの色を入れる(don / ka / roll)。帯では DIM ぶん落として使う。"""
-        for k in ("don", "ka", "roll"):
-            if pal.get(k):
-                self._pal[k] = self._dim(pal[k])
-        self._strip_key = None
-        self.update()
-
     def set_chart(self, notes, spans=None, offset=0.0, duration=0.0):
         """譜面を入れる。
 

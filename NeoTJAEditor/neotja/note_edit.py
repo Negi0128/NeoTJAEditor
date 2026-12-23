@@ -421,41 +421,6 @@ def _scan_measure_spans(text, body, level, path):
     return spans
 
 
-def measure_slots(chunk):
-    """小節テキストの分割数(数字の総数)。数字が無ければ 0。"""
-    parsed = parse_measure_lines(chunk)
-    for p in parsed:
-        if p["type"] == "measure":
-            return len(p["notes"])
-    return 0
-
-
-def slot_char(text, body, m_index, slot, grid):
-    """(小節, スロット) に今ある文字。範囲外・空小節なら None。
-
-    分割数 G のスロット k が、その小節の実際の分割数 L のどこに当たるかは
-    k * L / G。割り切れない位置(L が G の倍数でない)は「その位置に音符は
-    置けない」ではなく「一番近い手前の枠」を見る — 表示のトグル判定用なので
-    厳密である必要はない。"""
-    spans = measure_spans(text, body)
-    if not (0 <= m_index < len(spans)):
-        return None
-    a, b = spans[m_index]
-    parsed = parse_measure_lines(text[a:b])
-    notes = ""
-    for p in parsed:
-        if p["type"] == "measure":
-            notes = p["notes"]
-            break
-    L = len(notes)
-    if L == 0 or grid <= 0:
-        return None
-    idx = (slot * L) // grid
-    if not (0 <= idx < L):
-        return None
-    return notes[idx]
-
-
 def division_needed(text, course_range, m_index, grid):
     """その小節へ 1/grid で置くのに要る分割数。分からなければ None。
 
@@ -609,52 +574,6 @@ def _nth_digit_offset(chunk, n):
                     count += 1
         pos += len(line) + 1     # +1 は改行
     return None
-
-
-def time_to_address(bar_times, t, grid):
-    """時刻 t が (小節番号, スロット番号) のどこに当たるか。
-
-    bar_times は build_preview_timeline の "bar_times"(各小節の開始時刻)。
-    範囲外なら None。"""
-    if not bar_times or grid <= 0:
-        return None
-    import bisect
-    i = bisect.bisect_right(bar_times, t) - 1
-    if i < 0:
-        return None
-    if i >= len(bar_times) - 1:
-        # 最終小節は次の小節線が無いので、直前の小節と同じ長さと見なす。
-        if len(bar_times) < 2:
-            return (i, 0)
-        span = bar_times[-1] - bar_times[-2]
-    else:
-        span = bar_times[i + 1] - bar_times[i]
-    if span <= 0:
-        return (i, 0)
-    frac = (t - bar_times[i]) / span
-    slot = int(round(frac * grid))
-    if slot >= grid:
-        return (i + 1, 0) if i + 1 < len(bar_times) else (i, grid - 1)
-    return (i, max(0, slot))
-
-
-def address_to_time(bar_times, m_index, slot, grid):
-    """(小節番号, スロット番号) の時刻。範囲外なら None。
-
-    小節内は等分と見なす。小節の途中に #BPMCHANGE があると実際とわずかに
-    ずれるが、これは配置直後の暫定表示にしか使わず、再解析が届けば正しい
-    値に置き換わる。"""
-    if not bar_times or grid <= 0 or m_index < 0:
-        return None
-    if m_index >= len(bar_times):
-        return None
-    if m_index >= len(bar_times) - 1:
-        if len(bar_times) < 2:
-            return bar_times[m_index]
-        span = bar_times[-1] - bar_times[-2]
-    else:
-        span = bar_times[m_index + 1] - bar_times[m_index]
-    return bar_times[m_index] + span * (slot / grid)
 
 
 # ---------------------------------------------------------------------------

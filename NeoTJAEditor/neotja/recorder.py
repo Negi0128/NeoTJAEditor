@@ -1307,14 +1307,6 @@ def art_origin(out_w, out_h, src_w=None, src_h=None):
     return (x0 + x1) / 2.0, (y0 + y1) / 2.0
 
 
-def art_pos_range():
-    """位置の数字の幅を下背景の数字から出す。1080p の 16:9 の画面で、
-    (0, 0) から出来上がりの端まで(ジャケットの真ん中が端に来るまで)。"""
-    cx, cy = art_origin(1920, ART_POS_REF_H)
-    return ((-int(round(cx)), int(round(1920 - cx))),
-            (-int(round(cy)), int(round(ART_POS_REF_H - cy))))
-
-
 def art_xy(bg, out_w, out_h, side, src_w=None, src_h=None):
     """ジャケット(枠まで入れて side 四方)を置く左上の座標(整数)。
 
@@ -1332,12 +1324,6 @@ def art_xy(bg, out_w, out_h, side, src_w=None, src_h=None):
     y = cy - side / 2.0 + float(bg.art_y) * s
     return (2 * int(math.floor(x / 2.0 + 0.5)),
             2 * int(math.floor(y / 2.0 + 0.5)))
-
-
-def art_total_h(bg, out_h):
-    """枠まで入れたジャケットの高さ(画素)。"""
-    ah = max(8, int(round(out_h * bg.art_pct / 100.0)))
-    return ah + int(bg.art_edge) * 2
 
 
 #: 焼いたジャケットの覚え。同じ見た目なら作り直さない。
@@ -2497,35 +2483,6 @@ class VideoRecording:
         self._proc.stderr.close()
         _cleanup(self._tmp_dir)
         return err, self._proc.returncode
-
-
-def record_chart_video(widget, out_path, progress_cb=None, cancel_cb=None, **kwargs):
-    """VideoRecording を最後まで回すだけの同期版(テストや GUI 無しの用途)。
-
-    GUI から使うときはこれではなく VideoRecording を QTimer で回すこと。
-    ここは呼び出しから戻るまでイベントループが回らない。"""
-    rec = VideoRecording(widget, out_path, **kwargs)
-    report_every = max(1, rec.fps)
-    try:
-        while True:
-            if cancel_cb is not None and cancel_cb():
-                rec.abort()
-                raise RecordingCancelled()
-            before = rec.frame
-            more = rec.step(report_every)
-            if progress_cb is not None and rec.frame // report_every != before // report_every:
-                progress_cb(rec.frame, rec.total_frames)
-            if not more:
-                break
-    except RecordingCancelled:
-        raise
-    except BaseException:
-        rec.abort()
-        raise
-    path = rec.finish()
-    if progress_cb is not None:
-        progress_cb(rec.total_frames, rec.total_frames)
-    return path
 
 
 def _cleanup(tmp_dir):

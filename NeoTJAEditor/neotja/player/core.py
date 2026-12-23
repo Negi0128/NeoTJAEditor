@@ -39,7 +39,7 @@ PLAYER_KEYS = (
     # ファイルへ落ちず、次に描くときに古い値へ戻る(実際にそうなっていた)。
     "nameplate_name", "nameplate_title", "nameplate_title_type",
     "nameplate_title_image", "nameplate_dan", "nameplate_dan_type",
-    "nameplate_dan_text_color", "show_tuner", "arrange_ref",
+    "nameplate_dan_text_color", "arrange_ref",
     "nameplate_title_dx", "nameplate_title_dy", "nameplate_title_size",
     "nameplate_name_dx", "nameplate_name_dy", "nameplate_name_size",
     "nameplate_dan_dx", "nameplate_dan_dy", "nameplate_dan_size",
@@ -314,15 +314,6 @@ class PlayerCore:
         wave = _find_wave(path)
         return bool(wave and getattr(self, "_demo_active", False)
                     and self._demo_wave == wave)
-
-    def continue_demo(self, path, demo_start):
-        """同じ曲の試聴が続いていればそのまま(位置も変えない)。違えば
-        play_demo と同じく DEMOSTART から。続けたら False、始め直したら True。"""
-        if self.demo_active_for(path):
-            return False
-        self.stop_audio()
-        self.play_demo(path, demo_start)
-        return True
 
     def demo_position(self):
         """試聴用の音声時計（秒）。背景映像もこの時計に従う。"""

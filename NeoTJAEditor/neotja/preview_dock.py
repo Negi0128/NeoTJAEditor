@@ -608,9 +608,6 @@ class GamePreviewWindow(QWidget):
         # 自身のスタイルシートは app 全体の QSS より優先されるので、ライト
         # テーマに切り替えても速度スライダー・ラベル・ボタン等はダークのまま。
         self.setStyleSheet(theme.build_qss(theme.THEMES["dark"]))
-        # 位置合わせの道具。環境設定で入れていなければ作らない(下の
-        # _build_tuner がすぐ戻り、キーも割り当てられない)。
-        self._tune_label = None
         self._chart_preview = chart_preview
         self._lane = lane_widget if lane_widget is not None else chart_preview
         self._bottom_widget = bottom_widget
@@ -659,150 +656,6 @@ class GamePreviewWindow(QWidget):
                 sc.setContext(Qt.WindowShortcut)
                 sc.activated.connect(fn)
                 self._own_shortcuts.append(sc)
-        self._build_tuner()
-
-    # --- 画面を見ながらの位置合わせ (Ctrl+Shift+…) ---------------------
-    #
-    # 目で見て決めたいものなので、画面を見ながら 1px ずつ動かせるようにして
-    # ある。Shift を足さない矢印は小節移動と再生速度に使われているので、
-    # Ctrl+Shift の組み合わせにした。
-    #
-    #   Ctrl+Shift+N / B    調整するものを次へ / 前へ
-    #   Ctrl+Shift+M        矢印の効き方を「位置 → 大きさ」で切り替え
-    #   Ctrl+Shift+矢印     1px 動かす(Alt を足すと 5px)
-    #   Ctrl+Shift+0        全部を起動時の値へ戻す
-    #   Ctrl+Shift+S        今の値をファイルに書き出す
-    #
-    # 決めた値は game_screen の定数の初期値に書き写せば固定できる。設定には
-    # 保存しない — 調整は作る側の作業で、利用者が触るものではないため。
-    #: 1回押したときに動く量(px)。Alt を足すと 5px。
-    TUNE_STEP = 1
-    TUNE_STEP_BIG = 5
-    #: 数値を出しておく時間(ms)。
-    TUNE_SHOW_MS = 6000
-    #: 矢印の効き方。
-    TUNE_MODES = (("move", "位置"), ("size", "大きさ"))
-
-    def _build_tuner(self):
-        # ふだんは切っておく。作る側が絵の位置を詰めるための道具で、遊ぶ人が
-        # 誤って押すとネームプレートがずれたまま戻し方が分からなくなるため。環境設定の
-        # 「ネームプレート」タブから入れる。ここで読むのはディスクの設定で、入れた直後は
-        # まだ効かない(この窓は起動時に作られるため)。
-        try:
-            from . import settings as _settings
-            if not _settings.load_settings().get("show_tuner", False):
-                return
-        except Exception:  # noqa: BLE001
-            return
-        self._tune_index = 0
-        self._tune_mode = 0
-        self._tune_label = QLabel("", self.scaled_host)
-        self._tune_label.setStyleSheet(
-            "color: #ffe9a8; background: rgba(0,0,0,180);"
-            " border: 1px solid rgba(255,255,255,60); border-radius: 3px;"
-            " padding: 4px 8px;")
-        _f = self._tune_label.font()
-        _f.setPixelSize(14)
-        self._tune_label.setFont(_f)
-        self._tune_label.hide()
-        self._tune_timer = QTimer(self)
-        self._tune_timer.setSingleShot(True)
-        self._tune_timer.timeout.connect(self._tune_label.hide)
-        base = Qt.ControlModifier | Qt.ShiftModifier
-        moves = ((Qt.Key_Left, -1, 0), (Qt.Key_Right, 1, 0),
-                 (Qt.Key_Up, 0, -1), (Qt.Key_Down, 0, 1))
-        for key, sx, sy in moves:
-            for mod, step in ((base, self.TUNE_STEP),
-                              (base | Qt.AltModifier, self.TUNE_STEP_BIG)):
-                self._tune_key(mod | key,
-                               lambda x=sx, y=sy, s=step: self._tune_move(x * s,
-                                                                          y * s))
-        self._tune_key(base | Qt.Key_N, lambda: self._tune_pick(1))
-        self._tune_key(base | Qt.Key_B, lambda: self._tune_pick(-1))
-        self._tune_key(base | Qt.Key_M, self._tune_switch_mode)
-        self._tune_key(base | Qt.Key_0, self._tune_reset)
-        self._tune_key(base | Qt.Key_S, self._tune_save)
-
-    def _tune_key(self, seq, fn):
-        sc = QShortcut(QKeySequence(seq), self)
-        sc.setContext(Qt.WindowShortcut)
-        sc.activated.connect(fn)
-        self._own_shortcuts.append(sc)
-
-    def _tune_item(self):
-        from . import game_screen as _gs
-        items = _gs.tune_list()
-        if not items:
-            return None, None
-        self._tune_index %= len(items)
-        return _gs, items[self._tune_index]
-
-    def _tune_move(self, dx, dy):
-        gs, item = self._tune_item()
-        if item is None:
-            return
-        tid, _label, kind = item
-        if kind in ("size", "space", "line"):
-            # 数値ひとつのものは「上で増やす・下で減らす」。左右は使わない。
-            gs.tune_apply(tid, dsize=-dy)
-        elif kind == "off" or self.TUNE_MODES[self._tune_mode][0] == "move":
-            gs.tune_apply(tid, dx=dx, dy=dy)
-        else:
-            gs.tune_apply(tid, dw=dx, dh=dy)
-        self._tune_show()
-
-    def _tune_pick(self, step):
-        gs, _ = self._tune_item()
-        self._tune_index += step
-        self._tune_show()
-
-    def _tune_switch_mode(self):
-        self._tune_mode = (self._tune_mode + 1) % len(self.TUNE_MODES)
-        self._tune_show()
-
-    def _tune_reset(self):
-        from . import game_screen as _gs
-        _gs.tune_reset()
-        self._tune_show("起動時の値へ戻した")
-
-    def _tune_save(self):
-        from . import game_screen as _gs, settings as _settings
-        try:
-            path = _settings.settings_path().parent / "tune.txt"
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(_gs.tune_dump() + "\n")
-            self._tune_show("書き出した: %s" % path)
-        except Exception as exc:  # noqa: BLE001
-            self._tune_show("書き出せなかった: %s" % exc)
-
-    def _tune_show(self, note=""):
-        if getattr(self, "_tune_label", None) is None:
-            return
-        gs, item = self._tune_item()
-        if item is None:
-            return
-        tid, label, kind = item
-        mode = {"size": "上下で大小", "space": "上下で間隔",
-                "line": "上下で太さ", "off": "位置だけ"}.get(
-                    kind, self.TUNE_MODES[self._tune_mode][1])
-        text = ("[%d/%d] %s   %s   矢印=%s\n"
-                "N/B 選ぶ  M 位置↔大きさ  Alt で5px  0 戻す  S 書き出し"
-                % (self._tune_index + 1, len(gs.tune_list()), label,
-                   gs.tune_text(tid), mode))
-        if note:
-            text += "\n" + note
-        self._tune_label.setText(text)
-        self._tune_label.adjustSize()
-        self._tune_label.move(8, 8)
-        self._tune_label.show()
-        self._tune_label.raise_()
-        self._tune_timer.start(self.TUNE_SHOW_MS)
-        # 止めているときは次のコマが来ないので、ここで描き直させる。
-        # これが無いと、押しても数字だけ動いて絵が変わらない。
-        try:
-            self._chart_preview.update()
-        except Exception:  # noqa: BLE001
-            pass
 
     def refit(self):
         """中身の高さが変わったときに窓の固定サイズを取り直す。
@@ -4737,13 +4590,6 @@ class PreviewDock(QDockWidget):
         if ce is not None:
             ce.split_meter_at_selection()
 
-    def _run_chart_tool(self, name):
-        """作譜ペインの右クリックと同じ道具を呼ぶ(無ければ何もしない)。"""
-        ce = getattr(self, "chart_edit", None)
-        cb = getattr(ce, "_tool_cb", None) if ce is not None else None
-        if cb is not None:
-            cb(name)
-
     def _on_panel_selection_region(self, kind, button):
         """ゴーゴー / 小節線の「!」。付けるか外すかをボタンの下で選ぶ。"""
         ce = getattr(self, "chart_edit", None)
@@ -5027,9 +4873,6 @@ class PreviewDock(QDockWidget):
 
     def set_expanded(self, expanded: bool):
         self._content_widget.setVisible(expanded)
-
-    def is_expanded(self) -> bool:
-        return self._content_widget.isVisible()
 
     def expand(self):
         self.set_expanded(True)
@@ -6080,16 +5923,6 @@ class PreviewDock(QDockWidget):
             self._rebuild_editor_play()
         self.chart_preview.show_toast("オート : %s" % ("ON" if self.editor_auto else "OFF"))
 
-    def toggle_hit_sounds(self):
-        """Flips the 打音(hit sounds) button; routed through toggled so the
-        existing _on_hit_sounds_toggled handler updates enabled state and
-        appearance in one place. Used by MainWindow's F1 shortcut."""
-        on = not self.btn_hit_sounds.isChecked()
-        self.btn_hit_sounds.setChecked(on)
-        # F1 は再生中でも窓の外からでも効くので、レーンを見たまま結果が分かるよう
-        # プレビュー上に出す(音のない箇所では切り替わったか分からないため)。
-        self.chart_preview.show_toast(f"打音 : {'ON' if on else 'OFF'}")
-
     def set_metronome_clicks(self, clicks):
         self._editor_metronome_clicks = clicks or []
         self.metronome.set_schedule(self._editor_metronome_clicks,
@@ -6520,12 +6353,6 @@ class PreviewDock(QDockWidget):
         set_waveform_stereo と同じく、保存はメインウィンドウ側の責務。"""
         self._se_text_enabled = bool(enabled)
         self.chart_preview.set_se_text_enabled(self._se_text_enabled)
-
-    def set_waveform_stereo(self, stereo: bool):
-        """settings.json の waveform_stereo を復元するための入口(保存コール
-        バックは呼ばない)。"""
-        self._waveform_stereo = bool(stereo)
-        self.waveform.set_stereo_view(self._waveform_stereo)
 
     def _on_waveform_offset_preview(self, value: float):
         """ドラッグ中の未確定 OFFSET: グリッド表示だけ両方の波形に反映し、

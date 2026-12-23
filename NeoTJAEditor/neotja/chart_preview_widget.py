@@ -15,7 +15,7 @@ _clock = _time.perf_counter
 
 from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import (
-    QBrush, QColor, QFont, QFontMetricsF, QImage, QPainter, QPen, QPixmap, QRadialGradient,
+    QBrush, QColor, QFont, QFontMetricsF, QImage, QPainter, QPen, QPixmap,
     QRegion, QStaticText,
 )
 from PySide6.QtMultimedia import QSoundEffect
@@ -149,14 +149,6 @@ DEFAULT_MAX_FPS = 120
 _PEEPO_LANE_CONTENT_H = 195.0
 # 弧の頂点の、開始点からの上向き変位 (world units)。テーブルから直接求める。
 _HIT_PATH_APEX_RISE = _HIT_PATH_RAW[0][1] - min(y for _x, y in _HIT_PATH_RAW)  # 409
-
-
-def _scaled_hit_path(scale: float):
-    """`_HIT_PATH_RAW` を「開始点からの相対オフセット」に変換し、`scale` を
-    掛けたタプルを返す(PeepoDrumKit も `SampleBezierFCurve(...) -
-    GameNoteHitPath[0].Value` と開始点を引いている)。"""
-    bx, by = _HIT_PATH_RAW[0]
-    return tuple(((x - bx) * scale, (y - by) * scale) for x, y in _HIT_PATH_RAW)
 
 
 def _pil_to_qpixmap(img) -> QPixmap:
@@ -1495,16 +1487,6 @@ class ChartPreviewWidget(QWidget):
         sprites = self._sprites_big if big else self._sprites_small
         return sprites.get(char), big
 
-    def live_tap_count(self, now=None):
-        """連打の数え上げ / 風船・くす玉の残り打数。区間外は None。
-        本家レイアウトではレーンの上に余白が無く、この読み出しを画面側
-        (game_screen.py)が描くので、そこから呼べるように公開する。"""
-        t = self._current_chart_time() if now is None else now
-        st = self._play_state
-        if st is not None:
-            return st.live_span_count(t)
-        return self._live_top_count(t)
-
     def gogo_regions(self):
         """ゴーゴー区間 [(start, end), ...]。画面側の演出用。"""
         return self._gogo_regions
@@ -1916,45 +1898,6 @@ class ChartPreviewWidget(QWidget):
         return self.GOGO_OPEN_MIN + (1.0 - self.GOGO_OPEN_MIN) * u
 
     SE_MIN_CONTRAST = 3.0  # WCAG 2.1 minimum for large/bold text
-
-    @staticmethod
-    def _relative_luminance(c: QColor) -> float:
-        def channel(v):
-            return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
-        return (0.2126 * channel(c.redF()) + 0.7152 * channel(c.greenF())
-                + 0.0722 * channel(c.blueF()))
-
-    @classmethod
-    def _contrast_ratio(cls, a: QColor, b: QColor) -> float:
-        la, lb = cls._relative_luminance(a), cls._relative_luminance(b)
-        hi, lo = (la, lb) if la >= lb else (lb, la)
-        return (hi + 0.05) / (lo + 0.05)
-
-    def _se_color(self, key: str) -> QColor:
-        """打音表記用の色。基本は音符と同じ don/ka 色だが、ライトテーマの
-        `surface`(白)の上では ka (#0dcaf0) のように輝度が高い色がそのままだと
-        読めない(コントラスト比 1.9)。WCAG のコントラスト比で測って足りない
-        場合だけ、背景と反対方向へ段階的に寄せてから使う。テーマ生成番号が
-        進むと _color() 側で _qcolor_cache ごと捨てられるので、ここも同じ
-        タイミングで作り直される(計算はテーマ切替時のみ、毎フレームではない)。
-        """
-        cache_key = ("se", key)
-        # Touch _color first: it is what drops the shared cache on a theme
-        # switch, which must happen before we look for our own entry.
-        base = self._color(key)
-        c = self._qcolor_cache.get(cache_key)
-        if c is None:
-            bg = self._color("surface")
-            bg_is_light = self._relative_luminance(bg) > 0.5
-            c = QColor(base)
-            # 10 steps of 25% is always enough to reach black/white, so this
-            # terminates regardless of palette.
-            for _ in range(10):
-                if self._contrast_ratio(c, bg) >= self.SE_MIN_CONTRAST:
-                    break
-                c = c.darker(125) if bg_is_light else c.lighter(125)
-            self._qcolor_cache[cache_key] = c
-        return c
 
     def _draw_roll_se(self, painter, x0, x1, big, se_y, fy, footer_h):
         """連打の打音表記を区間いっぱいに伸ばして描く。
@@ -2430,10 +2373,6 @@ class ChartPreviewWidget(QWidget):
         except Exception:
             return None
 
-    def _load_skin_judge(self):
-        """skin/Judge.png の1段目(良)。再生モードはこれしか使わない。"""
-        return (self._load_skin_judge_bands() or {}).get("good")
-
     def _load_skin_judge_bands(self):
         """skin/Judge.png の 良 / 可 / 不可 を切り出して返す。
 
@@ -2583,15 +2522,6 @@ class ChartPreviewWidget(QWidget):
         except Exception:
             return {}, {}
         return small, big
-
-    @staticmethod
-    def _blend(a: QColor, b: QColor, t: float) -> QColor:
-        """Linear mix of two colors; t=0 -> a, t=1 -> b."""
-        return QColor(
-            round(a.red() * (1 - t) + b.red() * t),
-            round(a.green() * (1 - t) + b.green() * t),
-            round(a.blue() * (1 - t) + b.blue() * t),
-        )
 
     def _make_note_sprite(self, color_key: str, r: int) -> QPixmap:
         """Render a glossy, 本家-style note once and cache it as a pixmap: a
@@ -3939,15 +3869,6 @@ class ChartPreviewWidget(QWidget):
     #: 分岐の色が変わるときの混ぜ時間(秒)。本家の映像を1コマずつ測った値
     #: (60fps で 11コマ ≒ 0.18秒かけて、前の色から次の色へ移る)。
     BRANCH_FADE_SEC = 0.18
-
-    def _branch_active(self, now):
-        """いま分岐している区間の中か(テストと外からの問い合わせ用)。"""
-        if not self._branch_regions:
-            return False
-        i = bisect.bisect_right(self._branch_starts, now) - 1
-        if i < 0:
-            return False
-        return now < self._branch_regions[i][1]
 
     def _branch_view(self, now):
         """(前の系統, いまの系統, 混ざり具合) を返す。

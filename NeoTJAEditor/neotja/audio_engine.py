@@ -423,8 +423,8 @@ def detect_bpm_offset(mono: np.ndarray, sample_rate: int, bpm_min: float = 60.0,
 def _decode_audio_file_sync(path: str, timeout_ms: int = 20000):
     """Decodes an audio file to a mono float array on the calling thread
     (blocking - callers run this from within a QThread.run(), not the GUI
-    thread), via the same QAudioDecoder pattern used by WaveformDecodeWorker.
-    Shared by BpmOffsetDetectWorker and ChartGenWorker so the decode-with-
+    thread), via the same QAudioDecoder pattern used by SongDecodeWorker.
+    Used by BpmOffsetDetectWorker so the decode-with-
     timeout-and-explicit-release dance only lives in one place. Returns
     (mono: np.ndarray | None, sample_rate: int, error: str | None) - exactly
     one of (mono, error) is set on return."""
@@ -435,7 +435,7 @@ def _decode_audio_file_sync(path: str, timeout_ms: int = 20000):
     chunks = []
     sample_rate = [44100]
     error_holder = []
-    # 片付けたあとに遅れて届く bufferReady を弾く(WaveformDecodeWorker の
+    # 片付けたあとに遅れて届く bufferReady を弾く(SongDecodeWorker の
     # 同じ箇所の説明を参照)。
     alive = [True]
 
@@ -508,7 +508,7 @@ def _decode_audio_file_sync(path: str, timeout_ms: int = 20000):
 class BpmOffsetDetectWorker(QThread):
     """Decodes an audio file and runs detect_bpm_offset() on it in a
     background thread, so analyzing a multi-minute song doesn't freeze the
-    UI. Same QAudioDecoder decode pattern as WaveformDecodeWorker."""
+    UI. Same QAudioDecoder decode pattern as SongDecodeWorker."""
 
     detected = Signal(float, float)  # bpm, offset_seconds
     failed = Signal(str)
@@ -530,121 +530,11 @@ class BpmOffsetDetectWorker(QThread):
         self.detected.emit(bpm, offset)
 
 
-class ChartGenWorker(QThread):
-    """Decodes an audio file and runs the experimental AI chart draft
-    generator (neotja/ai_chart_gen.py) on it in a background thread. Same
-    decode pattern as BpmOffsetDetectWorker (via _decode_audio_file_sync)."""
-
-    generated = Signal(str)  # generated TJA course body text
-    failed = Signal(str)
-
-    def __init__(self, path: str, bpm: float, offset: float, subdivision: int = 16,
-                 density: float = 0.5, measure_num: int = 4, measure_den: int = 4, parent=None):
-        super().__init__(parent)
-        self.path = path
-        self.bpm = bpm
-        self.offset = offset
-        self.subdivision = subdivision
-        self.density = density
-        self.measure_num = measure_num
-        self.measure_den = measure_den
-
-    def run(self):
-        # Imported here, not at module level, since ai_chart_gen imports
-        # _onset_envelope from this module - a top-level import here would
-        # be circular.
-        from neotja.ai_chart_gen import format_tja_body, generate_notes
-
-        mono, sample_rate, error = _decode_audio_file_sync(self.path)
-        if error:
-            self.failed.emit(error)
-            return
-
-        duration = mono.size / sample_rate
-        notes = generate_notes(mono, sample_rate, self.bpm, self.offset,
-                                subdivision=self.subdivision, density=self.density)
-        if not notes:
-            self.failed.emit("ノーツを生成できませんでした(無音または短すぎる可能性があります)。")
-            return
-        body = format_tja_body(notes, self.bpm, subdivision=self.subdivision,
-                                measure_num=self.measure_num, measure_den=self.measure_den,
-                                duration_seconds=duration)
-        self.generated.emit(body)
-
-
-class WaveformDecodeWorker(QThread):
-    """Decodes an audio file to a peak (min, max) envelope in a background
-    thread so a multi-minute song doesn't freeze the UI while loading."""
-
-    decoded = Signal(list, float)  # peaks, duration_seconds
-    failed = Signal(str)
-
-    def __init__(self, path: str, target_columns: int = 2000, parent=None):
-        super().__init__(parent)
-        self.path = path
-        self.target_columns = target_columns
-
-    def run(self):
-        # SongDecodeWorker と同じ理由で、まず ffmpeg 直叩きを試す。
-        # こちらはモノラルのピーク列しか要らないので、ステレオで受けてから
-        # 平均する。1〜2ch(実質すべての曲)では _to_float_mono と同じ畳み方に
-        # なる。3ch 以上のときだけ「全ch平均」ではなく「先頭2chの平均」に
-        # なるが、これは波形表示の包絡線にしか使わない値で、しかもこの経路は
-        # レガシー(Qt)バックエンド専用なので実害はない。
-        fast = decode_stereo_ffmpeg(self.path)
-        if fast is not None:
-            stereo, sr = fast
-            mono = stereo.mean(axis=1)
-            self.decoded.emit(downsample_peaks(mono, self.target_columns),
-                              mono.size / float(sr))
-            return
-
-        loop = QEventLoop()
-        decoder = QAudioDecoder()
-        decoder.setSource(QUrl.fromLocalFile(self.path))
-
-        chunks = []
-        sample_rate = [44100]
-        error_holder = []
-
-        def on_buffer_ready():
-            buf = decoder.read()
-            fmt = buf.format()
-            sample_rate[0] = fmt.sampleRate() or sample_rate[0]
-            raw = bytes(buf.constData())
-            chunks.append(_to_float_mono(raw, fmt))
-
-        def on_finished():
-            loop.quit()
-
-        def on_error(_err):
-            error_holder.append(decoder.errorString())
-            loop.quit()
-
-        decoder.bufferReady.connect(on_buffer_ready)
-        decoder.finished.connect(on_finished)
-        decoder.error.connect(on_error)
-        decoder.start()
-        loop.exec()
-
-        if error_holder:
-            self.failed.emit(error_holder[0])
-            return
-        if not chunks:
-            self.failed.emit("音声データを読み取れませんでした。")
-            return
-
-        mono = np.concatenate(chunks)
-        duration = mono.size / float(sample_rate[0])
-        peaks = downsample_peaks(mono, self.target_columns)
-        self.decoded.emit(peaks, duration)
-
-
 class SongDecodeWorker(QThread):
     """Decodes an audio file ONCE into stereo float32 PCM (for the software
     mixer) plus a mono peak envelope + duration (for the waveform widget), so
     the mixer path never adds a second full decode of the song. Same
-    QAudioDecoder pattern as WaveformDecodeWorker; the legacy (Qt) backend
+    QAudioDecoder pattern as _decode_audio_file_sync; the legacy (Qt) backend
     simply ignores the PCM and uses only the peaks/duration.
 
     波形のミップチェイン(WaveformMips)もここで作る: デコード直後の PCM から
@@ -914,36 +804,6 @@ def ensure_click_wav() -> str:
             t = i / sample_rate
             envelope = math.exp(-t * 200.0)
             sample = int(32767 * 0.8 * envelope * math.sin(2 * math.pi * freq * t))
-            frames += struct.pack("<h", sample)
-        f.writeframes(bytes(frames))
-    return path
-
-
-def _synth_wav(filename: str, duration: float, freq: float, decay: float, amplitude: float,
-                noise_mix: float = 0.0) -> str:
-    """Shared synthesis helper behind ensure_click_wav/ensure_don_wav/ensure_ka_wav:
-    a decaying sine (optionally blended with white noise for a more percussive,
-    less pure-tone attack) rendered to a temp WAV via stdlib only."""
-    path = os.path.join(tempfile.gettempdir(), filename)
-    if os.path.exists(path):
-        return path
-
-    sample_rate = 44100
-    n = int(sample_rate * duration)
-
-    with wave.open(path, "w") as f:
-        f.setnchannels(1)
-        f.setsampwidth(2)
-        f.setframerate(sample_rate)
-        frames = bytearray()
-        for i in range(n):
-            t = i / sample_rate
-            envelope = math.exp(-t * decay)
-            tone = math.sin(2 * math.pi * freq * t)
-            noise = random.uniform(-1.0, 1.0)
-            wave_val = tone * (1.0 - noise_mix) + noise * noise_mix
-            sample = int(32767 * amplitude * envelope * wave_val)
-            sample = max(-32768, min(32767, sample))
             frames += struct.pack("<h", sample)
         f.writeframes(bytes(frames))
     return path

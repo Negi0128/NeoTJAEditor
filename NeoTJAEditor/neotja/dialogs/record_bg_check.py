@@ -18,10 +18,7 @@ import tempfile
 import threading
 
 from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
-from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QLabel, QVBoxLayout,
-)
+from PySide6.QtGui import QColor, QImage, QPainter
 
 from neotja import recorder
 
@@ -435,40 +432,3 @@ def _compose_plain_frame(widget, bg, song_sec, w, h):
     _draw_art(p, bg, w, h, float(song_sec), src=(sw, sh))
     p.end()
     return base
-
-
-class BackgroundCheckDialog(QDialog):
-    """重ねた1コマを出すだけの窓。"""
-
-    MAX_W = 960
-
-    def __init__(self, parent, image, song_sec, bg):
-        super().__init__(parent)
-        self.setWindowTitle("背景の位置を確認")
-        lay = QVBoxLayout(self)
-        pm = QPixmap.fromImage(image)
-        if pm.width() > self.MAX_W:
-            pm = pm.scaledToWidth(self.MAX_W, Qt.SmoothTransformation)
-        view = QLabel()
-        view.setPixmap(pm)
-        lay.addWidget(view)
-        lay.addWidget(QLabel(
-            "音源 %.3f 秒 ＝ 背景の %.3f 秒（開始位置 %.3f 秒）"
-            % (song_sec, bg.offset + song_sec, bg.offset)))
-        box = QDialogButtonBox(QDialogButtonBox.Close)
-        box.rejected.connect(self.reject)
-        lay.addWidget(box)
-
-
-def show_background_check(parent, widget, bg, song_sec):
-    """確認の窓を出す。作れなければ知らせるだけ。"""
-    from PySide6.QtWidgets import QMessageBox
-    img = compose_check_frame(widget, bg, song_sec)
-    if img is None:
-        QMessageBox.warning(parent, "背景の位置を確認",
-                            "背景のコマを取り出せませんでした。\n"
-                            "ファイルの形式を確かめてください。")
-        return None
-    dlg = BackgroundCheckDialog(parent, img, float(song_sec), bg)
-    dlg.exec()
-    return dlg

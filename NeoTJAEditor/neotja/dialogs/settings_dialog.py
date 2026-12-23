@@ -5,10 +5,10 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QObject, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import (
-    QAbstractButton, QAbstractSpinBox, QCheckBox, QComboBox, QDialog, QDoubleSpinBox,
-    QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSpinBox,
-    QStackedWidget, QVBoxLayout, QWidget,
+    QAbstractButton, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog,
+    QFormLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+    QListWidget, QListWidgetItem, QMessageBox, QPushButton, QScrollArea,
+    QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from neotja import nameplate_profiles as np_mod
@@ -191,7 +191,7 @@ class SettingsDialog(QDialog):
         "preview_max_fps",
         "nameplate_name", "nameplate_title", "nameplate_title_type",
         "nameplate_title_image", "nameplate_dan", "nameplate_dan_type",
-        "nameplate_dan_text_color", "show_tuner", "arrange_ref",
+        "nameplate_dan_text_color", "arrange_ref",
         "nameplate_title_dx", "nameplate_title_dy", "nameplate_title_size",
         "nameplate_name_dx", "nameplate_name_dy", "nameplate_name_size",
         "nameplate_dan_dx", "nameplate_dan_dy", "nameplate_dan_size",
@@ -249,8 +249,7 @@ class SettingsDialog(QDialog):
                 ("音声", self._build_audio_tab),
                 ("表示", self._build_display_tab),
                 ("ネームプレート", self._build_nameplate_tab),
-                # 「開発者用」と「実験的機能」は1枚にまとめてある(中身が近い)。
-                ("開発・実験的機能", self._build_dev_experimental_tab)):
+                ("実験的機能", self._build_experimental_tab)):
             self._add_page(name, build())
         # エディタは枠が多く1画面に収まらないので、後半を「書き出し・素材」へ。
         self._split_page("エディタ", "書き出し・素材",
@@ -1373,47 +1372,6 @@ class SettingsDialog(QDialog):
                 self.np_name_dx, self.np_name_dy, self.np_name_size,
                 self.np_dan_dx, self.np_dan_dy, self.np_dan_size)
 
-    def _build_dev_experimental_tab(self):
-        """実験的機能と開発者用を1枚に積む。
-
-        中身はこれまでの2枚そのまま。先に実験的機能(使う人が触るのはこちら)、
-        あとに開発者用を置く。"""
-        w, outer = self._tab_body()
-        for build in (self._build_experimental_tab, self._build_developer_tab):
-            inner = build()
-            lay = inner.layout()
-            if lay is not None:
-                lay.setContentsMargins(0, 0, 0, 0)
-            outer.addWidget(inner)
-        outer.addStretch()
-        return w
-
-    def _build_developer_tab(self):
-        """作る側だけが使う道具。遊ぶ人には要らないものを分けてある。"""
-        w, outer = self._tab_body()
-        cfg = self.main_window.config_data
-        d = settings_mod.default_settings()
-
-        form = self._group(outer, "位置合わせ")
-        self.np_tuner_check = QCheckBox("位置合わせのキーを有効にする")
-        self.np_tuner_check.setChecked(
-            bool(cfg.get("show_tuner", d["show_tuner"])))
-        form.addRow(self.np_tuner_check)
-        form.addRow(self._hint(
-            "再生ウィンドウで Ctrl+Shift+矢印 などを使い、ネームプレートや"
-            "虹の部品を 1px ずつ動かせるようになります。"))
-        form.addRow(self._hint(
-            "Ctrl+Shift+N / B で対象を選ぶ、Ctrl+Shift+M で「位置 ↔ 大きさ」を"
-            "切り替える、Alt を足すと 5px、Ctrl+Shift+0 で全部を起動時の値へ"
-            "戻す、Ctrl+Shift+S で今の値を tune.txt へ書き出す。"))
-        form.addRow(self._hint(
-            "動かした値は設定には保存されません。書き出した tune.txt の中身を"
-            "ソースの定数へ書き写して固定する使い方です。"
-            "※反映にはアプリの再起動が必要です。"))
-
-        outer.addStretch()
-        return w
-
     def _build_display_tab(self):
         """譜面プレビューの描き方。どれも反映にアプリの再起動が要る
         (描画の面はアプリを作るときに1回だけ決まるため)。"""
@@ -1626,7 +1584,6 @@ class SettingsDialog(QDialog):
         self._np_save_profile()
         cfg["nameplate_profiles"] = copy.deepcopy(self._np_profiles)
         cfg["nameplate_profile_index"] = max(0, self.np_profile_combo.currentIndex())
-        cfg["show_tuner"] = self.np_tuner_check.isChecked()
         cfg["arrange_ref"] = self.arrange_ref_check.isChecked()
         # 画面へ映すのは呼び出し元(PreviewDock.refresh_nameplate)がやる。
         self.accept()

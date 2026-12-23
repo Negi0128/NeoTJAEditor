@@ -5,7 +5,6 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 
-from neotja.easing import curve_value
 from neotja.measure_math import parse_measure_lines
 
 CURVES = ("直線 (Linear)", "徐々に加速 (Ease-In)", "徐々に減速 (Ease-Out)", "S字 (Ease-In-Out)")
@@ -726,29 +725,3 @@ class HighSpeedDialog(QDialog):
         if t and not t.startswith("エラー:"):
             self.apply_cb(t)
             self.accept()
-
-    def _apply_interval_highspeed(self, raw_text, interval, s, e, curve, p):
-        if "," not in raw_text:
-            raise ValueError("小節の終端（カンマ）が含まれていません。1小節以上を選択してください。")
-        measures = raw_text.split(",")
-        out = []
-        for i, m_str in enumerate(measures):
-            if i == len(measures) - 1 and not m_str.strip():
-                continue
-            notes = "".join(c for c in m_str if c in "0123456789")
-            length = len(notes)
-            if length == 0:
-                out.append(m_str + ",")
-                continue
-            chunk_size = max(1, length // interval)
-            chunks = [notes[j:j + chunk_size] for j in range(0, length, chunk_size)]
-            n = len(chunks)
-            m_out = []
-            for j, chunk in enumerate(chunks):
-                t = j / (n - 1) if n > 1 else 0.0
-                y = curve_value(t, curve)
-                val = f"{s + (e - s) * y:.{p}f}"
-                m_out.append(f"#SCROLL {val}")
-                m_out.append(chunk)
-            out.append("\n".join(m_out) + ",")
-        return "\n".join(out)

@@ -14,7 +14,7 @@
 
 import bisect
 
-from neotja.constants import KIND_DON, KIND_KA
+from neotja.constants import KIND_DON
 from neotja.gauge import GaugeModel
 from neotja.score import ROLL_HIT_SCORE, compute_scoring
 
@@ -364,10 +364,6 @@ class PlayState:
         """音符 i を叩いた譜面時刻。叩いていなければ None(見送りの不可を含む)。"""
         return self._hit_at[i] if 0 <= i < self.note_count else None
 
-    def span_hits(self, j):
-        """区間 j をいま何回叩いたか。"""
-        return self._spans[j].hits if 0 <= j < len(self._spans) else 0
-
     #: 開始時刻を突き合わせるときの許容。譜面データは同じ計算から来るので
     #: 本来ぴたり一致するが、浮動小数の往復で末尾がずれても拾えるようにする。
     SPAN_MATCH_SEC = 1e-6
@@ -390,19 +386,6 @@ class PlayState:
         if abs(self._span_starts[i] - start) > self.SPAN_MATCH_SEC:
             return None
         return self._spans[i]
-
-    def live_span_count(self, now):
-        """now が区間の中なら、叩いた数(連打)/残り(風船)。外なら None。
-
-        風船は叩ききった時点で消える(残り 0 を出したままにしない)。"""
-        sp = self.span_at(now)
-        if sp is None:
-            return None
-        if sp.need <= 0:
-            return sp.hits
-        if sp.pop_t is not None:
-            return None
-        return sp.need - sp.hits
 
     def recent_presses(self, now, window):
         """window 秒以内の入力 [(経過秒, 種類, 側), ...]、新しい順。太鼓の光用。"""

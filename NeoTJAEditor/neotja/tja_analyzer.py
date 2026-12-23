@@ -1,4 +1,4 @@
-from neotja.measure_value import MEASURE_PATTERN, fmt_meter, parse_meter
+from neotja.measure_value import MEASURE_PATTERN, parse_meter
 import bisect
 import re
 from decimal import Decimal
@@ -581,52 +581,6 @@ class TJACourseAnalyzer:
                     return True
                 start = None
         return False
-
-    def measure_at_cursor(self, content: str, line_no: int):
-        """カーソル行が属する小節の1始まり番号を返す。#START..#END の外なら
-        None。ステータスバーの位置表示用なので、タイミング計算はせずカンマ数
-        だけ数える(その行より前のカンマ数 + 1 = その行が入る小節)。"""
-        lines = content.split('\n')
-        bounds = []
-        start = None
-        for idx, raw in enumerate(lines, start=1):
-            s = raw.split("//")[0].strip()
-            if s.startswith("#START"):
-                start = idx
-            elif s.startswith("#END") and start is not None:
-                bounds.append((start, idx))
-                start = None
-        target = next(((a, b) for a, b in bounds if a <= line_no <= b), None)
-        if target is None:
-            return None
-        a, b = target
-        measure = 1
-        # 譜面分岐は「同じ小節の別案」なので、3系統ぶん数えてはいけない。
-        # #BRANCHSTART で頭を控え、系統が変わるたびそこへ戻し、分岐が閉じたら
-        # いちばん進んだところから続ける(プレビューは選んだ系統だけを数える
-        # ので、こうしないと分岐のある譜面で小節番号が何十もずれる)。
-        br_base = br_max = None
-        for idx in range(a + 1, b):
-            if idx >= line_no:
-                break
-            code = lines[idx - 1].split("//")[0]
-            s = code.strip()
-            if s.startswith("#"):
-                head = s.split()[0].split(",")[0]
-                if head == "#BRANCHSTART":
-                    if br_base is not None:      # #BRANCHEND を書かない譜面向け
-                        measure = max(br_max, measure)
-                    br_base = br_max = measure
-                elif head in ("#N", "#E", "#M") and br_base is not None:
-                    br_max = max(br_max, measure)
-                    measure = br_base
-                elif head == "#BRANCHEND" and br_base is not None:
-                    measure = max(br_max, measure)
-                    br_base = br_max = None
-                # 命令行のカンマは小節の区切りではない(`#BRANCHSTART r,-2,-1`)。
-                continue
-            measure += code.count(",")
-        return measure
 
     def time_at_cursor(self, content: str, line_no: int):
         """Returns the chart-time (seconds, float) at the start of the measure
