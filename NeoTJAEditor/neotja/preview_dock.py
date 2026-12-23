@@ -85,6 +85,7 @@ from neotja.chart_preview_widget import (
     snap_speed_index,
 )
 from neotja.tja_analyzer import balloon_pop_spans, balloon_speed_of
+from neotja import playback_gc
 from neotja import theme
 
 # 再生画面(ゲーム窓)は情報バー・波形も含めてアプリのテーマに
@@ -5679,6 +5680,7 @@ class PreviewDock(QDockWidget):
             pass
 
     def _on_playing_changed(self, playing):
+        playback_gc.set_playing(self, playing)
         if playing and not self.editor_auto:
             # 叩いた所より前から流し直したら、叩いた記録は初めから。
             st = self.chart_preview.play_state()

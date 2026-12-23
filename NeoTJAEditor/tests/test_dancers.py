@@ -1,6 +1,7 @@
 """下背景の踊り子: 3体入りの絵の切り分けと、立ち位置への合わせ方。"""
 import os
 import tempfile
+import time
 import types
 import unittest
 
@@ -50,6 +51,26 @@ class DancerCelTest(unittest.TestCase):
             s = _screen(d)
             self.assertIsNone(s._dancer_cel(2, "In", 5, 0))
             self.assertIn((2, "In", 5, 0), s._dancer)
+
+    def test_preload_fills_every_frame_without_drawing(self):
+        with tempfile.TemporaryDirectory() as d:
+            _png(os.path.join(d, "1", "Normal", "0.png"), 667, 307,
+                 [(120, 100, 170, 307), (330, 90, 380, 307), (540, 120, 590, 307)])
+            cache = {"base": d}
+            gs_mod._GameScreenBase._preload_dancer(None, cache)
+            want = sum(len(xs) * (gs_mod.DANCER_IN_FRAMES if mode == "In"
+                                  else gs_mod.DANCER_FRAMES)
+                       for (_s, mode), (xs, _f) in gs_mod.DANCER_ANCHOR.items())
+            end = time.monotonic() + 10
+            while len(cache) - 1 < want and time.monotonic() < end:
+                app.processEvents()
+                time.sleep(0.002)
+            self.assertEqual(len(cache) - 1, want)
+            for part in range(3):
+                pm, dx, dy = cache[(1, "Normal", 0, part)]
+                one, ox, oy = _screen(d)._dancer_cel(1, "Normal", 0, part)
+                self.assertEqual((dx, dy), (ox, oy))
+                self.assertEqual(pm.toImage(), one.toImage())
 
     def test_every_slot_has_anchor(self):
         for dset, part in gs_mod.DANCER_SLOT_SETS:

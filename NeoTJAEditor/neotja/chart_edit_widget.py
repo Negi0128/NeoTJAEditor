@@ -5420,7 +5420,10 @@ class ChartEditWaveform(WaveformWidget):
             if m not in grid_measures:
                 continue
             span = m_end - m_start
-            if span <= 0:
+            # 1小節が 4px に満たなければ、下の間引きで必ず捨てる(mg は1以上)。
+            # 分数の計算をする前に捨てる — 詰まった譜面(幸福な死を)では何千
+            # 小節ぶんを計算してから捨てていて、帯を焼くたびに 20ms 以上止まった。
+            if span <= 0 or span * self._xs_val < 4:
                 continue
             # 線が潰れるほど細かいときは引かない(見づらいだけなので)。
             # 1秒あたりの px は _xs_val を使う(帯へ焼くときは t1-t0 が

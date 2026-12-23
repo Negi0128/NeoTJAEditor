@@ -24,7 +24,7 @@ import math
 import os
 import time as _time
 
-from PySide6.QtCore import Qt, QEvent, QPointF, QRect, QRectF, QSize, QTimer
+from PySide6.QtCore import Qt, QEvent, QPointF, QRect, QRectF, QSize, QThread, QTimer
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontDatabase, QFontMetricsF,
                            QImage, QLinearGradient, QPainter, QPainterPath,
                            QPen, QPixmap, QTransform)
@@ -1689,6 +1689,32 @@ def nameplate_preview(cfg, scale=2.0, renderer=None):
     return out
 
 
+class _DancerPreload(QThread):
+    """踊り子の全コマを裏で読んで切り分ける。中身は cels に置く。"""
+
+    def __init__(self, base):
+        super().__init__()
+        self._base = base
+        self._cancel = False
+        self.cels = []
+
+    def cancel(self):
+        self._cancel = True
+
+    def run(self):
+        out = []
+        for (dset, mode), (xs, _feet) in DANCER_ANCHOR.items():
+            for frame in range(DANCER_IN_FRAMES if mode == "In" else DANCER_FRAMES):
+                if self._cancel:
+                    return
+                img = _GameScreenBase._dancer_image(self._base, dset, mode, frame)
+                for part in range(len(xs)):
+                    cut = None if img is None else _GameScreenBase._dancer_cut(
+                        img, dset, mode, frame, part)
+                    out.append(((dset, mode, frame, part), cut))
+        self.cels = out
+
+
 class _GameScreenBase:
     """1280x720(または上半分だけの 1280x360)の画面を組み立てる。
 
@@ -2657,14 +2683,39 @@ class _GameScreenBase:
     def _load_dancer(self):
         """踊り子の絵の置き場(skin/2_Dancer)。無ければ None(踊り子は出さない)。
 
-        141枚あるので一度には読まない。使うコマを最初に描くとき _dancer_cel で
-        読んで刈り込み、覚えておく。"""
+        絵は裏で先に読んでおく(_preload_dancer)。"""
         if not SHOW_DANCERS:
             return None
         base = os.path.join(str(settings_mod.skin_dir()), "2_Dancer")
         if not os.path.isfile(os.path.join(base, "1", "Normal", "0.png")):
             return None
-        return {"base": base}
+        cache = {"base": base}
+        self._preload_dancer(cache)
+        return cache
+
+    def _preload_dancer(self, cache):
+        """踊り子の絵を裏で全部読んでおく。
+
+        初めて出るコマをその場で読むと、1枚 25〜30ms ずつ再生が止まった
+        (組 1 は大きな絵で、3体に切って刈り込むため)。間に合わなかったコマは
+        今までどおり _dancer_cel がその場で読む。"""
+        w = _DancerPreload(cache["base"])
+        chara_mod._RUNNING.add(w)
+
+        def absorb():
+            end = _time.perf_counter() + chara_mod.CharaSprites.ABSORB_SLICE_SEC
+            while w.cels:
+                key, cel = w.cels.pop()
+                if cache.get(key) is None:
+                    cache[key] = (None if cel is None else
+                                  (QPixmap.fromImage(cel[0]), cel[1], cel[2]))
+                if _time.perf_counter() >= end:
+                    break
+            if w.cels:
+                QTimer.singleShot(0, absorb)
+        w.finished.connect(absorb)
+        w.finished.connect(lambda: chara_mod._forget(w))
+        w.start()
 
     def _load_mob(self):
         """入魂の観客の層を切り出す。素材が無ければ None(出さない)。"""
@@ -2745,35 +2796,48 @@ class _GameScreenBase:
         if key in cache:
             return cache[key]
         cache[key] = None
-        path = os.path.join(cache["base"], str(dset), mode, "%d.png" % frame)
-        pm = QPixmap(path) if os.path.isfile(path) else QPixmap()
-        if pm.isNull():
+        img = _GameScreenBase._dancer_image(cache["base"], dset, mode, frame)
+        cut = None if img is None else _GameScreenBase._dancer_cut(img, dset, mode, frame, part)
+        if cut is None:
             return None
+        cache[key] = cel = (QPixmap.fromImage(cut[0]), cut[1], cut[2])
+        return cel
+
+    @staticmethod
+    def _dancer_image(base, dset, mode, frame):
+        path = os.path.join(base, str(dset), mode, "%d.png" % frame)
+        img = QImage(path) if os.path.isfile(path) else QImage()
+        return None if img.isNull() else img
+
+    @staticmethod
+    def _dancer_cut(img, dset, mode, frame, part):
+        """1枚から part 番目の1体を切り出す。(QImage, x, y) か None。
+        QImage だけで済ませる(裏のスレッドからも呼ぶため)。"""
         xs, feet = DANCER_ANCHOR[(dset, mode)]
         ax, ay = xs[part], feet[part]
-        left, right = 0, pm.width()
+        left, right = 0, img.width()
         if dset == 1:
             if mode == "In":
-                cuts = (0,) + DANCER_SET1_SPLIT_IN + (pm.width(),)
+                cuts = (0,) + DANCER_SET1_SPLIT_IN + (img.width(),)
             else:
                 cuts = (0, DANCER_SET1_SPLIT_NORMAL[frame % DANCER_FRAMES],
-                        DANCER_SET1_SPLIT_NORMAL_2, pm.width())
+                        DANCER_SET1_SPLIT_NORMAL_2, img.width())
             left, right = cuts[part], cuts[part + 1]
-            pm = pm.copy(QRect(left, 0, right - left, pm.height()))
-        box = self._opaque_box(pm)
+            img = img.copy(QRect(left, 0, right - left, img.height()))
+        box = _GameScreenBase._opaque_box(img)
         if box is None:
             return None
         x0, y0, x1, y1 = box
-        pm = pm.copy(QRect(x0, y0, x1 - x0 + 1, y1 - y0 + 1))
-        cache[key] = cel = (pm, left + x0 - ax, y0 - ay)
-        return cel
+        return (img.copy(QRect(x0, y0, x1 - x0 + 1, y1 - y0 + 1)),
+                left + x0 - ax, y0 - ay)
 
     @staticmethod
     def _opaque_box(pm):
         """絵の中で不透明な画素が入っている矩形 (x0, y0, x1, y1)。測れなければ None。"""
         try:
             import numpy as np
-            img = pm.toImage().convertToFormat(QImage.Format_RGBA8888)
+            img = pm if isinstance(pm, QImage) else pm.toImage()
+            img = img.convertToFormat(QImage.Format_RGBA8888)
             w, h = img.width(), img.height()
             a = np.frombuffer(memoryview(img.constBits()), dtype=np.uint8)
             a = a.reshape(h, img.bytesPerLine() // 4, 4)[:, :w, 3] > 0
