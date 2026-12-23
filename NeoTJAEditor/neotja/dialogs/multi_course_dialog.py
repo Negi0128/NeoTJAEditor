@@ -33,7 +33,6 @@ class MultiCourseDialog(QDialog):
             text += c.get("suffix") or ""
             box = QCheckBox(text)
             box.setChecked(c["key"] in pre)
-            box.toggled.connect(self._refresh)
             v.addWidget(box)
             self._boxes.append((c["key"], box))
         # 何も指定が無ければ、譜面にあるコースを全部入れておく(上限まで)。
@@ -49,6 +48,10 @@ class MultiCourseDialog(QDialog):
         self._buttons.accepted.connect(self.accept)
         self._buttons.rejected.connect(self.reject)
         v.addWidget(self._buttons)
+        # つなぐのは部品が全部そろってから。先につなぐと、上の既定のチェックで
+        # _refresh が呼ばれ、まだ無い _buttons を触って落ちる。
+        for _k, b in self._boxes:
+            b.toggled.connect(self._refresh)
         self._refresh()
 
     def _refresh(self, *_a):
