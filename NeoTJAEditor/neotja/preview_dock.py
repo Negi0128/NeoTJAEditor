@@ -3986,7 +3986,8 @@ class PreviewDock(QDockWidget):
         再生中は自分のタイマーでは書かない。_on_position_changed が時刻や
         シークバーと**同じ回に**呼ぶ(from_play)。別の間合いで書くと、それだけ
         で1回ぶん窓ぜんたいの合成が増える(RASTER_UI_PLAY_SEC を参照)。"""
-        if not from_play and self.audio.is_playing():
+        playing = self.audio.is_playing()
+        if not from_play and playing:
             return
         now = _time.perf_counter()
         src, frames = self._fps_source()
@@ -3999,7 +4000,9 @@ class PreviewDock(QDockWidget):
         fps = (frames - prev_f) / dt
         # 止まっているときは 0 ではなく「-」。0fps と書くと不具合に見えるが、
         # 実際は描く必要が無いだけなので。
-        text = "-- fps" if fps < 0.5 else "%.0f fps" % fps
+        # 止めているあいだは塗り直しを間引いている(GameScreen._tick_hud)ので、
+        # 数えた値を出すと重いように見えてしまう。
+        text = "-- fps" if fps < 0.5 or not playing else "%.0f fps" % fps
         # 同じ数字なら触らない(QLabel は同じ文字でも書けば塗り直しの合図を出す
         # ことがある。塗り直しは窓ぜんたいの合成になる)。
         if text != self.fps_label.text():
@@ -5510,6 +5513,7 @@ class PreviewDock(QDockWidget):
         # 追従表示の view_start が曲頭にクランプされて位置が動かなくなる。
         lead = self._pcm_lead_sec if chart else 0.0
         tail = 0.0
+        song_pcm = None
         if chart:
             # 後ろの余韻は音源の長さが分かったここで決める。
             if pcm is not None and sr:
@@ -5520,6 +5524,13 @@ class PreviewDock(QDockWidget):
             self._pcm_tail_sec = tail
             self._tail_sec = tail
         if chart:
+            # 鳴らすほう(無音を足した1本)を先に作り、DAW の元はその中を指す
+            # だけにする。別々に持つと曲データが二重になる(4分で約85MB)。
+            if self._mixer_active and pcm is not None and sr:
+                song_pcm = self._with_lead(pcm, sr, path)
+                if song_pcm is not pcm:
+                    at = max(0, int(round(float(lead) * float(sr))))
+                    pcm = song_pcm[at:at + len(pcm)]
             # DAW が切り貼りする元(読み込んだときの PCM。助走は付いていない)。
             self._daw_pcm = pcm
             self._daw_sr = int(sr or 0)
@@ -5548,7 +5559,9 @@ class PreviewDock(QDockWidget):
                 # 位置を保ったまま全体へ差し替える。
                 self.audio.set_song_pcm(pcm, sr, keep_position=True)
             else:
-                self.audio.set_song_pcm(self._with_lead(pcm, sr, path, audition=not chart), sr)
+                self.audio.set_song_pcm(
+                    song_pcm if song_pcm is not None
+                    else self._with_lead(pcm, sr, path, audition=not chart), sr)
             self._mixer_holds = ("chart" if chart else "audition", path)
             # 開いた直後はシークバーの一番左(助走の頭)に置く(利用者の指定
             # 2026-12-04)。以前は音源の頭(= 1小節目の直前)へ置き直していた。

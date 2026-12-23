@@ -2007,7 +2007,7 @@ class _GameScreenBase:
         # 20ms 以上の間隔を粗く扱うので、preview_max_fps を 30(=33ms)に
         # 落としたとき、このタイマーだけ 21回/秒しか発火しない。
         self._hud_timer.setTimerType(Qt.PreciseTimer)
-        self._hud_timer.setInterval(max(1, chart_preview._timer.interval()))
+        self._hud_timer.setInterval(self.IDLE_MS)
         self._hud_timer.timeout.connect(self._tick_hud)
         # 動かすのは表示されているあいだだけ。録画用の画面はずっと非表示の
         # まま render() されるだけなので、そこでタイマーを回す意味がない。
@@ -2153,6 +2153,23 @@ class _GameScreenBase:
         except Exception:  # noqa: BLE001
             return None
 
+    #: 止めているあいだの塗り直しの間隔(ミリ秒)。動きがあってから LIVELY_SEC の
+    #: あいだは LIVELY_MS、そのあとは IDLE_MS。
+    LIVELY_MS = 16
+    IDLE_MS = 100
+    LIVELY_SEC = 1.5
+    _lively_until = 0.0
+    _hud_timer = None
+
+    def update(self, *args):
+        """塗り直しの頼み。頼まれた = 何かが変わったので、しばらくは
+        _tick_hud も細かく回す(消えていく表示などを滑らかに見せるため)。"""
+        self._lively_until = _time.monotonic() + self.LIVELY_SEC
+        t = self._hud_timer
+        if t is not None and t.interval() != self.LIVELY_MS:
+            t.setInterval(self.LIVELY_MS)
+        super().update(*args)
+
     def _tick_hud(self):
         """レーンのタイマーが止まっているあいだ、画面を塗り直し続ける。
 
@@ -2164,17 +2181,15 @@ class _GameScreenBase:
         いて、止めると譜面時刻ごと凍るため。実測でも停止中の2枚に差は
         出ない。ここを残してあるのは、シークやトーストなど「止まっていても
         起きること」の受け皿としてで、コマ数を稼ぐためではない。
+
+        以前は再生中と同じ間隔(上限を上げていると 1ms)で回していて、譜面を
+        書いているだけでも CPU を1コア使い切っていた(2026-12-23 に実測、
+        毎秒480回)。動きがなければ IDLE_MS まで落とす。
         """
         if not self.isVisible():
             return
         cp_timer = getattr(self.chart_preview, "_timer", None)
         if cp_timer is not None:
-            # 上限(preview_max_fps)はレーン側が決める。写しが古くならないよう
-            # 毎回合わせておく — 実行中に設定を変えたとき、こちらだけ前の
-            # 間隔で回り続けるのを防ぐ。
-            iv = cp_timer.interval()
-            if iv > 0 and self._hud_timer.interval() != iv:
-                self._hud_timer.setInterval(iv)
             # **レーンが回っているあいだは何もしない。** あちらの
             # _request_repaint() が同じ update() を出すので、ここでも出すと
             # 1コマに2回頼むことになる。2本のタイマーは位相がずれていて Qt が
@@ -2185,7 +2200,11 @@ class _GameScreenBase:
             # なった時点で重複している。
             if cp_timer.isActive():
                 return
-        self.update()
+        ms = (self.LIVELY_MS if _time.monotonic() < self._lively_until
+              else self.IDLE_MS)
+        if self._hud_timer.interval() != ms:
+            self._hud_timer.setInterval(ms)
+        super().update()
 
     # ------------------------------------------------------------------
     def _ensure_skin(self):
@@ -2309,10 +2328,11 @@ class _GameScreenBase:
         dx, dy = CHARA_BALLOON_OFF
         mx, my = CHARA_BALLOON_MOUTH
         w, h = pm.width() * k, pm.height() * k
+        cx, cy = anim.sprites.origin(state, idx)      # 切ってある透明のふち
         # 口(mx, my)を動かさずに縮める。画布の点 u は左上 + k*u へ移るので、
         # 左上を (1-k)*口 だけずらせば、口だけがその場に残る。
-        x = CHARA_POS[0] + bx - ox + (1.0 - k) * mx + dx
-        y = CHARA_POS[1] + by - oy + (1.0 - k) * my + dy
+        x = CHARA_POS[0] + bx - ox + (1.0 - k) * mx + dx + cx * k
+        y = CHARA_POS[1] + by - oy + (1.0 - k) * my + dy + cy * k
         p.drawPixmap(QRectF(x, y, w, h), pm, QRectF(0, 0, pm.width(), pm.height()))
 
     def draw_combo_front(self, p, ox=0, oy=0):
@@ -2461,10 +2481,11 @@ class _GameScreenBase:
         # ふだん/ゴーゴーは絵の中身で合わせる。状態ごとに画布もキャラの
         # 立ち位置も違うので、画布の左上を固定すると切り替わった瞬間に飛ぶ。
         box = anim.sprites.content_box(state)
+        cx, cy = anim.sprites.origin(state, idx)      # 切ってある透明のふち
         if box is None:
-            p.drawPixmap(CHARA_POS[0], CHARA_POS[1], pm)
+            p.drawPixmap(CHARA_POS[0] + cx, CHARA_POS[1] + cy, pm)
             return
-        p.drawPixmap(CHARA_ANCHOR[0] - box[0], CHARA_ANCHOR[1] - box[3], pm)
+        p.drawPixmap(CHARA_ANCHOR[0] - box[0] + cx, CHARA_ANCHOR[1] - box[3] + cy, pm)
 
 
 

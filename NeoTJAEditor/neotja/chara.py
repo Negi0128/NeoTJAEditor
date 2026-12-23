@@ -60,7 +60,7 @@ STATES = (STATE_NORMAL, STATE_GOGO, STATE_GOGO_START,
 TIME_BASED_STATES = (STATE_BALLOON, STATE_BALLOON_BROKE)
 
 
-def _content_box_of(img):
+def _content_box_of(img, floor=8):
     """QImage の「中身(不透明な画素)の外接」(左, 上, 右, 下)。空なら None。
 
     **なぜ numpy で見るのか**
@@ -94,7 +94,7 @@ def _content_box_of(img):
         stride = conv.bytesPerLine()
         arr = np.frombuffer(ptr, dtype=np.uint8, count=stride * h)
         arr = arr.reshape(h, stride // 4, 4)[:, :w, 3]
-        mask = arr > 8
+        mask = arr > floor
         rows = np.flatnonzero(mask.any(axis=1))
         cols = np.flatnonzero(mask.any(axis=0))
         if rows.size == 0 or cols.size == 0:
@@ -105,7 +105,7 @@ def _content_box_of(img):
     left, top, right, bottom = w, h, -1, -1
     for y in range(h):
         for x in range(w):
-            if img.pixelColor(x, y).alpha() > 8:
+            if img.pixelColor(x, y).alpha() > floor:
                 if x < left:
                     left = x
                 if x > right:
@@ -117,6 +117,22 @@ def _content_box_of(img):
     if right < 0:
         return None
     return (left, top, right, bottom)
+
+
+def _trim(img):
+    """(まわりの透明を切った QImage, 左の切り幅, 上の切り幅)。
+
+    どんちゃんの絵は画布の半分以上が透明で、332枚をそのまま持つと約115MB に
+    なる。ふちの1画素は残す(縮めて描くとき、端のなじみ方が変わらないように)。"""
+    box = _content_box_of(img, 0)
+    if box is None:
+        return img, 0, 0
+    w, h = img.width(), img.height()
+    x0, y0 = max(0, box[0] - 1), max(0, box[1] - 1)
+    x1, y1 = min(w, box[2] + 2), min(h, box[3] + 2)
+    if x1 - x0 >= w and y1 - y0 >= h:
+        return img, 0, 0
+    return img.copy(x0, y0, x1 - x0, y1 - y0), x0, y0
 
 
 #: 走っている先読みのワーカー。終わるまでここで持つ。
@@ -170,7 +186,8 @@ class _PreloadWorker(QThread):
         super().__init__(parent)
         self._jobs = jobs
         self._cancel = False
-        self.images = []            # [((state, index), QImage), ...]
+        self.images = []            # [((state, index), QImage, 切り幅), ...]
+        self.boxes = {}             # 状態 -> 1コマ目の content_box(切る前)
 
     def cancel(self):
         self._cancel = True
@@ -181,7 +198,13 @@ class _PreloadWorker(QThread):
             if self._cancel:
                 return
             img = QImage(path)
-            out.append((key, None if img.isNull() else img))
+            if img.isNull():
+                out.append((key, None, (0, 0)))
+                continue
+            if key[1] == 0:
+                self.boxes[key[0]] = _content_box_of(img)
+            img, x, y = _trim(img)
+            out.append((key, img, (x, y)))
         self.images = out
 
 
@@ -197,6 +220,8 @@ class CharaSprites:
         self._counts = {}
         self._cache = {}
         self._boxes = {}
+        #: コマごとの切り幅 {key: (左, 上)}。_trim を参照。
+        self._origins = {}
         self._preloader = None
         self._preloaded = False
         #: 裏で復号したが、まだ QPixmap にしていないコマ {key: QImage}。
@@ -268,16 +293,20 @@ class CharaSprites:
         self._preloader = None
         if w is None:
             return
-        for key, img in w.images:
+        for state, box in w.boxes.items():
+            self._boxes.setdefault(state, box)
+        for key, img, origin in w.images:
             if key in self._cache or key in self._pending:
                 continue
+            self._origins[key] = origin
             if img is None:
                 self._cache[key] = None
                 continue
-            if key[1] == 0 and key[0] not in self._boxes:
-                self._boxes[key[0]] = _content_box_of(img)
             self._pending[key] = img
             self._pending_order.append(key)
+        # ワーカーは finished につないだ関数から指されたまま残るので、中身だけ
+        # 手放す(残すと、直し終わったあとも元の絵を丸ごと二重に持ち続ける)。
+        w.images = []
         self._pending_order.reverse()       # 頭のコマから(pop は後ろから取る)
         self._absorb_done = on_done
         self._absorb_some()
@@ -369,16 +398,21 @@ class CharaSprites:
         ので、コマごとの動き(跳ねる・移動する)はそのまま残る。"""
         if state in self._boxes:
             return self._boxes[state]
-        img = None
-        pm = self.frame(state, 0)
-        if pm is not None and not pm.isNull():
-            img = pm.toImage()
-        box = _content_box_of(img)
+        box = _content_box_of(QImage(self._frame_path(state, 0)))
         self._boxes[state] = box
         return box
 
+    def _frame_path(self, state, index):
+        return os.path.join(self._state_dir(state), "%d.png" % index)
+
+    def origin(self, state, index):
+        """frame() の絵の左上が、元の画布のどこか (x, y)。"""
+        n = self._counts.get(state, 0)
+        return self._origins.get((state, max(0, min(int(index), n - 1))), (0, 0))
+
     def frame(self, state, index):
-        """state の index コマ目。無ければ None。"""
+        """state の index コマ目(透明なふちは切ってある。置く場所は origin を
+        足す)。無ければ None。"""
         n = self._counts.get(state, 0)
         if n <= 0:
             return None
@@ -389,11 +423,13 @@ class CharaSprites:
             # 先読みしたが、まだ直していないコマ(直すのは 1 枚ぶんだけ)。
             return self._take(key, self._pending.pop(key))
         if pm is None:
-            path = os.path.join(self._state_dir(state), "%d.png" % index)
-            pm = QPixmap(path)
-            if pm.isNull():
-                pm = None
-            self._cache[key] = pm
+            img = QImage(self._frame_path(state, index))
+            if img.isNull():
+                self._cache[key] = None
+                return None
+            img, x, y = _trim(img)
+            self._origins[key] = (x, y)
+            pm = self._take(key, img)
         return pm
 
 
