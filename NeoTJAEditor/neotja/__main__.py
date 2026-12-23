@@ -285,6 +285,9 @@ def main():
     from neotja import game_screen as _gs_fmt
     _gs_fmt.apply_gl_surface_format(settings_mod.load_settings())
     app = QApplication(sys.argv)
+    # 確認の窓の Yes / No / Cancel を日本語に。
+    from neotja import qt_ja
+    qt_ja.install(app)
     # どの窓が先に出ても(起動時の案内でも)、その時点で札を閉じる。
     _splash_closer = _SplashCloser(app)  # noqa: F841
     # Alt+Space で窓のシステムメニューが開くのを止める(win_keys の説明)。

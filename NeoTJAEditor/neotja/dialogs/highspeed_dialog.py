@@ -160,8 +160,8 @@ class HighSpeedDialog(QDialog):
         btn_apply = QPushButton("エディタに適用")
         btn_apply.setObjectName("accentButton")
         btn_apply.clicked.connect(self._apply)
-        btn_row.addWidget(btn_cancel)
         btn_row.addWidget(btn_apply)
+        btn_row.addWidget(btn_cancel)
         layout.addLayout(btn_row)
         # 終了値を入れてすぐ Enter で適用できるように(利用者の要望
         # 2026-11-07)。本文の欄(QPlainTextEdit)の中では今までどおり

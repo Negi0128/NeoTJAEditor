@@ -23,10 +23,16 @@ class SettingsDialogNavTests(unittest.TestCase):
             try:
                 names = [n for n, _a, _w in dlg.pages]
                 self.assertEqual(names[:4], ["シミュレータ起動", "ショートカット", "エディタ", "書き出し・素材"])
-                for n in ("音声", "表示", "ネームプレート", "プレートの名前・段位", "Player",
+                for n in ("音声", "表示", "ネームプレート", "プレートの名前・段位",
                           "開発・実験的機能"):
                     self.assertIn(n, names)
                 self.assertEqual(dlg.nav.count(), len(names))
+                # 中身の無いページは出さない。ふだん使う2つは「エディタ」に。
+                self.assertNotIn("Player", names)
+                editor = dict((n, w) for n, _a, w in dlg.pages)["エディタ"]
+                self.assertTrue(editor.isAncestorOf(dlg.tail_measure_check))
+                self.assertTrue(editor.isAncestorOf(dlg.command_panel_follow_check))
+                bgm = {k: win.config_data.get(k) for k in ("player_select_bgm", "player_select_bgm_volume")}
                 # NeoTJAPlayer の鍵は 開発・実験的機能 のページに、注意書きつきで。
                 dev = dict((n, w) for n, _a, w in dlg.pages)["開発・実験的機能"]
                 self.assertTrue(dev.isAncestorOf(dlg.player_unlock_check))
@@ -66,6 +72,9 @@ class SettingsDialogNavTests(unittest.TestCase):
                 dlg.play_flush_check.setChecked(True)
                 dlg._save()
                 self.assertTrue(win.config_data["play_reflect_edits"])
+                # 画面から外した Player の設定は、保存しても値が残る。
+                for k, v in bgm.items():
+                    self.assertEqual(win.config_data.get(k), v)
             finally:
                 dlg.close()
                 dlg.deleteLater()

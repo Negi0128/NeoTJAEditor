@@ -13,7 +13,7 @@ import inspect
 import os
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
     QFileDialog, QFormLayout, QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
@@ -183,7 +183,11 @@ class RecordBackgroundDialog(QDialog):
         self._duration = max(0.1, float(duration or 0.1))
 
         self.setObjectName("RecordBackgroundDialog")
-        self.resize(1380, 840)
+        # 画面の使える高さを超えない(ノートPC の 125% 表示では 816 しかなく、
+        # 下の OK が画面の外へ出る)。入らないぶんは右の欄の中でスクロールする。
+        avail = (parent.screen() if parent is not None
+                 else QGuiApplication.primaryScreen()).availableGeometry()
+        self.resize(min(1380, avail.width() - 40), min(840, avail.height() - 60))
         self.setMinimumSize(800, 520)
         self.setWindowFlag(Qt.WindowMaximizeButtonHint, True)
         self.setStyleSheet("""

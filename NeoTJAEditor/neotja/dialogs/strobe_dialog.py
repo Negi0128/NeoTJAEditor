@@ -173,8 +173,8 @@ class StrobeGeneratorDialog(QDialog):
         btn_apply = QPushButton("エディタに挿入")
         btn_apply.setObjectName("accentButton")
         btn_apply.clicked.connect(self._apply)
-        btn_row.addWidget(btn_cancel)
         btn_row.addWidget(btn_apply)
+        btn_row.addWidget(btn_cancel)
         layout.addLayout(btn_row)
         # 値を入れてすぐ Enter で挿入できるように(利用者の要望
         # 2026-11-07。ハイスピ変換と同じ)。

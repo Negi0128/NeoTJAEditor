@@ -8,7 +8,7 @@
 ＋ 全部の部品を NoFocus)ので、出したままキーを試せる。
 """
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGridLayout, QLabel, QVBoxLayout, QWidget
 
 #: (見出し, [(キー, 何が起きるか)])
 SECTIONS = (
@@ -55,23 +55,40 @@ class KeyHelpWindow(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 12, 14, 12)
         layout.setSpacing(10)
+        keys = []
         for title, rows in SECTIONS:
             head = QLabel(title)
             head.setObjectName("keyHelpHead")
             head.setFocusPolicy(Qt.NoFocus)
             layout.addWidget(head)
-            body = QLabel(chr(10).join(
-                "  %-12s %s" % (k, what) for k, what in rows))
-            body.setObjectName("keyHelpBody")
-            body.setFocusPolicy(Qt.NoFocus)
-            body.setTextInteractionFlags(Qt.NoTextInteraction)
-            layout.addWidget(body)
+            # 字数でそろえると全角の「右ドラッグ」などで列がずれるので、
+            # キーと説明を別の列に置く。幅は全部の見出しで同じにする。
+            grid = QGridLayout()
+            grid.setContentsMargins(14, 0, 0, 0)
+            grid.setHorizontalSpacing(14)
+            grid.setVerticalSpacing(2)
+            grid.setColumnStretch(1, 1)
+            for r, texts in enumerate(rows):
+                for c, text in enumerate(texts):
+                    lb = QLabel(text)
+                    lb.setObjectName("keyHelpBody")
+                    lb.setFocusPolicy(Qt.NoFocus)
+                    lb.setTextInteractionFlags(Qt.NoTextInteraction)
+                    grid.addWidget(lb, r, c)
+                    if c == 0:
+                        keys.append(lb)
+            layout.addLayout(grid)
         layout.addStretch()
         self.setStyleSheet(
             "QWidget { background: #1a1d24; }"
             "#keyHelpHead { color: #4ea3ff; font-weight: bold; }"
             "#keyHelpBody { color: #e8e8e8; font-family: 'Consolas','MS Gothic',"
             " monospace; }")
+        for lb in keys:
+            lb.ensurePolished()
+        width = max(lb.sizeHint().width() for lb in keys)
+        for lb in keys:
+            lb.setMinimumWidth(width)
 
     def show_near(self, widget=None):
         """出す。もう出ていれば前へ出すだけ(2つ目は作らない)。"""

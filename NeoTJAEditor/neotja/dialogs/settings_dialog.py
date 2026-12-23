@@ -249,7 +249,6 @@ class SettingsDialog(QDialog):
                 ("音声", self._build_audio_tab),
                 ("表示", self._build_display_tab),
                 ("ネームプレート", self._build_nameplate_tab),
-                ("Player", self._build_player_page),
                 # 「開発者用」と「実験的機能」は1枚にまとめてある(中身が近い)。
                 ("開発・実験的機能", self._build_dev_experimental_tab)):
             self._add_page(name, build())
@@ -297,8 +296,8 @@ class SettingsDialog(QDialog):
         btn_save.clicked.connect(self._save)
         btn_row.addWidget(btn_reset)
         btn_row.addStretch()
-        btn_row.addWidget(btn_cancel)
         btn_row.addWidget(btn_save)
+        btn_row.addWidget(btn_cancel)
         layout.addLayout(btn_row)
 
     # ------------------------------------------------------------------
@@ -443,29 +442,16 @@ class SettingsDialog(QDialog):
     # ------------------------------------------------------------------
     @staticmethod
     def _qss():
-        dark = theme_mod.is_dark_theme()
         c = theme_mod.COLORS
         small = _small_text()
         accent = c.get("accent", "#4f9cf9")
-        # 字は FOT-Seurat Pro(利用者の System から。無ければ Yu Gothic UI)。
-        try:
-            from neotja.player.difficulty import ui_css_family
-            ui_fam = ui_css_family()
-        except Exception:  # noqa: BLE001
-            ui_fam = "Yu Gothic UI"
-        if dark:
-            bg, fg, line = "#0f1a2c", "#e5edf7", "rgba(255,255,255,26)"
-            field, edge = "rgba(16,28,44,200)", "rgba(139,217,238,110)"
-            btn, btn_edge, btn_hover = "rgba(16,28,44,170)", "rgba(139,217,238,150)", "rgba(35,61,84,200)"
-            sel = "rgba(127,227,255,40)"
-        else:
-            bg, fg, line = "#f6f8fb", "#1f2733", "rgba(0,0,0,26)"
-            field, edge = "#ffffff", "rgba(40,90,120,110)"
-            btn, btn_edge, btn_hover = "#ffffff", "rgba(40,90,120,140)", "#eef4f8"
-            sel = "rgba(13,110,253,30)"
+        # 字と色は他の窓と同じ(テーマのまま)。ここで決めるのは並びの形だけ。
+        bg, fg, line = c["bg"], c["fg"], c["border"]
+        edge, field, hover = c["border"], c["surface"], c["toolbar_hover"]
+        sel = c["select"]
         return f"""
         QDialog#settingsDialog {{ background-color: {bg}; }}
-        QDialog#settingsDialog QWidget {{ font-family: "{ui_fam}"; background: transparent; }}
+        QDialog#settingsDialog QWidget {{ background: transparent; }}
         QDialog#settingsDialog QComboBox QAbstractItemView {{ background-color: {bg}; color: {fg};
                      border: 1px solid {edge}; selection-background-color: {sel}; }}
         QScrollArea#settingsPageArea, QWidget#settingsPageView, QWidget#settingsPage
@@ -476,7 +462,7 @@ class SettingsDialog(QDialog):
         QListWidget#settingsNav {{ background: transparent; border: none; outline: 0;
                                    font-size: 13px; font-weight: bold; color: {fg}; }}
         QListWidget#settingsNav::item {{ padding: 0 10px; border-radius: 3px; }}
-        QListWidget#settingsNav::item:hover {{ background-color: {btn_hover}; }}
+        QListWidget#settingsNav::item:hover {{ background-color: {hover}; }}
         QListWidget#settingsNav::item:selected {{ background-color: {sel}; color: {fg};
                                                   border: 1px solid {edge}; }}
         QDialog#settingsDialog QGroupBox {{ background: transparent; border: none; border-top: 1px solid {line};
@@ -486,8 +472,8 @@ class SettingsDialog(QDialog):
         QDialog#settingsDialog QLabel {{ color: {fg}; background: transparent; }}
         QDialog#settingsDialog QLineEdit, QDialog#settingsDialog QSpinBox,
         QDialog#settingsDialog QDoubleSpinBox, QDialog#settingsDialog QComboBox
-            {{ background-color: {field}; border: 1px solid {edge}; border-radius: 3px;
-               padding: 3px 6px; color: {fg}; }}
+            {{ background-color: {field}; border: 1px solid {edge}; border-radius: 4px;
+               padding: 4px; color: {fg}; }}
         QDialog#settingsDialog QLineEdit:focus, QDialog#settingsDialog QSpinBox:focus,
         QDialog#settingsDialog QDoubleSpinBox:focus, QDialog#settingsDialog QComboBox:focus
             {{ border: 2px solid {accent}; }}
@@ -500,15 +486,12 @@ class SettingsDialog(QDialog):
         QDialog#settingsDialog QCheckBox::indicator:checked {{ background-color: {accent};
                      border: 1px solid {accent}; image: none; }}
         QDialog#settingsDialog QCheckBox::indicator:focus {{ border: 2px solid {accent}; }}
-        QDialog#settingsDialog QPushButton {{ background-color: {btn}; border: 1px solid {btn_edge};
-                     border-radius: 3px; padding: 6px 14px; font-weight: bold; color: {fg}; }}
-        QDialog#settingsDialog QPushButton:hover {{ background-color: {btn_hover}; }}
-        QDialog#settingsDialog QPushButton:focus {{ border: 2px solid {accent}; }}
-        QDialog#settingsDialog QPushButton:disabled {{ color: {small}; border-color: {line}; }}
-        QDialog#settingsDialog QPushButton#accentButton {{ background-color: {sel};
-                     border: 1px solid {accent}; }}
-        QDialog#settingsDialog QPushButton#dangerButton {{ border: 1px solid rgba(236,80,80,170);
-                     color: #ec7a7a; }}
+        QDialog#settingsDialog QPushButton {{ background-color: {c["toolbar_btn"]}; }}
+        QDialog#settingsDialog QPushButton:hover {{ background-color: {hover}; }}
+        QDialog#settingsDialog QPushButton:focus {{ border: 1px solid {accent}; }}
+        QDialog#settingsDialog QPushButton#accentButton {{ background-color: {accent}; }}
+        QDialog#settingsDialog QPushButton#accentButton:hover {{ background-color: {c["accent2"]}; }}
+        QDialog#settingsDialog QPushButton#dangerButton {{ background-color: {c["err"]}; }}
         QLineEdit#settingsSearch {{ padding: 5px 8px; }}
         """
 
@@ -717,6 +700,28 @@ class SettingsDialog(QDialog):
         form.addRow(self.auto_save_check)
         form.addRow(self._hint("保存先(ファイル)が決まっている場合、編集の手が止まってから約0.6秒後に"
                                "自動保存します。"))
+
+        # --- 作譜モード ---
+        form = self._group(outer, "作譜モード")
+        self.tail_measure_check = QCheckBox(
+            "譜面の末尾に空の小節を用意しておく")
+        self.tail_measure_check.setChecked(
+            bool(cfg.get("chart_edit_tail_measure", True)))
+        form.addRow(self.tail_measure_check)
+        form.addRow(self._hint(
+            "譜面を書いたあと、いちばん後ろに空の小節を1つ足しておきます。"
+            "続きを打つ場所が見えるようになります。"))
+
+        self.command_panel_follow_check = QCheckBox(
+            "命令パネルの数値を、カーソルの位置に合わせる")
+        self.command_panel_follow_check.setChecked(
+            bool(cfg.get("command_panel_follow", True)))
+        form.addRow(self.command_panel_follow_check)
+        form.addRow(self._hint(
+            "作譜モードの命令パネル（BPM・拍子記号・スクロール）の数値を、"
+            "カーソルを動かしたときと再生中に、その位置で効いている値へ"
+            "合わせ続けます。自分で打ち込んでいる欄（カーソルが入っている欄）は"
+            "書き換えません。オフにすると、入れた数字がそのまま残ります。"))
 
         # --- 譜面プレビュー ---
         form = self._group(outer, "譜面プレビュー")
@@ -1368,33 +1373,6 @@ class SettingsDialog(QDialog):
                 self.np_name_dx, self.np_name_dy, self.np_name_size,
                 self.np_dan_dx, self.np_dan_dy, self.np_dan_size)
 
-    def _build_player_page(self):
-        """Player(選曲〜結果の画面)だけに効く項目を1か所に。"""
-        w, outer = self._tab_body()
-        cfg = self.main_window.config_data
-        form = self._group(outer, "選曲画面のBGM")
-        self.select_bgm_check = QCheckBox("譜面を開いていないあいだ BGM を流す")
-        self.select_bgm_check.setChecked(bool(cfg.get("player_select_bgm", True)))
-        form.addRow(self.select_bgm_check)
-        self.select_bgm_vol = QSpinBox()
-        self.select_bgm_vol.setRange(0, 100)
-        self.select_bgm_vol.setSuffix(" %")
-        self.select_bgm_vol.setValue(
-            int(round(float(cfg.get("player_select_bgm_volume", 0.6) or 0.0) * 100)))
-        vol_label = QLabel("音量")
-        form.addRow(vol_label, self.select_bgm_vol)
-        self._bind_enabled(self.select_bgm_check, vol_label, self.select_bgm_vol)
-        form.addRow(self._hint(
-            "NeoTJAPlayer で譜面を開く前の画面に流れる曲の音量です。"
-            "曲の音量に対する比率で、100% なら譜面と同じ音量になります。"))
-        # 旧 NeoTJAPlayer 専用の設定で、v15.4.0 で Player を外してからは何にも
-        # 効かない。値は新しい Player で使うかもしれないので消さずに残し、枠ごと
-        # 隠す(利用者の承認 2026-11-16)。
-        form.parentWidget().hide()
-
-        outer.addStretch()
-        return w
-
     def _build_dev_experimental_tab(self):
         """実験的機能と開発者用を1枚に積む。
 
@@ -1522,26 +1500,6 @@ class SettingsDialog(QDialog):
             "「通常再生 / 軽量 / 同時再生 / 作譜」です。\n"
             "※戻すと同時再生と作譜は使えません。反映にはアプリの再起動が必要です。"))
 
-        self.tail_measure_check = QCheckBox(
-            "作譜: 譜面の末尾に空の小節を用意しておく")
-        self.tail_measure_check.setChecked(
-            bool(cfg.get("chart_edit_tail_measure", True)))
-        form.addRow(self.tail_measure_check)
-        form.addRow(self._hint(
-            "譜面を書いたあと、いちばん後ろに空の小節を1つ足しておきます。"
-            "続きを打つ場所が見えるようになります。"))
-
-        self.command_panel_follow_check = QCheckBox(
-            "命令パネルの数値を、カーソルの位置に合わせる")
-        self.command_panel_follow_check.setChecked(
-            bool(cfg.get("command_panel_follow", True)))
-        form.addRow(self.command_panel_follow_check)
-        form.addRow(self._hint(
-            "作譜モードの命令パネル（BPM・拍子記号・スクロール）の数値を、"
-            "カーソルを動かしたときと再生中に、その位置で効いている値へ"
-            "合わせ続けます。自分で打ち込んでいる欄（カーソルが入っている欄）は"
-            "書き換えません。オフにすると、入れた数字がそのまま残ります。"))
-
         # 枠の名前は以前「NeoTJAPlayer」だった。内蔵の再生画面のことなのに
         # 旧 Player(別 exe、v15 で廃止)と紛らわしいので「プレビュー」にした。
         form2 = self._group(outer, "プレビュー")
@@ -1659,8 +1617,6 @@ class SettingsDialog(QDialog):
         cfg["audio_output_device"] = self.audio_device_combo.currentData() or ""
         cfg["wireless_offset_enabled"] = self.wireless_check.isChecked()
         cfg["wireless_offset_ms"] = float(self.wireless_spin.value())
-        cfg["player_select_bgm"] = self.select_bgm_check.isChecked()
-        cfg["player_select_bgm_volume"] = self.select_bgm_vol.value() / 100.0
 
         # 見本を描くのに使っている辞書をそのまま入れる。二か所で並べると
         # 片方に足し忘れて「見本では変わるのに保存されない」ことになる。

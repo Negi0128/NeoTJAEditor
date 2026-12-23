@@ -47,8 +47,8 @@ class HeaderDialog(QDialog):
         ok = QPushButton("反映")
         ok.setObjectName("accentButton")
         ok.clicked.connect(self._apply)
-        row.addWidget(cancel)
         row.addWidget(ok)
+        row.addWidget(cancel)
         layout.addLayout(row)
         self.resize(420, 10)
 

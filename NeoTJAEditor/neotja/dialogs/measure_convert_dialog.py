@@ -52,8 +52,8 @@ class MeasureConvertDialog(QDialog):
         self.btn_apply = QPushButton("エディタに適用")
         self.btn_apply.setObjectName("accentButton")
         self.btn_apply.clicked.connect(self._apply)
-        btn_row.addWidget(btn_cancel)
         btn_row.addWidget(self.btn_apply)
+        btn_row.addWidget(btn_cancel)
         layout.addLayout(btn_row)
 
         self.cb_target.currentTextChanged.connect(self._update_wrap_options)

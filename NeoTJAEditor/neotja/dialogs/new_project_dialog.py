@@ -268,8 +268,8 @@ class NewProjectDialog(QDialog):
         self.btn_ok = QPushButton("作成")
         self.btn_ok.setObjectName("accentButton")
         self.btn_ok.clicked.connect(self._on_ok)
-        btn_row.addWidget(self.btn_cancel)
         btn_row.addWidget(self.btn_ok)
+        btn_row.addWidget(self.btn_cancel)
         layout.addLayout(btn_row)
         # Enter を受けるボタンを決める(利用者の要望 2026-11-07)。開いた
         # 直後は「ダウンロード開始」。ボタンが出そろったここで1回呼ぶ。

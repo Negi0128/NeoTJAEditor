@@ -102,8 +102,8 @@ class AddCourseDialog(QDialog):
         btn_ok = QPushButton("OK")
         btn_ok.setObjectName("accentButton")
         btn_ok.clicked.connect(self.accept)
-        btn_row.addWidget(btn_cancel)
         btn_row.addWidget(btn_ok)
+        btn_row.addWidget(btn_cancel)
         layout.addLayout(btn_row)
         # Enter は OK へ(キャンセルに取られないように)。
         set_default_button(self, btn_ok)

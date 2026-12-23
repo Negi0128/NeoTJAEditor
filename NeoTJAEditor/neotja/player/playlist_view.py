@@ -905,12 +905,12 @@ class PlaylistDialog(QDialog):
         self.btn_cancel = QPushButton("キャンセル")
         self.btn_cancel.setCursor(Qt.PointingHandCursor)
         self.btn_cancel.clicked.connect(self.reject)
-        bh.addWidget(self.btn_cancel)
         self.btn_ok = QPushButton("保存" if editing else "作成")
         self.btn_ok.setCursor(Qt.PointingHandCursor)
         self.btn_ok.setDefault(True)
         self.btn_ok.clicked.connect(self.accept)
         bh.addWidget(self.btn_ok)
+        bh.addWidget(self.btn_cancel)
         v.addLayout(bh)
 
         self.ed_title.textChanged.connect(self._sync)
