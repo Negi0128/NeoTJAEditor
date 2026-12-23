@@ -2282,9 +2282,24 @@ class MainWindow(QMainWindow):
 
     def _preview_course_key(self):
         """いま譜面プレビューが見ているコースの鍵。"""
-        text = self.editor.toPlainText()
-        return (self._preview_course_override
-                or self._course_key_at_cursor(text))
+        return self._course_key_in(self.editor.toPlainText())
+
+    def _course_key_in(self, text):
+        """本文 text で、いま見ている(=書き込む)コースの鍵。
+
+        選んであるコースが本文に無ければ、画面と同じくカーソルのコースにする。
+        裏を選んだまま裏の無い譜面を開くと、画面は表なのに書き込み先が
+        見つからず、作譜が止まっていた(利用者の報告 2026-12-23)。"""
+        key = self._preview_course_override
+        if key and self.analyzer.course_line_range(text, key) is not None:
+            return key
+        return self._course_key_at_cursor(text)
+
+    def _drop_missing_course(self, content):
+        """別の譜面を開いたとき。選んであるコースが無ければ選択を忘れる。"""
+        key = self._preview_course_override
+        if key and self.analyzer.course_line_range(content, key) is None:
+            self._preview_course_override = None
 
     def _course_level_block(self):
         """いま見ているコースの LEVEL: の行(QTextBlock)。無ければ None と
@@ -3386,6 +3401,7 @@ class MainWindow(QMainWindow):
             return
         # 作った日の印を1行目に入れる(利用者の指定 2026-10-30)。
         text = new_file_text()
+        self._drop_missing_course(text)
         self.editor.setPlainText(text)
         self.current_file = None
         self._set_jackets(LyricJackets())
@@ -3569,6 +3585,7 @@ class MainWindow(QMainWindow):
 
         self._begin_loading("TJAを読み込み中...")
         try:
+            self._drop_missing_course(content)
             self._precompute_for_load(content)
             self.editor.setPlainText(content)
             self.current_file = path
@@ -4214,8 +4231,7 @@ class MainWindow(QMainWindow):
         _select_pane_measures と同じ道で小節の切れ目を出す(表示している
         コース・系統の中での 0 始まりの番号)。"""
         text = self.editor.toPlainText()
-        course_key = (self._preview_course_override
-                      or self._course_key_at_cursor(text))
+        course_key = self._course_key_in(text)
         rng = (self.analyzer.course_line_range(text, course_key)
                if course_key else None)
         if rng is None:
@@ -4242,8 +4258,7 @@ class MainWindow(QMainWindow):
             return
         ce = getattr(pd, "chart_edit", None)
         text = self.editor.toPlainText()
-        course_key = (self._preview_course_override
-                      or self._course_key_at_cursor(text))
+        course_key = self._course_key_in(text)
         rng = self.analyzer.course_line_range(text, course_key) if course_key else None
         if rng is None:
             self.statusBar().showMessage("作譜: 編集対象のコースが見つかりません", 4000)
@@ -4313,8 +4328,7 @@ class MainWindow(QMainWindow):
         呼ばなければ textChanged の 600ms デバウンスに乗り、手が止まってから
         まとめて解析される。それまでの見た目は編集ペインが暫定表示で埋める。"""
         text = self.editor.toPlainText()
-        course_key = (self._preview_course_override
-                      or self._course_key_at_cursor(text))
+        course_key = self._course_key_in(text)
         rng = self.analyzer.course_line_range(text, course_key) if course_key else None
         body = note_edit.course_body_span(text, rng)
         if body is None:
@@ -4363,9 +4377,7 @@ class MainWindow(QMainWindow):
             if done:
                 return res
         text = self.editor.toPlainText()
-        course_key = (course_key
-                      or self._preview_course_override
-                      or self._course_key_at_cursor(text))
+        course_key = course_key or self._course_key_in(text)
         rng = self.analyzer.course_line_range(text, course_key) if course_key else None
         if rng is None:
             self.statusBar().showMessage("作譜: 編集対象のコースが見つかりません", 4000)
@@ -4696,8 +4708,7 @@ class MainWindow(QMainWindow):
         if ce is None:
             return None
         text = self.editor.toPlainText()
-        course_key = (self._preview_course_override
-                      or self._course_key_at_cursor(text))
+        course_key = self._course_key_in(text)
         rng = self.analyzer.course_line_range(text, course_key) if course_key else None
         if rng is None:
             self.statusBar().showMessage("作譜: 編集対象のコースが見つかりません", 4000)
@@ -4754,9 +4765,7 @@ class MainWindow(QMainWindow):
         カーソル行の属するコース)。スマホの画面は譜面を1コースだけ映すので、
         これに合わせてもらう(利用者の指定 2026-10-22「ホストに合わせる」)。"""
         try:
-            return (self._preview_course_override
-                    or self._course_key_at_cursor(self.editor.toPlainText())
-                    or "")
+            return self._course_key_in(self.editor.toPlainText()) or ""
         except Exception:  # noqa: BLE001
             return ""
 
