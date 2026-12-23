@@ -3186,7 +3186,9 @@ class PreviewDock(QDockWidget):
                 lab, col = self._course_label_last
                 self._set_lane_course_label(lab, col)
             return
-        if not self._multi_keys:
+        # 難易度が1つの譜面を挟むと、覚えが1つだけになっている。そのままだと
+        # 帯を並べられず、ふつうの画面が残る(利用者の報告 2026-12-23)。
+        if len(self._multi_keys or []) < MIN_BANDS:
             self._multi_keys = self._default_multi_keys()
         previews = self._build_multi_previews()
         if len(previews) < MIN_BANDS:
