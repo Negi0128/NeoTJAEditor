@@ -2419,6 +2419,8 @@ class PreviewDock(QDockWidget):
     #: いま下部パネルに当てている倍率(1.0 = 原寸)。
     _bottom_scale = 1.0
     _bottom_scaler = None
+    #: 作譜ペインに足した高さ(統合画面だけ)。
+    _edit_extra_h = 0
 
     def _apply_bottom_scale(self, s: float):
         """下部パネルもゲーム画面と同じ倍率で縮める。
@@ -2461,6 +2463,13 @@ class PreviewDock(QDockWidget):
         if ce is None:
             return
         h = self._bh(self.PANE_BASE_H) if self._pane_follow_scale else self.PANE_BASE_H
+        if self._embedded:
+            # 統合画面では、縮んだ段に収まる高さまでにする。原寸のままだと
+            # 下の行(小節線の非表示・GOGO)が段の下で切れて見えない。
+            from neotja.ui_scale import px
+            room = (self._bh(self._bottom_h_stack)
+                    - 2 * px(8, self._bottom_scale))
+            h = min(self.PANE_BASE_H + self._edit_extra_h, room)
         if ce.height() != h or ce.minimumHeight() != h:
             ce.setFixedHeight(h)
 
@@ -2503,12 +2512,13 @@ class PreviewDock(QDockWidget):
             if isinstance(w, QPushButton):
                 # ボタンの中の余白は OS が原寸で入れる。背を低くすると
                 # 字の場所が無くなって**文字が消える**(実機で確認)。
-                css = "" if s >= 0.999 else "QPushButton { padding: 0px; }"
                 if w is self.course_button:
                     # コースの色(太字)はここで消さない。倍率を当て直す
                     # たびに白へ戻っていた。
-                    css = self._course_button_css + css
-                w.setStyleSheet(css)
+                    w.setStyleSheet(self._course_button_style())
+                else:
+                    w.setStyleSheet("" if s >= 0.999
+                                    else "QPushButton { padding: 0px; }")
             w.move(x, y)
             x += bw + px(gap, s)
         self._place_undo_buttons()
@@ -3321,7 +3331,7 @@ class PreviewDock(QDockWidget):
         # コースのボタンは「並べる難易度を選ぶ」に変わる(_on_course_button)。
         self.course_button.setText("難易度: %d本" % len(previews))
         self._course_button_css = ""
-        self.course_button.setStyleSheet("")
+        self.course_button.setStyleSheet(self._course_button_style())
         self._fit_course_button()
         self._rebuild_multi_notes()
 
@@ -4048,12 +4058,23 @@ class PreviewDock(QDockWidget):
             self._course_button_css = f"color: {color}; font-weight: bold;"
             # 同じ指定を当て直すだけでも、スタイルの組み直しで 1回 16ms
             # かかっていた(解析を貼るたびに呼ばれる。実測 2026-11-14)。
-            if self.course_button.styleSheet() != self._course_button_css:
-                self.course_button.setStyleSheet(self._course_button_css)
+            css = self._course_button_style()
+            if self.course_button.styleSheet() != css:
+                self.course_button.setStyleSheet(css)
         self._fit_course_button()
 
     #: コースボタンの色の指定(倍率を当て直すときに残すため)。
     _course_button_css = ""
+
+    def _course_button_style(self):
+        """コースボタンに当てる指定。色と、縮小表示のときの余白 0 をまとめる。
+
+        裸の「color: …;」と「QPushButton { … }」をつなげて書くと、全体が
+        読めない指定として捨てられる(縮小表示で字の上下が欠けていた)。"""
+        css = self._course_button_css
+        if getattr(self, "_lane_scale", 1.0) < 0.999:
+            css += " padding: 0px;"
+        return "QPushButton { %s }" % css if css else ""
 
     #: 統合画面でモード切替ボタンに出す名前。内部の名前(_mode_names)は
     #: 設定の保存にも使うので変えず、見せる字だけ替える。

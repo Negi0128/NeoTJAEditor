@@ -220,7 +220,8 @@ class ReadOnlyPaneTests(unittest.TestCase):
             self.assertFalse(d.is_read_only())
             self.assertFalse(d.chart_edit.read_only())
             self.assertFalse(d._pane_follow_scale)
-            self.assertEqual(d.chart_edit.height(), d.PANE_BASE_H)
+            # 高さは、いまの倍率で縮んだ段に収まる(下の行を切らない)。
+            self.assertLessEqual(d.chart_edit.height(), d._bh(d._bottom_h_stack))
             d.show_chart_edit()
             ops = []
             real = d.chart_op_cb

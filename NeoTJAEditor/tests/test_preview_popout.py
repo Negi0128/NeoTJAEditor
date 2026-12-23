@@ -82,7 +82,8 @@ class PopoutTests(unittest.TestCase):
             self.assertEqual(win.splitter.orientation(), Qt.Horizontal)
             self.assertEqual(win.splitter.sizes(), sizes)
             self.assertEqual(pd.bottom_stack.currentIndex(), pd.MODE_EDIT)
-            self.assertAlmostEqual(gpw.scaled_host.scale(), scale, 2)
+            # 再生バーなど縮まない部品のぶん、1% 未満の差は出る。
+            self.assertAlmostEqual(gpw.scaled_host.scale(), scale, delta=0.01)
             self.assertEqual(win.editor.toPlainText(), before)
 
             # 2回目も出せる。出したまま起動画面へ移ると、先に戻る。

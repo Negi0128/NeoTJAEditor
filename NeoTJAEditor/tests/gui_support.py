@@ -16,6 +16,15 @@ from neotja import user_dirs
 if user_dirs.base_override is None:
     user_dirs.base_override = tempfile.mkdtemp(prefix='neotja-userdata-test-')
 
+# 設定も同じ。試験が失敗して閉じ損ねた窓は editor_session を抜けたあとで
+# 保存することがあり、そのとき本物の settings.json の窓の位置を書き換えていた
+# (2026-12-23)。ここで先に行き先を一時フォルダへ替えておき、本物は見張るだけ。
+_REAL_SETTINGS = {settings.settings_path(), settings._primary_settings_path(),
+                  settings._fallback_settings_path()}
+_STRAY_SETTINGS = Path(tempfile.mkdtemp(prefix='neotja-settings-test-')) / 'settings.json'
+settings.settings_path = lambda: _STRAY_SETTINGS
+settings._fallback_settings_path = lambda: _STRAY_SETTINGS
+
 _app = None
 
 
@@ -71,7 +80,7 @@ def editor_session(dispose=False):
     (本数の多い試験は1本ごとに遅くなり、止まったように見えていた)。ただし
     窓を自分でもう1つ作る試験では落ちやすくなるので、既定では片付けない。"""
     global _app
-    real = {settings.settings_path(), settings._primary_settings_path(), settings._fallback_settings_path()}
+    real = _REAL_SETTINGS
     def snapshot():
         return {str(p): (hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns)
                 if p.exists() else None for p in real}

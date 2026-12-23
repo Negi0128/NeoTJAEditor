@@ -13,7 +13,7 @@ from PySide6.QtGui import (
     QPainter, QPixmap, QColor, QBrush, QRadialGradient, QIcon,
 )
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
+    QApplication, QBoxLayout, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
     QLineEdit, QProgressDialog, QPushButton, QScrollArea, QSizePolicy,
     QSpinBox, QSplitter, QStackedWidget, QStatusBar, QToolBar, QToolButton,
     QVBoxLayout, QWidget,
@@ -456,6 +456,23 @@ _ALT_EVENT_TYPES = frozenset((QEvent.KeyPress, QEvent.KeyRelease,
                               QEvent.ShortcutOverride))
 
 
+class _ResizeWidget(QWidget):
+    """大きさが変わったら resize_cb を呼ぶ入れ物。"""
+    resize_cb = None
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.resize_cb is not None:
+            self.resize_cb()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        # 字の大きさが変わると要る幅も変わる(起動直後のテーマの当て直しなど)。
+        if (event.type() in (QEvent.StyleChange, QEvent.FontChange)
+                and self.resize_cb is not None):
+            self.resize_cb()
+
+
 class MainWindow(QMainWindow):
     # プレビューの組み立てがこの秒数を超えたら、解析パスと同時にやらず
     # 少し後ろへ回す(重い譜面で打鍵停止時の固まりを 1 回あたり半分にする)。
@@ -693,8 +710,9 @@ class MainWindow(QMainWindow):
 
         # ハイスピ変換〜TJA校正は TJA 側だけの道具なので、窓の幅いっぱい
         # ではなくエディタの上に置く(v15 統合画面)。
-        self.toolbar_bottom = QToolBar("tools")
-        self.toolbar_bottom.setMovable(False)
+        # 幅が足りないときは折り返して、全部のボタンを見せる。
+        from neotja.flow_row import FlowRow
+        self.toolbar_bottom = FlowRow()
         self.editor_container.layout().insertWidget(0, self.toolbar_bottom)
         # いちばん左は「難易度を追加」(利用者の指定 2026-11-12)。コースの
         # ひな型を書き足す道具で、ほかの変換より先に使うものなので先頭に。
@@ -880,13 +898,18 @@ class MainWindow(QMainWindow):
         # 余った高さは部品を大きくして使う(_scale_bottom_block)。
         self.bottom_row = BottomRow()
         self.bottom_row.setObjectName("bottomRow")
-        hb = QHBoxLayout(self.bottom_row)
+        hb = QBoxLayout(QBoxLayout.LeftToRight, self.bottom_row)
         hb.setContentsMargins(6, 6, 6, 6)
         # 箱と箱(難易度カード / BPM測定 / 設定欄)のあいだは余白だけ。箱が
         # ガラスの札(縁つき)になったので、仕切り線は要らない。
         hb.setSpacing(self.BLOCK_GAP)
         self.sb_outer.setFixedWidth(self.CARD_W)
-        hb.addWidget(self.sb_outer)
+        # 難易度カードと BPM測定 はひと組。狭い窓では設定欄がこの下へ回る
+        # (_sync_bottom_stack)。
+        self._bottom_left = QHBoxLayout()
+        self._bottom_left.setSpacing(self.BLOCK_GAP)
+        self._bottom_left.addWidget(self.sb_outer)
+        hb.addLayout(self._bottom_left)
         rl.addWidget(self.bottom_row, 1)
         self.bottom_row.resize_cb = self._scale_bottom_block
         splitter.addWidget(self.right_pane)
@@ -904,11 +927,9 @@ class MainWindow(QMainWindow):
         self.splitter = splitter
         self._apply_splitter_rules()
         splitter.splitterMoved.connect(self._on_splitter_moved)
-        # 右下の設定欄(5 段。OFFSET と DEMOSTART が同じ段)の最小幅が
-        # 1196 あるので、1400 幅の窓にも入るように左は 200 まで譲る。
         self.editor_container.setMinimumWidth(200)
         self.right_pane.setMinimumWidth(320)
-        self.right_pane.resize_cb = self._fit_player_to_pane
+        self.right_pane.resize_cb = self._on_right_pane_resized
         self.right_pane.setFocusPolicy(Qt.ClickFocus)   # 畳んだときの焦点の逃がし先
         self.splitter = splitter   # 分割比の保存/復元に使う
         # 起動直後の画面(利用者の指定 2026-11-12)。何も開いていない間だけ
@@ -1244,8 +1265,8 @@ class MainWindow(QMainWindow):
         self.splitter.setSizes([max(1, self.splitter.height() - h), h])
 
     def leave_popout_layout(self, state):
-        self.right_pane.setMinimumHeight(0)
         self.right_pane.setMaximumHeight(16777215)
+        self._apply_right_min_height()
         self.splitter.setOrientation(Qt.Horizontal)
         self.splitter.restoreState(state)
         self._apply_splitter_rules()
@@ -1303,7 +1324,8 @@ class MainWindow(QMainWindow):
         s = gpw.scaled_host.scale()
         lbl = getattr(self, "lbl_scale", None)
         if lbl is not None:
-            lbl.setText("ウィンドウ倍率 %d%%" % int(round(s * 100)))
+            self._scale_percent = int(round(s * 100))
+            self._fit_info_strip()
         # モード切替で画面の高さが変わった(360 ↔ 720)ので、高さの都合の
         # 倍率も取り直す。倍率が同じなら中で何もしない。
         self._fit_player_to_pane()
@@ -1571,7 +1593,7 @@ class MainWindow(QMainWindow):
         for b in (self.btn_bpm_up, self.btn_bpm_down):
             b.setFixedSize(16, ah)
         self.bpm_box.setFixedWidth(int(round(self.BPM_BOX_W * fw)))
-        self.sb_outer.setFixedWidth(int(round(self.CARD_W * fw)))
+        self._apply_card_width()
         for card in self._course_cards.values():
             card.set_scale(fw)
         # 段と段のあいだ(4px)も同じ比で。
@@ -1659,7 +1681,7 @@ class MainWindow(QMainWindow):
         self.btn_tap_reset.setFocusPolicy(Qt.NoFocus)
         self.btn_tap_reset.clicked.connect(self._reset_bpm_tap)
         bv.addWidget(self.btn_tap_reset)
-        hb.addWidget(self.bpm_box)
+        self._bottom_left.addWidget(self.bpm_box)
 
         # ---- 設定欄 -----------------------------------------------------
         self.settings_panel = GlassCard(radius=12)
@@ -1877,9 +1899,61 @@ class MainWindow(QMainWindow):
 
         hb.addWidget(self.settings_panel, 1)
         self._restyle_bottom_controls()
-        # 右ペインは下の段が切れない幅まで。分割バーはこれより左へ寄らない。
-        self._bottom_min_h()   # 等倍の最小の大きさを覚える
+        # 等倍の最小の大きさを、横並びと 2 段の両方で測って覚える。右ペインは
+        # 2 段にしても切れない幅まで。分割バーはこれより左へ寄らない。
+        self._bottom_min_h()
+        self._bottom_wide_w = self._bottom_base_w
+        self._set_bottom_stacked(True)
         self.right_pane.setMinimumWidth(max(320, self._bottom_base_w))
+        self._set_bottom_stacked(False)
+        self._apply_right_min_height()
+
+    #: 再生画面(と再生バー)に最低でも残す高さ。
+    PLAYER_MIN_H = 240
+
+    def _apply_right_min_height(self):
+        """右ペインの最小の高さを、いまの再生画面の大きさと切り離す。
+
+        決めておかないと「いまの再生画面の高さ + 下の段」が窓の最小になり、
+        一度広げた窓を低く戻せない。低くすれば再生画面のほうが縮む
+        (_fit_player_to_pane)。"""
+        self.right_pane.setMinimumHeight(self._bottom_min_h() + self.PLAYER_MIN_H)
+
+    #: 設定欄を、難易度カードと BPM測定 の下へ回しているか(狭い窓)。
+    _bottom_stacked = False
+    #: 横並びに要る幅(等倍)。これより狭い右ペインでは 2 段にする。
+    _bottom_wide_w = 0
+
+    def _set_bottom_stacked(self, on):
+        if on == self._bottom_stacked:
+            return
+        self._apply_bottom_scale(1.0, 1.0)
+        self._bottom_stacked = on
+        lay = self.bottom_row.layout()
+        lay.setDirection(QBoxLayout.TopToBottom if on else QBoxLayout.LeftToRight)
+        self._apply_card_width()
+        self.bottom_row.setMinimumHeight(0)
+        lay.invalidate()
+        lay.activate()
+        del self._bottom_base_h         # 並びが変わったので測り直す
+        self._bottom_min_h()
+
+    def _apply_card_width(self):
+        """難易度カードの幅。2 段のときは BPM測定 の残りを全部使う。"""
+        w = int(round(self.CARD_W * self._bottom_scale_w))
+        self.sb_outer.setMinimumWidth(w)
+        self.sb_outer.setMaximumWidth(16777215 if self._bottom_stacked else w)
+
+    def _on_right_pane_resized(self):
+        if self._bottom_wide_w:
+            on = self.right_pane.width() < self._bottom_wide_w
+            if on != self._bottom_stacked:
+                self._set_bottom_stacked(on)
+                if self.is_preview_popped():
+                    self.right_pane.setFixedHeight(self._bottom_min_h())
+                else:
+                    self._apply_right_min_height()
+        self._fit_player_to_pane()
 
     def _reset_bpm_tap(self):
         self.preview_dock.tapper.reset()
@@ -2317,7 +2391,8 @@ class MainWindow(QMainWindow):
         self.statusBar().toast_cb = self._toast_status_message
         self.statusBar().hide()
 
-        self.info_strip = QWidget()
+        self.info_strip = _ResizeWidget()
+        self.info_strip.resize_cb = self._fit_info_strip
         self.info_strip.setObjectName("infoStrip")
         hs = QHBoxLayout(self.info_strip)
         hs.setContentsMargins(6, 2, 6, 2)
@@ -2336,6 +2411,24 @@ class MainWindow(QMainWindow):
         self.status_label = QLabel("")
         self.status_label.hide()
         self._on_player_refit()
+
+    _scale_percent = 100
+
+    def _fit_info_strip(self):
+        """左下の帯の字を、入る長さにする(途中で切らない)。"""
+        room = self.info_strip.width()
+        hs = self.info_strip.layout()
+        for theme, scale, gap in (("テーマ切替", "ウィンドウ倍率 %d%%", 10),
+                                  ("テーマ", "倍率 %d%%", 10),
+                                  ("テーマ", "%d%%", 4)):
+            self.btn_theme.setText(theme)
+            self.lbl_scale.setText(scale % self._scale_percent)
+            hs.setSpacing(gap)
+            need = (12 + 2 * gap + self.encoding_label.sizeHint().width()
+                    + self.btn_theme.sizeHint().width()
+                    + self.lbl_scale.sizeHint().width())
+            if need <= room:
+                break
 
     def _toast_status_message(self, text, secs):
         """statusBar().showMessage の文をレーン左上のトーストに出す。"""
