@@ -2470,6 +2470,9 @@ class _GameScreenBase:
         """1行を枠へ収める。戻り値は (フォント, 文字, 大きさ, 左の限り)。"""
         f = QFont(self._title_family) if self._title_family else QFont()
         f.setPixelSize(size)
+        # 字ごとの余白を、書体が持っている値(palt)で詰める。TNDE は詰めずに
+        # 等幅のまま並べるが、AC に近い見え方にする(利用者の決定 2026-12-24)。
+        f.setFeature(QFont.Tag("palt"), 1)
         # 右端は固定。左へ伸ばせるのは**画面の幅の TITLE_WIDE_FRAC まで**。
         # 以前は画面の左端(TITLE_LEFT_LIMIT)まで伸ばしてから縮めていたので、
         # 画面をほぼ横断するまで大きいままだった(利用者の意見 2026-11-05)。
