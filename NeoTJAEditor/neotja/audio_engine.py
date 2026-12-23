@@ -124,8 +124,8 @@ def decode_stereo_ffmpeg(path: str, timeout_sec: float = 120.0):
     if not path or not os.path.exists(path):
         return None
     try:
-        import imageio_ffmpeg
-        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        from neotja.tool_store import ffmpeg_exe
+        exe = ffmpeg_exe()
     except Exception:  # noqa: BLE001
         return None
 
@@ -189,8 +189,8 @@ def decode_segment_ffmpeg(path: str, start: float, length: float, timeout_sec: f
     if not path or not os.path.exists(path):
         return None
     try:
-        import imageio_ffmpeg
-        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        from neotja.tool_store import ffmpeg_exe
+        exe = ffmpeg_exe()
     except Exception:  # noqa: BLE001
         return None
     cmd = [exe, "-hide_banner", "-nostats", "-nostdin",

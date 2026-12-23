@@ -202,10 +202,10 @@ class YtDlpDownloadWorker(QThread):
         std_handles.fix()   # 標準の口が壊れていると ffmpeg を起こせない(WinError 6)
         _strip_pyinstaller_env()
 
-        import imageio_ffmpeg
         import yt_dlp
+        from neotja.tool_store import ffmpeg_exe
 
-        ffmpeg_path = imageio_ffmpeg.get_ffmpeg_exe()
+        ffmpeg_path = ffmpeg_exe()
         last_error = None
         clients = self.player_clients()
         # 低い解像度で取れた動画は捨てずに一番良いものを残しておき、

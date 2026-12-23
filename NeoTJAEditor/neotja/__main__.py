@@ -305,6 +305,9 @@ def main():
     _close_boot_splash()
     win.start_discord_presence()
     _schedule_old_player_cleanup()
+    from PySide6.QtCore import QTimer
+    from neotja import tool_store
+    QTimer.singleShot(1500, tool_store.warm_up)
     if os.environ.get("NEOTJA_CRASH_SELFTEST") == "1":
         # 窓が出てから落とす。import の途中ではなく、ふだん落ちているのと
         # 同じ「Qt が回っている最中」で確かめたいため。

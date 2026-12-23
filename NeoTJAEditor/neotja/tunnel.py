@@ -71,7 +71,11 @@ def _candidates():
 
 
 def find_cloudflared():
-    """同梱 → アプリの隣 → PATH の順に探す。無ければ None。"""
+    """exe に畳んだもの → アプリの隣 → PATH の順に探す。無ければ None。"""
+    from neotja import tool_store
+    p = tool_store.find(EXE_NAME)
+    if p:
+        return p
     for p in _candidates():
         if os.path.isfile(p):
             return p

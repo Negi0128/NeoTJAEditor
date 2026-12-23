@@ -18,14 +18,14 @@ OGG_QUALITY = 6
 def encode_ogg(pcm, sr, dest):
     """pcm((frames, ch) float32)を dest へ ogg で書く。いったん隣の一時
     ファイルへ書いてから置き換えるので、途中で失敗しても元は残る。"""
-    import imageio_ffmpeg
+    from neotja.tool_store import ffmpeg_exe
     pcm = np.ascontiguousarray(pcm, dtype=np.float32)
     if pcm.ndim == 1:
         pcm = pcm.reshape(-1, 1)
     ch = int(pcm.shape[1])
     dest = Path(dest)
     tmp = dest.with_name(dest.stem + ".daw-tmp.ogg")
-    cmd = [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "error",
+    cmd = [ffmpeg_exe(), "-hide_banner", "-loglevel", "error",
            "-y", "-f", "f32le", "-ar", str(int(sr)), "-ac", str(ch), "-i", "pipe:0",
            "-c:a", "libvorbis", "-q:a", str(OGG_QUALITY), str(tmp)]
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)

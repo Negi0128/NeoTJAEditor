@@ -468,8 +468,8 @@ def _extract_decode(system_dir: Path, entry, out: Path) -> bool:
         _log.warning("System に見当たらない: %s", entry["source"])
         return False
     try:
-        import imageio_ffmpeg
-        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        from neotja.tool_store import ffmpeg_exe
+        exe = ffmpeg_exe()
     except Exception as exc:  # noqa: BLE001
         _log.warning("ffmpeg が使えないので音のデコードを飛ばす: %s", exc)
         return False
@@ -507,8 +507,8 @@ def decoded_wav_for(src) -> str:
         out = out_dir / key
         if out.is_file():
             return str(out)
-        import imageio_ffmpeg
-        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        from neotja.tool_store import ffmpeg_exe
+        exe = ffmpeg_exe()
         subprocess.run([exe, "-y", "-loglevel", "error", "-i", str(src),
                         "-acodec", "pcm_s16le", str(out)],
                        check=True, stdout=subprocess.DEVNULL,

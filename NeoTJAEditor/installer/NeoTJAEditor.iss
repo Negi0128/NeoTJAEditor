@@ -79,6 +79,10 @@ Name: "{autodesktop}\{#AppTitle}"; Filename: "{app}\NeoTJAEditor.exe"; Check: Wa
 [Run]
 Filename: "{app}\NeoTJAEditor.exe"; Description: "NeoTJAEditor を起動する"; Flags: postinstall nowait skipifsilent{#RunFlags}
 
+; アプリが初回に取り出した道具(neotja/tool_store.py)。
+[UninstallDelete]
+Type: filesandordirs; Name: "{localappdata}\NeoTJAEditor\tools"
+
 [Code]
 const
   API_LATEST = 'https://api.github.com/repos/Negi0128/NeoTJAEditor/releases/latest';

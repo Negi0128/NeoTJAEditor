@@ -149,8 +149,8 @@ class LocalAudioImportWorker(QThread):
             if self.src.lower().endswith(".ogg"):
                 shutil.copy2(self.src, dest)
             else:
-                import imageio_ffmpeg
-                exe = imageio_ffmpeg.get_ffmpeg_exe()
+                from neotja.tool_store import ffmpeg_exe
+                exe = ffmpeg_exe()
                 cmd = [exe, "-y", "-v", "error", "-nostdin", "-i", self.src,
                        "-vn", "-c:a", "libvorbis", "-q:a", "6", dest]
                 kw = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}

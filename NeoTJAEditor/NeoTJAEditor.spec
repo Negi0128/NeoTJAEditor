@@ -83,7 +83,8 @@ _DROP_EXACT = {
 
 # Qt の翻訳(約 6.7MB / 124 ファイル)。UI は自前の日本語文言で、Qt 標準
 # ダイアログのボタン程度しか影響しない。
-_DROP_PREFIX = ('PySide6/translations/', 'icudt')
+# ffmpeg は下の tool_store で入れるので、hook が拾ったぶんは外す。
+_DROP_PREFIX = ('PySide6/translations/', 'icudt', 'imageio_ffmpeg/binaries/ffmpeg')
 
 
 def _slim(entries):
@@ -96,12 +97,6 @@ def _slim(entries):
         kept.append(entry)
     return kept
 
-# imageio-ffmpeg resolves its bundled binary via importlib.resources relative
-# to the imageio_ffmpeg.binaries package at runtime, so the whole binaries/
-# folder (containing the platform ffmpeg exe it already picked) needs to be
-# copied into the frozen bundle at that same package-relative path.
-_ffmpeg_bin_dir = os.path.dirname(imageio_ffmpeg.get_ffmpeg_exe())
-
 # sounddevice loads the PortAudio DLL at import time via a path relative to the
 # _sounddevice_data package. PyInstaller ships no hook for it, so the data dir
 # has to be copied in explicitly or the mixer backend silently falls back to Qt.
@@ -109,23 +104,21 @@ import _sounddevice_data
 _portaudio_dir = os.path.join(os.path.dirname(_sounddevice_data.__file__),
                               'portaudio-binaries')
 
-# 合作モードで離れた相手と繋ぐための入口(cloudflared)。**あれば同梱する。**
-# 無くても組み立ては通る — その exe では「同じ家の中だけの合作」になる
-# (neotja/tunnel.py の find_cloudflared を参照)。
-_tunnel_exe = os.path.join(SPECPATH, 'tools', 'cloudflared.exe')
-_tunnel_datas = [(_tunnel_exe, 'tools')] if os.path.exists(_tunnel_exe) else []
-if not _tunnel_datas:
-    print('[spec] tools/cloudflared.exe が無いので、合作はLANのみになります')
+# 大きな道具(録画・音の読み込みの ffmpeg、合作の入口の cloudflared、YouTube
+# などから落とす yt-dlp と、それが使う Deno)。**あれば同梱する。**
+#
+# datas に入れると起動のたびに全部(約 280MB)展開されるので、縮めて exe の
+# リソースへ入れ、要るときに1回だけ取り出す(neotja/tool_store.py)。
+from neotja import tool_store                 # noqa: E402
 
-# YouTube などから落とすための公式の yt-dlp.exe と、YouTube を読み解くのに
-# 使う deno.exe。**あれば同梱する**(neotja/ytdlp_exe.py を参照)。無ければ
-# 中の yt_dlp モジュール(Python 3.9 で入る古い版)で落とす。
-for _name in ('yt-dlp.exe', 'deno.exe'):
+_tools = {tool_store.FFMPEG: imageio_ffmpeg.get_ffmpeg_exe()}
+for _name in ('cloudflared.exe', 'yt-dlp.exe', 'deno.exe'):
     _p = os.path.join(SPECPATH, 'tools', _name)
     if os.path.exists(_p):
-        _tunnel_datas.append((_p, 'tools'))
+        _tools[_name] = _p
     else:
         print('[spec] tools/%s が無いので同梱しません' % _name)
+_tool_resources = tool_store.pack(_tools, os.path.join(SPECPATH, 'build', 'tools_xz'))
 
 # 非公開リポジトリから更新を取るための鍵。update_token.txt(または環境変数
 # NEOTJA_UPDATE_TOKEN)があれば neotja/_update_token.py を作って積む。無くても
@@ -136,8 +129,7 @@ a = Analysis(
     ['neotja/__main__.py'],
     pathex=[],
     binaries=[],
-    datas=_tunnel_datas + [
-        (_ffmpeg_bin_dir, 'imageio_ffmpeg/binaries'),
+    datas=[
         (_portaudio_dir, '_sounddevice_data/portaudio-binaries'),
         # 素材は TNDE の System フォルダから読むので同梱しないが、この2つは
         # 作者の自作物(デモ用の譜面と無音WAV)なので入れる。skin_cache が
@@ -228,6 +220,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    resources=_tool_resources,
     version=write_version_file(
         'NeoTJAEditor', 'NeoTJAEditor - TJA譜面エディタ', VERSION, os.path.join(SPECPATH, 'build')),
     icon='app_icon.ico',

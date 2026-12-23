@@ -549,8 +549,8 @@ class CancelToken:
 
 
 def _ffmpeg_exe() -> str:
-    import imageio_ffmpeg
-    return imageio_ffmpeg.get_ffmpeg_exe()
+    from neotja.tool_store import ffmpeg_exe
+    return ffmpeg_exe()
 
 
 def _no_window():
