@@ -1,11 +1,10 @@
 import re
 
-from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QLineEdit,
-    QPlainTextEdit, QPushButton, QSpinBox, QToolButton, QVBoxLayout,
+    QComboBox, QFormLayout, QLineEdit, QPlainTextEdit, QSpinBox, QVBoxLayout,
 )
 
+from neotja.dialogs.convert_dialog import ConvertDialog
 from neotja.measure_math import parse_measure_lines
 
 CURVES = ("直線 (Linear)", "徐々に加速 (Ease-In)", "徐々に減速 (Ease-Out)", "S字 (Ease-In-Out)")
@@ -53,7 +52,7 @@ def _meter_of(line):
     return (n, d) if n > 0 and d > 0 else None
 
 
-class HighSpeedDialog(QDialog):
+class HighSpeedDialog(ConvertDialog):
     def __init__(self, main_window, initial_text, apply_cb, parent=None,
                  span=None, base_bpm=None, base_meter=None,
                  base_scroll=None, on_scrolls=False,
@@ -117,15 +116,7 @@ class HighSpeedDialog(QDialog):
 
         # 変化カーブの欄は廃止(利用者の指定 2026-10-15)。常に直線。
 
-        line = QFrame()
-        line.setFrameShape(QFrame.HLine)
-        line.setObjectName("convertLine")
-        from neotja import theme as theme_mod
-        line.setStyleSheet("#convertLine { border: none; max-height: 1px; "
-                           "background: %s; margin: 5px 0; }"
-                           % theme_mod.COLORS["border"])
-        line.setFixedHeight(11)
-        form.addRow(line)
+        form.addRow(self._line())
 
         # 終わりの値(例 2.00)を**どこに届かせるか**。
         #
@@ -163,23 +154,7 @@ class HighSpeedDialog(QDialog):
         self._section(layout, "変換後の譜面データ", self.txt_after)
         layout.addStretch(1)
 
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
-        btn_cancel = QPushButton("キャンセル")
-        btn_cancel.clicked.connect(self.reject)
-        btn_apply = QPushButton("エディタに適用")
-        btn_apply.setObjectName("accentButton")
-        btn_apply.clicked.connect(self._apply)
-        btn_row.addWidget(btn_apply)
-        btn_row.addWidget(btn_cancel)
-        layout.addLayout(btn_row)
-        # 開始 → Enter → 終了 → Enter で適用(利用者の指定 2026-12-24)。
-        # 既定のボタンが Enter を拾う前に、欄のほうで受ける(eventFilter)。
-        # 本文の欄(QPlainTextEdit)の中では今までどおり改行が入る。
-        from neotja.dialogs import set_default_button
-        set_default_button(self, btn_apply)
-        for ed in (self.ed_start, self.ed_end):
-            ed.installEventFilter(self)
+        self._buttons(layout)
 
         self.txt_before.textChanged.connect(self._preview)
         for w, sig in (
@@ -191,65 +166,6 @@ class HighSpeedDialog(QDialog):
             sig.connect(self._preview)
 
         self._preview()
-
-    def _section(self, layout, title, body, opened=False):
-        """見出しを押すと開け閉めできる欄。"""
-        btn = QToolButton()
-        btn.setText(title)
-        btn.setCheckable(True)
-        btn.setChecked(opened)
-        btn.setAutoRaise(True)
-        btn.setFocusPolicy(Qt.NoFocus)
-        btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        btn.setStyleSheet("QToolButton, QToolButton:checked, QToolButton:hover "
-                          "{ background: transparent; border: none; padding: 2px 0; }")
-
-        def flip(on):
-            btn.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
-            body.setVisible(on)
-            # 開け閉めしたぶんだけ窓の高さを合わせる(幅はそのまま)。
-            QTimer.singleShot(0, self._fit_height)
-        btn.setArrowType(Qt.DownArrow if opened else Qt.RightArrow)
-        layout.addWidget(btn)
-        layout.addWidget(body)
-        body.setVisible(opened)
-        btn.toggled.connect(flip)
-        return btn
-
-    def _fit_height(self):
-        self.layout().activate()
-        self.resize(self.width(), self.minimumSizeHint().height())
-
-    def showEvent(self, ev):
-        super().showEvent(ev)
-        self._fit_height()
-        self._focus(self.ed_start)
-
-    @staticmethod
-    def _focus(ed):
-        ed.setFocus()
-        ed.selectAll()
-
-    @staticmethod
-    def _number(ed):
-        try:
-            v = float(ed.text())
-        except ValueError:
-            return None
-        return v if abs(v) < 1e9 else None      # nan / inf は数として扱わない
-
-    def eventFilter(self, obj, ev):
-        if (ev.type() == QEvent.KeyPress
-                and ev.key() in (Qt.Key_Return, Qt.Key_Enter)
-                and obj in (self.ed_start, self.ed_end)):
-            if ev.isAutoRepeat():
-                return True     # 押しっぱなしで2つの欄を通り過ぎない
-            if obj is self.ed_start:
-                self._focus(self.ed_end)
-            else:
-                self._apply()
-            return True
-        return super().eventFilter(obj, ev)
 
     def _first_scroll_text(self, raw):
         """範囲に入っている1本目の #SCROLL の値の字面。無ければ手前の値。"""
@@ -762,11 +678,8 @@ class HighSpeedDialog(QDialog):
         return out
 
     def _apply(self):
-        # 数字が入っていない欄があれば、閉じずにそこへカーソルを移す。
-        for ed in (self.ed_start, self.ed_end):
-            if self._number(ed) is None:
-                self._focus(ed)
-                return
+        if not self._numbers_ok():
+            return
         t = self.txt_after.toPlainText().strip()
         if t:
             self.apply_cb(t)

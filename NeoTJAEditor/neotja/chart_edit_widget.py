@@ -2511,6 +2511,10 @@ class ChartEditWaveform(WaveformWidget):
                                                 self._measure_grid(a0[0]))
             self._range_end = self._range_key(a1[0], a1[1],
                                               self._measure_grid(a1[0]))
+            t = self._x_to_sec(lo_x) - 1e-4
+            whole = (t <= (self._bar_time(0) or 0.0)
+                     or self._address_from_time(max(0.0, t)) != a0)
+            self._drag_range = (self._range_start, self._range_end, whole)
 
     #: 帯(ゴーゴー)の端の名前。つかんだときは「同じ側の端」だけを動かす。
     SPAN_EDGE_NAMES = ("GOGOSTART", "GOGOEND")
@@ -2581,6 +2585,46 @@ class ChartEditWaveform(WaveformWidget):
         if slot >= grid:
             return (m + 1, 0)
         return (m, max(0, slot))
+
+    def strobe_span(self):
+        """ストロボ変換の相手 (始まり, 終わりの手前まで)。単位は小節。
+
+        上の目盛りで選んだ小節 → 囲んだ範囲 → 選んだ音符、の順。無ければ None。
+        囲んだときは**中に入ったグリッド**だけを数える(小節の頭の音符は少し
+        左から囲むので、手前の小節の最後のグリッドまで巻き込まないため)。"""
+        ms = self.selected_measures()
+        if ms:
+            if ms[-1] - ms[0] + 1 != len(ms):
+                return None                 # 飛び飛びの小節は1つの範囲にできない
+            return Fraction(ms[0]), Fraction(ms[-1] + 1)
+        lo = hi = None
+        if self.has_range():
+            a, b = sorted((self._range_start, self._range_end))
+            lo, hi = a[0] + a[1], b[0] + b[1]
+            drag = self._drag_range
+            if drag is not None and drag[:2] == (self._range_start,
+                                                 self._range_end):
+                step = Fraction(1, self._measure_grid(a[0]))
+                if not drag[2]:
+                    lo += step              # 頭のグリッドは囲みの外
+                # 小節の頭のグリッドで終わったら、その小節は選んでいない
+                # (小節の終わりまで囲もうとして、少し行き過ぎただけ)。
+                if hi.denominator != 1:
+                    hi += Fraction(1, self._measure_grid(b[0]))
+                if hi > lo:
+                    return lo, hi
+                lo = hi = None
+        ps = self.selection_pos_span()
+        if ps is not None:
+            end = ps[1] + Fraction(1, self._measure_grid(int(ps[1])))
+            lo = ps[0] if lo is None else min(lo, ps[0])
+            hi = end if hi is None else max(hi, end)
+        if lo is None or hi <= lo:
+            return None
+        return lo, hi
+
+    #: 囲んで張った帯の控え (始まり, 終わり, 頭のグリッドも囲みに入っているか)。
+    _drag_range = None
 
     def has_range(self):
         return (self._range_start is not None and self._range_end is not None
@@ -2993,6 +3037,12 @@ class ChartEditWaveform(WaveformWidget):
         ins = menu.addAction("小節を前に挿入…")
         ins.setData("measure_insert")
         ins.triggered.connect(self.open_measure_insert)
+        # 選んだ小節をそのままストロボにする(利用者の指定 2026-12-24)。
+        if self._tool_cb is not None:
+            st = menu.addAction("ストロボ変換…")
+            st.setData("strobe_convert")
+            st.setEnabled(self.strobe_span() is not None)
+            st.triggered.connect(lambda _c=False: self._tool_cb("strobe_convert"))
         # 消すのは Delete と同じ所へ(利用者の指定 2026-11-05)。
         dele = menu.addAction("小節を削除	Delete")
         dele.setData("measure_delete")
@@ -3008,6 +3058,7 @@ class ChartEditWaveform(WaveformWidget):
     # ノーツ間隔リサイズとストロボ生成は、ツールバーにあるのでここからは
     # 外した(利用者の指定 2026-10-31)。
     CHART_TOOLS = (("highspeed", "ハイスピ変換…", True),
+                   ("strobe_convert", "ストロボ変換…", True),
                    ("reverse", "あべこべ反転", True))
     _tool_cb = None
 

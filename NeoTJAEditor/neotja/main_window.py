@@ -4626,6 +4626,9 @@ class MainWindow(QMainWindow):
                  "resize": self.open_measure_converter,
                  "reverse": self.reverse_don_ka,
                  "strobe": self.open_strobe_tool}
+        if name == "strobe_convert":
+            self.open_strobe_convert()
+            return
         fn = funcs.get(name)
         if fn is None:
             return
@@ -6490,38 +6493,11 @@ class MainWindow(QMainWindow):
     # 同時再生(難易度を縦に並べて見る)
     # ------------------------------------------------------------------
     def open_strobe_tool(self):
-        cursor = self.editor.textCursor()
-        pos = cursor.position()
+        # ストロボは #MEASURE と #SCROLL を一時的に書き換えるので、終わったら
+        # カーソルの手前で効いていた値へ戻す。
+        from neotja.strobe_convert import state_at
         text = self.editor.toPlainText()
-        text_before_cursor = text[:from_qt(text, pos)]
-        lines = text_before_cursor.split("\n")
-        current_bpm = "120"
-        full_text = self.editor.toPlainText().split("\n")
-        for line in full_text:
-            if line.startswith("BPM:"):
-                current_bpm = line[4:].strip()
-                break
-        for line in reversed(lines):
-            match = re.search(r"#BPMCHANGE\s+([0-9.]+)", line)
-            if match:
-                current_bpm = match.group(1)
-                break
-        # ストロボは #MEASURE を一時的に書き換えるので、終わったら元に戻す
-        # 必要がある。以前は 4/4 決め打ちで、3/4 等の曲でストロボを入れると
-        # そこから拍子が 4/4 に化けていた。カーソル手前の #MEASURE を拾う。
-        current_measure = "4/4"
-        for line in reversed(lines):
-            match = re.search(r"#MEASURE\s+(\d+\s*/\s*\d+)", line)
-            if match:
-                current_measure = match.group(1).replace(" ", "")
-                break
-        current_scroll = "1.000"
-        for line in reversed(lines):
-            match = re.search(r"#SCROLL\s+([0-9.]+)", line)
-            if match:
-                current_scroll = match.group(1)
-                break
-
+        st = state_at(text, from_qt(text, self.editor.textCursor().position()))
         from neotja.dialogs.strobe_dialog import StrobeGeneratorDialog
 
         def apply(new_text):
@@ -6531,9 +6507,48 @@ class MainWindow(QMainWindow):
             self.editor.mark_edited(start, self.editor.textCursor().position())
             self.setWindowModified(True)
             self._force_update()
-        StrobeGeneratorDialog(self, current_bpm, apply,
-                              restore_measure=current_measure,
-                              restore_scroll=current_scroll).exec()
+        StrobeGeneratorDialog(self, st.bpm, apply,
+                              restore_measure=st.meter,
+                              restore_scroll=st.scroll).exec()
+
+    def open_strobe_convert(self):
+        """作譜ペインで選んだ範囲を、長さも音符もそのままストロボにする
+        (利用者の指定 2026-12-24)。"""
+        from neotja.strobe_convert import StrobeError, StrobeRange
+        ce = getattr(self.preview_dock, "chart_edit", None)
+        span = ce.strobe_span() if ce is not None else None
+        text = self.editor.toPlainText()
+        key = self._course_key_in(text)
+        course = self.analyzer.course_line_range(text, key) if key else None
+        if span is None or course is None:
+            self.statusBar().showMessage("ストロボにする小節を選んでください。", 4000)
+            return
+        with note_edit.editing_branch(self._preview_branch_level,
+                                      self._preview_branch_path):
+            spans = note_edit.measure_spans(
+                text, note_edit.course_body_span(text, course))
+        try:
+            rng = StrobeRange(text, spans, *span)
+        except StrobeError as e:
+            QMessageBox.information(self, "ストロボ変換", str(e))
+            return
+
+        def apply(new_text):
+            tc = self.editor.textCursor()
+            tc.setPosition(to_qt(text, rng.start))
+            tc.setPosition(to_qt(text, rng.end), QTextCursor.KeepAnchor)
+            start = tc.selectionStart()
+            tc.insertText(new_text)
+            # 小節の番号が変わるので、選んだままにしない。
+            ce.clear_selection()
+            ce.clear_range()
+            self.editor.mark_edited(start, tc.position())
+            self.setWindowModified(True)
+            self._force_update()
+        from neotja.dialogs.strobe_convert_dialog import StrobeConvertDialog
+        dlg = StrobeConvertDialog(self, rng, apply, self.analyzer)
+        dlg.exec()
+        dlg.deleteLater()
 
     def start_discord_presence(self):
         """Discord の「プレイ中」表示を始める。起動の入口(__main__)からだけ
