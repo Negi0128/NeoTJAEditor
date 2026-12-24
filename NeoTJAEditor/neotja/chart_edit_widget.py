@@ -2587,16 +2587,22 @@ class ChartEditWaveform(WaveformWidget):
         return (m, max(0, slot))
 
     def strobe_span(self):
-        """ストロボ変換の相手 (始まり, 終わりの手前まで)。単位は小節。
+        """ストロボ変換の相手 (始まり, 終わりの手前まで, 終わりの音符も選んだか)。
+        単位は小節。無ければ None。
 
-        上の目盛りで選んだ小節 → 囲んだ範囲 → 選んだ音符、の順。無ければ None。
+        上の目盛りで選んだ小節 → 選んだ音符(2つ以上) → 囲んだ範囲、の順。
+        音符を選んだときは、最初の音符から最後の音符まで(利用者の指定
+        2026-12-24。ハイスピ変換と同じ感覚で使う)。
         囲んだときは**中に入ったグリッド**だけを数える(小節の頭の音符は少し
         左から囲むので、手前の小節の最後のグリッドまで巻き込まないため)。"""
         ms = self.selected_measures()
         if ms:
             if ms[-1] - ms[0] + 1 != len(ms):
                 return None                 # 飛び飛びの小節は1つの範囲にできない
-            return Fraction(ms[0]), Fraction(ms[-1] + 1)
+            return Fraction(ms[0]), Fraction(ms[-1] + 1), False
+        ps = self.selection_pos_span()
+        if ps is not None and ps[1] > ps[0]:
+            return Fraction(ps[0]), Fraction(ps[1]), True
         lo = hi = None
         if self.has_range():
             a, b = sorted((self._range_start, self._range_end))
@@ -2611,17 +2617,12 @@ class ChartEditWaveform(WaveformWidget):
                 # (小節の終わりまで囲もうとして、少し行き過ぎただけ)。
                 if hi.denominator != 1:
                     hi += Fraction(1, self._measure_grid(b[0]))
-                if hi > lo:
-                    return lo, hi
-                lo = hi = None
-        ps = self.selection_pos_span()
+        if lo is not None and hi > lo:
+            return lo, hi, False
         if ps is not None:
-            end = ps[1] + Fraction(1, self._measure_grid(int(ps[1])))
-            lo = ps[0] if lo is None else min(lo, ps[0])
-            hi = end if hi is None else max(hi, end)
-        if lo is None or hi <= lo:
-            return None
-        return lo, hi
+            # 音符1つだけ。その音符のグリッド1つぶん。
+            return ps[0], ps[0] + Fraction(1, self._measure_grid(int(ps[0]))), False
+        return None
 
     #: 囲んで張った帯の控え (始まり, 終わり, 頭のグリッドも囲みに入っているか)。
     _drag_range = None

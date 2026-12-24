@@ -35,8 +35,12 @@ class StrobeConvertDialog(ConvertDialog):
         self.cb_curve = QComboBox()
         self.cb_curve.addItems(list(CURVES))
         form.addRow("変化カーブ", self.cb_curve)
-        self.ed_note = QLineEdit("1")
-        form.addRow("音符の SCROLL", self.ed_note)
+        # 流れてくる音符の速さ。範囲に音符があるときだけ出す(利用者の指定
+        # 2026-12-24)。終了は、自分で打つまで開始と同じ値。
+        self.ed_note, self.ed_note_end = QLineEdit("1"), QLineEdit("1")
+        if rng.has_notes:
+            form.addRow("音符の開始 SCROLL", self.ed_note)
+            form.addRow("音符の終了 SCROLL", self.ed_note_end)
         self.sp_prec = QSpinBox()
         self.sp_prec.setRange(1, 5)
         self.sp_prec.setValue(3)
@@ -55,24 +59,20 @@ class StrobeConvertDialog(ConvertDialog):
         self._wait.setSingleShot(True)
         self._wait.setInterval(80)
         self._wait.timeout.connect(self._convert)
-        self._linked = True
-        self.ed_end.textEdited.connect(self._unlink)
-        self.ed_start.textChanged.connect(self._follow)
+        self._own = set()               # 自分で打った終了の欄
+        for a, b in ((self.ed_start, self.ed_end),
+                     (self.ed_note, self.ed_note_end)):
+            b.textEdited.connect(lambda _t, b=b: self._own.add(b))
+            a.textChanged.connect(
+                lambda t, b=b: None if b in self._own else b.setText(t))
         for sig in (self.ed_start.textChanged, self.ed_end.textChanged,
-                    self.ed_note.textChanged, self.cb_curve.currentTextChanged,
-                    self.sp_prec.valueChanged):
+                    self.ed_note.textChanged, self.ed_note_end.textChanged,
+                    self.cb_curve.currentTextChanged, self.sp_prec.valueChanged):
             sig.connect(lambda *_: self._wait.start())
         self._convert()
 
     def _must(self):
-        return (self.ed_start, self.ed_end, self.ed_note)
-
-    def _unlink(self, *_):
-        self._linked = False
-
-    def _follow(self, text):
-        if self._linked:
-            self.ed_end.setText(text)
+        return (self.ed_start, self.ed_end, self.ed_note, self.ed_note_end)
 
     def _convert(self):
         self._wait.stop()
@@ -81,7 +81,7 @@ class StrobeConvertDialog(ConvertDialog):
             return False
         self._result, core = self._rng.build(
             vals[0], vals[1], self.cb_curve.currentText(),
-            self.sp_prec.value(), vals[2])
+            self.sp_prec.value(), vals[2:])
         self.preview.set_text(core)
         self._show_text()
         return True

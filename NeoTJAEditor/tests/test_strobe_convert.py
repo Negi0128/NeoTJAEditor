@@ -24,9 +24,9 @@ def spans_of(text):
     return note_edit.measure_spans(text, note_edit.course_body_span(text, rng))
 
 
-def convert(body, a, b, s=90, e=90, ns=1):
+def convert(body, a, b, s=90, e=90, ns=(1, 1), tail=False):
     text = HEAD + body + "#END\n"
-    r = StrobeRange(text, spans_of(text), F(a), F(b))
+    r = StrobeRange(text, spans_of(text), F(a), F(b), tail)
     new, core = r.build(s, e, CURVE, 3, ns)
     return text, text[:r.start] + new + text[r.end:], core
 
@@ -98,7 +98,7 @@ class StrobeConvertTest(unittest.TestCase):
         old, new, _ = convert(body, 1, 2)
         n = len(spans_of(new))
         again = StrobeRange(new, spans_of(new), 1, n - 1)
-        got = again.build(40, 40, CURVE, 3, 1)[0]
+        got = again.build(40, 40, CURVE, 3, (1, 1))[0]
         self.same(old, new[:again.start] + got + new[again.end:])
         self.assertEqual(got.count("ストロボ開始"), 1)
 
@@ -115,6 +115,29 @@ class StrobeConvertTest(unittest.TestCase):
         self.assertEqual((st.bpm, st.meter, st.scroll), ("170", "3.5/4", "-2"))
         self.assertEqual(state_at(text, len(text)).scroll, "1")
 
+    def test_selected_notes(self):
+        # 利用者の例(2026-12-24): 6つの音符を選ぶと1小節目がストロボになり、
+        # 次の小節は小節線だけ消える。
+        body = "1000200010102000,\n1,\n1,\n"
+        old, new, core = convert(body, 0, 1, 90, 90, (1, 2), True)
+        _a, b = self.same(old, new)
+        for n, v in zip(b, (1, 1.25, 1.5, 1.625, 1.75, 2, 1)):
+            self.assertAlmostEqual(n[3], v)
+        self.assertTrue(new.endswith(
+            "// --- ストロボ終了 ---\n#SCROLL 2\n#BARLINEOFF\n#MEASURE 1/1\n1,\n"
+            "#SCROLL 1\n#MEASURE 4/4\n#BARLINEON\n1,\n#END\n"), new[-160:])
+        self.assertTrue(core.endswith("#SCROLL 2\n1,"))
+        # 途中の音符から途中の音符まで。後ろの音符の SCROLL は元のまま。
+        for body in ("1111,\n#SCROLL 3\n1212,\n1,\n",
+                     "1111,\n12\n#SCROLL 3\n12,\n1,\n"):
+            old, new, _ = convert(body, F(1, 2), F(3, 2), 90, 90, (2, 4), True)
+            a, b = self.same(old, new)
+            self.assertEqual([n[3] for n in b[:2] + b[7:]],
+                             [n[3] for n in a[:2] + a[7:]])
+            self.assertEqual((b[2][3], b[4][3], b[6][3]), (2, 3, 4))
+        old, new, _ = convert("1111,\n5008,\n1,\n", 0, 1, tail=True)
+        self.same(old, new)
+
     def test_pane_span(self):
         from neotja.chart_edit_widget import ChartEditWaveform
         ce = ChartEditWaveform(show_demo=False, show_stereo=False)
@@ -122,21 +145,23 @@ class StrobeConvertTest(unittest.TestCase):
         ce._measure_grid = lambda m: 16
         self.assertIsNone(ce.strobe_span())
         ce.set_selected_measures([2, 3])
-        self.assertEqual(ce.strobe_span(), (2, 4))
+        self.assertEqual(ce.strobe_span(), (2, 4, False))
         ce.set_selected_measures([2, 4])                 # 飛び飛び
         self.assertIsNone(ce.strobe_span())
         ce.set_selected_measures([])
         a, b = (1, F(15, 16)), (2, F(15, 16))
         ce._range_start, ce._range_end = a, b
-        self.assertEqual(ce.strobe_span(), (F(31, 16), F(47, 16)))   # Tab の帯
+        self.assertEqual(ce.strobe_span(), (F(31, 16), F(47, 16), False))   # Tab の帯
         ce._drag_range = (a, b, False)        # 小節の少し左から終わりまで囲んだ
-        self.assertEqual(ce.strobe_span(), (2, 3))
+        self.assertEqual(ce.strobe_span(), (2, 3, False))
         ce._range_end = (3, F(0))             # 少し行き過ぎた
         ce._drag_range = (a, (3, F(0)), False)
-        self.assertEqual(ce.strobe_span(), (2, 3))
+        self.assertEqual(ce.strobe_span(), (2, 3, False))
         ce.clear_range()
         ce.set_selection({("note", F(5, 4)), ("note", F(3, 2))})
-        self.assertEqual(ce.strobe_span(), (F(5, 4), F(25, 16)))
+        self.assertEqual(ce.strobe_span(), (F(5, 4), F(3, 2), True))
+        ce.set_selection({("note", F(5, 4))})
+        self.assertEqual(ce.strobe_span(), (F(5, 4), F(21, 16), False))
 
     def test_dialog_enter_flow(self):
         from neotja.dialogs.strobe_convert_dialog import StrobeConvertDialog
