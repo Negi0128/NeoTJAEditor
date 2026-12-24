@@ -18,7 +18,7 @@ _SETTINGS_KEYS = (
     "preview_show_fps", "preview_modes_legacy", "command_panel_follow",
     "play_reflect_edits",
     "chart_edit_tail_measure", "chart_edit_wave_gain",
-    "chart_edit_move_basis",
+    "chart_edit_move_basis", "strobe_note_edit",
     "collab_name",
     "preview_bottom_mode",
     "peepo_edit_redraw_fps",
@@ -205,6 +205,8 @@ def default_settings() -> dict:
         "nameplate_profile_index": 0,
         # 実験的機能: アレンジ譜面(表=本家 / 裏=アレンジ を重ねて見る)。
         "arrange_ref": False,
+        # 実験的機能: 作譜モードで、ストロボの中の音符を直接置く・動かす。
+        "strobe_note_edit": False,
         # 実験的機能: NeoTJAPlayer の演奏モード(自分で叩いて判定する)。
         # オンにするとコース選択のあとに「再生／演奏」を選ぶ画面が出る。
         "player_play_mode": False,

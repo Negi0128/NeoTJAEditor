@@ -1347,7 +1347,10 @@ class ChartEditWaveform(WaveformWidget):
         m, slot = self._cur_measure, self._cur_slot
         g = self._measure_grid(m)
         lo = self._address_time(m, slot, g)
-        if slot + 1 < g:
+        if self._strobe_run_of(m) is not None:
+            m, slot = self._step_addr(m, slot, 1)
+            hi = self._address_time(m, slot, self._measure_grid(m))
+        elif slot + 1 < g:
             hi = self._address_time(m, slot + 1, g)
         else:
             hi = self._address_time(m + 1, 0, self._measure_grid(m + 1))
@@ -1548,7 +1551,7 @@ class ChartEditWaveform(WaveformWidget):
     def _address_time(self, m, slot, grid):
         """(小節, スロット) の時刻。既知の小節の外でも返す。"""
         if getattr(self, 'note_timing', None) is not None and grid > 0:
-            return float(self.note_timing.time_at(Fraction(m) + Fraction(slot, grid))) - self.offset
+            return float(self.note_timing.time_at(Fraction(m) + Fraction(slot) / grid)) - self.offset
         t0 = self._bar_time(m)
         if t0 is None or grid <= 0:
             return None
@@ -1556,11 +1559,207 @@ class ChartEditWaveform(WaveformWidget):
         span = (t1 - t0) if (t1 is not None and t1 > t0) else self._measure_len()
         return t0 + span * (slot / grid)
 
+    # -- ストロボの中のグリッド ------------------------------------------
+    # ストロボは 1ms ほどの小節の並びなので、そのままでは1小節 = 1マスに
+    # なって、1/16 などの位置へ置けない。印のあるストロボの中だけは、
+    # 普通の小節が続いているものとして目盛りを通す。そこでの「スロット」は
+    # 分数(その細かい小節の中の割合)になる。
+    _strobe_cache = None
+
+    def forget_strobes(self):
+        """環境設定で入り切りしたとき。次に使うときに数え直す。"""
+        self._strobe_cache = None
+        self._clamp_cursor()
+        self._bump_strip()
+        self.update()
+
+    def _strobe_runs(self):
+        """印のあるストロボ。小節が変わったときだけ数え直す。"""
+        raw, timing = self._bar_times_raw, getattr(self, "note_timing", None)
+        if not raw or timing is None or self._op_cb is None:
+            return ()
+        got = self._strobe_cache
+        if (got is not None and got[0] is raw and got[1] is timing
+                and got[2] is self._meter_changes):
+            return got[3]
+        found = (self._op_cb({"kind": "peek_strobes"}) or {}).get("runs") or ()
+        out = []
+        if found:
+            times = [c[0] for c in self._meter_changes or ((0.0, 4, 4),)]
+            meters = self._meter_changes or ((0.0, 4, 4),)
+
+            def size(m):
+                if not 0 <= m < len(raw):
+                    return Fraction(0)
+                i = max(0, bisect.bisect_right(times, raw[m] + 1e-9) - 1)
+                _t, num, den = meters[i]
+                return Fraction(num, den) if num > 0 and den > 0 else Fraction(1)
+            for lo, hi in found:
+                if hi + 1 >= len(raw) or any(
+                        raw[i + 1] - raw[i] >= 0.05 for i in range(lo, hi + 1)):
+                    continue
+                off = [Fraction(0)]
+                for m in range(lo, hi + 1):
+                    off.append(off[-1] + size(m))
+                # 小節の途中から始まるときは、その小節の頭から数えた目盛り。
+                pre = size(lo - 1)
+                whole = max(size(i) for i in (lo - 2, lo - 1, hi + 1, hi + 2))
+                out.append({"lo": lo, "hi": hi, "off": off,
+                            "phase": pre if pre < whole else Fraction(0)})
+        self._strobe_cache = (raw, timing, self._meter_changes, out)
+        return out
+
+    def _strobe_run_of(self, m):
+        """m 小節目を含むストロボ。無ければ None。"""
+        for r in self._strobe_runs():
+            if r["lo"] <= m <= r["hi"]:
+                return r
+        return None
+
+    def _strobe_addr(self, run, q):
+        """ストロボの頭からの長さ q の住所。終わりに届けば次の小節の頭。"""
+        off = run["off"]
+        q = max(Fraction(0), q)
+        if q >= off[-1]:
+            return run["hi"] + 1, 0
+        i = bisect.bisect_right(off, q) - 1
+        f = (q - off[i]) / (off[i + 1] - off[i])
+        m = run["lo"] + i
+        return m, f * self._measure_grid(m)
+
+    def _strobe_len(self, run, m, slot):
+        """住所 → ストロボの頭からの長さ。"""
+        i = m - run["lo"]
+        off = run["off"]
+        return off[i] + (off[i + 1] - off[i]) * Fraction(slot) / self._measure_grid(m)
+
+    def _strobe_snap(self, run, m, frac, nearest):
+        step = Fraction(1, max(1, self._grid))
+        k = (run["phase"] + self._strobe_len(run, m, frac * self._measure_grid(m))) / step
+        k = (math.floor(k + Fraction(1, 2)) if nearest
+             else math.floor(k + Fraction(1, 10 ** 6)))
+        return self._strobe_addr(run, k * step - run["phase"])
+
+    def _step_addr(self, m, slot, step):
+        """1グリッド隣の住所(step は ±1)。端では None。"""
+        run = self._strobe_run_of(m)
+        if run is not None:
+            g = Fraction(1, max(1, self._grid))
+            q = self._strobe_len(run, m, slot)
+            k = (run["phase"] + q) / g
+            k = math.floor(k) + 1 if step > 0 else math.ceil(k) - 1
+            to = k * g - run["phase"]
+            if to >= 0 or q > 0:
+                return self._strobe_addr(run, to)
+            m, slot = run["lo"], 0
+        slot += step
+        if slot >= self._measure_grid(m):
+            return (m + 1, 0) if m + 1 < self._measure_count() else None
+        if slot >= 0:
+            return m, slot
+        if m <= 0:
+            return None
+        run = self._strobe_run_of(m - 1)
+        if run is not None:
+            g = Fraction(1, max(1, self._grid))
+            k = math.ceil((run["phase"] + run["off"][-1]) / g) - 1
+            return self._strobe_addr(run, k * g - run["phase"])
+        return m - 1, self._measure_grid(m - 1) - 1
+
+    @staticmethod
+    def _key_pos(key):
+        return Fraction(key[0]) + Fraction(key[1])
+
+    def _addr_pos(self, addr):
+        m, slot = addr
+        return Fraction(m) + Fraction(slot) / self._measure_grid(m)
+
+    def _strobe_op(self, op):
+        """ストロボに掛かる操作なら、組み直す操作へ置き換える。違えば None。"""
+        kind = op.get("kind")
+        if kind not in ("key", "place", "fill", "delete", "delete_items", "long",
+                        "paste_items") or not self._strobe_runs():
+            return None
+
+        def inside(p):
+            return self._strobe_run_of(int(p)) is not None
+
+        def touches(p0, p1):
+            return any(r["lo"] <= p1 and p0 < r["hi"] + 1 for r in self._strobe_runs())
+        if kind == "delete_items":
+            items = op.get("items") or []
+            ps = [Fraction(*i["pos"]) for i in items if i.get("kind") == "note"]
+            if len(ps) != len(items) or not any(map(inside, ps)):
+                return None
+            return {"kind": "strobe_notes", "moves": [(p, None) for p in ps]}
+        if kind == "paste_items":
+            if not inside(op["dest"]):
+                return None
+            return {"kind": "strobe_notes",
+                    "error": "ストロボの中へは貼り付けられません。"}
+        a = op.get("a")
+        if a is None:
+            return None
+        b = op.get("b")
+        pa = self._addr_pos(a)
+        pb = pa if b is None else self._addr_pos(b)
+        a, b, pa, pb = (a, b, pa, pb) if pa <= pb else (b, a, pb, pa)
+        if not touches(pa, pb):
+            return None
+        if kind == "long":
+            return {"kind": "strobe_notes",
+                    "error": "ストロボの中に連打や風船は置けません。"}
+        if kind == "delete" and pb > pa:
+            self._ensure_object_index()
+            ps = [k[-1] for k in self._objects_by_key
+                  if k[0] == "note" and pa <= k[-1] <= pb]
+            return {"kind": "strobe_notes", "moves": [(p, None) for p in ps]}
+        char = "0" if kind == "delete" else op["char"]
+        sets, at = [(pa, char, kind == "key")], a
+        while kind == "fill" and self._addr_pos(at) < pb:
+            at = self._step_addr(at[0], at[1], 1)
+            if at is None:
+                break
+            sets.append((self._addr_pos(at), char, False))
+        return {"kind": "strobe_notes", "sets": sets}
+
+    def _strobe_plan(self):
+        """つかんで動かしている音符の {元の位置: 行き先}。
+
+        ストロボに出入りしないときは None(今までの計算に任せる)。"""
+        dr = self._note_drag
+        if dr is None or self._drag_tail() or not self._strobe_runs():
+            return None
+        ps = sorted(k[-1] for k in self._drag_keys() if k[0] == "note")
+        if not ps:
+            return None
+        base = dr.get("anchor")
+        t0 = self._time_of_pos(base if base is not None else ps[0])
+        to = self._address_from_time(
+            max(0.0, t0 + self._drag_dx(dr) * self._seconds_per_pixel()), nearest=True)
+        if to is None:
+            return None
+        key = (to, tuple(ps), self._grid)
+        if dr.get("strobe_key") != key:
+            dt = self._address_time(to[0], to[1], self._measure_grid(to[0])) - t0
+            plan = {}
+            for p in ps:
+                addr = self._address_from_time(
+                    max(0.0, self._time_of_pos(p) + dt), nearest=True)
+                plan[p] = self._addr_pos(addr)
+            if not any(self._strobe_run_of(int(x)) for kv in plan.items() for x in kv):
+                plan = None
+            dr["strobe_key"], dr["strobe_plan"] = key, plan
+        return dr["strobe_plan"]
+
     def _clamp_cursor(self):
         n = self._measure_count()
         self._cur_measure = max(0, min(self._cur_measure, n - 1))
+        if (isinstance(self._cur_slot, Fraction)
+                and self._strobe_run_of(self._cur_measure) is not None):
+            return                      # ストロボの中(スロットは割合)
         self._cur_slot = max(
-            0, min(self._cur_slot, self._measure_grid(self._cur_measure) - 1))
+            0, min(int(self._cur_slot), self._measure_grid(self._cur_measure) - 1))
 
     def cursor_time(self):
         t = self._address_time(self._cur_measure, self._cur_slot,
@@ -1580,19 +1779,10 @@ class ChartEditWaveform(WaveformWidget):
         m, slot = self._cur_measure, self._cur_slot
         step = 1 if delta > 0 else -1
         for _ in range(abs(int(delta))):
-            slot += step
-            if slot >= self._measure_grid(m):
-                if m + 1 >= count:
-                    slot = self._measure_grid(m) - 1
-                    break
-                m += 1
-                slot = 0
-            elif slot < 0:
-                if m <= 0:
-                    slot = 0
-                    break
-                m -= 1
-                slot = self._measure_grid(m) - 1
+            to = self._step_addr(m, slot, step)
+            if to is None:
+                break
+            m, slot = to
         self._cur_measure, self._cur_slot = m, slot
         self._clamp_cursor()
         self._cursor_changed()
@@ -1603,6 +1793,9 @@ class ChartEditWaveform(WaveformWidget):
             try:
                 pos = self.note_timing.position_at(Fraction(str(t + self.offset)))
                 m = int(pos)
+                run = self._strobe_run_of(m)
+                if run is not None:
+                    return self._strobe_snap(run, m, pos - m, nearest)
                 g = self._measure_grid(m)
                 s = float((pos - m) * g)
                 slot = int(round(s)) if nearest else int(math.floor(s + 1e-7))
@@ -2575,12 +2768,14 @@ class ChartEditWaveform(WaveformWidget):
     def _range_key(m, slot_or_frac, grid=None):
         if grid is None:
             return (int(m), Fraction(slot_or_frac))
-        return (int(m), Fraction(int(slot_or_frac), int(grid)))
+        return (int(m), Fraction(slot_or_frac) / int(grid))
 
     def _key_to_slot(self, key):
         """範囲の端(小節, 割合)を今のグリッドの (小節, スロット) へ丸める。"""
         m, frac = key
         grid = self._measure_grid(m)
+        if self._strobe_run_of(m) is not None:
+            return m, frac * grid
         slot = int(round(frac * grid))
         if slot >= grid:
             return (m + 1, 0)
@@ -2734,6 +2929,14 @@ class ChartEditWaveform(WaveformWidget):
         # 読むだけのときは問い合わせ(peek_*)以外を通さない(二重の守り)。
         if self._read_only and not str(op.get("kind", "")).startswith("peek"):
             return None
+        to = self._strobe_op(op)
+        if to is not None:
+            return self._run_strobe_op(to)
+        # ストロボの中の住所は分数。1文字ずつの操作へは小節の頭で渡す。
+        for key in ("a", "b"):
+            v = op.get(key)
+            if v is not None and isinstance(v[1], Fraction):
+                op[key] = (v[0], int(v[1]))
         # note_edit へは「その小節をいくつに割るか」を渡す(画面の 1/G では
         # ない)。拍子が 4/4 でない小節では数が変わる。
         a = op.get("a")
@@ -2755,6 +2958,18 @@ class ChartEditWaveform(WaveformWidget):
                     # 置き換えのときは下の音符が見えたままにならないよう消す。
                     self._hide_note_at(m, slot, grid)
                     self._pending[(m, slot, grid)] = char
+        self.update()
+        return res
+
+    def _run_strobe_op(self, op):
+        """ストロボを組み直す操作。小節の数が変わるので、カーソルは時刻で戻す。"""
+        t = self.cursor_time()
+        res = self._op_cb(op)
+        if res:
+            addr = self._address_from_time(t, nearest=True)
+            if addr is not None and self._free_time is None:
+                self._cur_measure, self._cur_slot = addr
+                self._clamp_cursor()
         self.update()
         return res
 
@@ -2836,7 +3051,7 @@ class ChartEditWaveform(WaveformWidget):
         if not clip:
             return False
         m, slot, grid = self.cursor_address()
-        dest = Fraction(m) + Fraction(int(slot), int(grid))
+        dest = Fraction(m) + Fraction(slot) / int(grid)
         res = self._run_op({"kind": "paste_items", "clip": clip, "dest": dest})
         self.update()
         return bool(res)
@@ -3511,12 +3726,8 @@ class ChartEditWaveform(WaveformWidget):
         j = max(0, min(len(GRID_CHOICES) - 1, i + direction))
         if j == i:
             return
-        g0 = self._measure_grid(self._cur_measure)
-        frac = self._cur_slot / g0 if g0 else 0.0
         free = self._free_time
-        self._grid = GRID_CHOICES[j]
-        g1 = self._measure_grid(self._cur_measure)
-        self._cur_slot = min(int(round(frac * g1)), g1 - 1)
+        self._regrid(GRID_CHOICES[j])
         self._clamp_cursor()
         self.update()
         # 鳴っているあいだはシークしない。分割を変えるたびに再生位置が
@@ -3998,7 +4209,7 @@ class ChartEditWaveform(WaveformWidget):
         if self._sel:
             return {}               # 複数選んでいるときは触らせない
         cur = (Fraction(self._cur_measure)
-               + Fraction(self._cur_slot, self._measure_grid(self._cur_measure)))
+               + Fraction(self._cur_slot) / self._measure_grid(self._cur_measure))
         out = {}
         # **近くの命令だけを見る。** 種類ごとの時刻は時間順に並んでいるので
         # (_rebuild_cmd_kinds。_draw_cmd_row も並び順を前提にしている)、
@@ -4163,6 +4374,19 @@ class ChartEditWaveform(WaveformWidget):
                 self.set_selection({obj})
             self.update()
             return
+        self._note_drag = dr
+        plan = self._strobe_plan()
+        self._note_drag = None
+        if plan is not None:
+            if any(a != b for a, b in plan.items()):
+                times = [self._time_of_pos(p) for p in plan.values()]
+                if self._run_strobe_op({"kind": "strobe_notes",
+                                        "moves": sorted(plan.items())}):
+                    # 動かした音符を選んだままにする(位置は時刻から引き直す)。
+                    self.set_selection({("note", self._pos_of_time(t))
+                                        for t in times})
+            self.update()
+            return
         steps = self._drag_delta_slots(self._drag_dx(dr), dr.get("anchor"))
         if steps:
             # 「何グリッドぶん」の長さは小節ごとに違う(拍子で変わる)ので、
@@ -4241,6 +4465,9 @@ class ChartEditWaveform(WaveformWidget):
         dr = self._note_drag
         if dr is None or self._op_cb is None or self._drag_tail():
             return None
+        plan = self._strobe_plan()
+        if plan is not None:
+            return plan
         steps = self._drag_delta_slots(self._drag_dx(dr), dr.get('anchor'))
         keys = self._drag_keys()
         cache_key = (steps, tuple(sorted(keys)), dr.get('anchor'), self._move_basis)
@@ -5069,6 +5296,19 @@ class ChartEditWaveform(WaveformWidget):
             return QRect()
         return QRect(self.GRID_LABEL_X, 0, self.GRID_LABEL_W, self.RULER_H)
 
+    def _regrid(self, grid):
+        """分割を変えて、カーソルを同じ所の新しい目盛りへ置く。"""
+        m = self._cur_measure
+        run = self._strobe_run_of(m)
+        g0 = self._measure_grid(m)
+        frac = Fraction(self._cur_slot) / g0
+        self._grid = grid
+        if run is not None:
+            self._cur_measure, self._cur_slot = self._strobe_snap(run, m, frac, True)
+            return
+        g1 = self._measure_grid(m)
+        self._cur_slot = min(int(round(float(frac) * g1)), g1 - 1)
+
     def set_grid(self, grid):
         """分割を変える。カーソルの時刻上の位置はできるだけ保つ。"""
         if self._long is not None:
@@ -5076,12 +5316,8 @@ class ChartEditWaveform(WaveformWidget):
         grid = int(grid)
         if grid <= 0 or grid == self._grid:
             return
-        g0 = self._measure_grid(self._cur_measure)
-        frac = self._cur_slot / g0 if g0 else 0.0
         free = self._free_time
-        self._grid = grid
-        g1 = self._measure_grid(self._cur_measure)
-        self._cur_slot = min(int(round(frac * g1)), g1 - 1)
+        self._regrid(grid)
         self._clamp_cursor()
         self.update()
         # 鳴っているあいだはシークしない。分割を変えるたびに再生位置が
@@ -5552,6 +5788,35 @@ class ChartEditWaveform(WaveformWidget):
                 y0 = bottom - int(strip * frac)
                 for x in xs:
                     p.drawLine(x, y0, x, bottom)
+        self._draw_strobe_grid(p, bottom, strip, t0, t1)
+
+    def _draw_strobe_grid(self, p, bottom, strip, t0, t1):
+        """ストロボの中の目盛り。普通の小節と同じ見た目で通す。"""
+        if self._grid <= 0:
+            return
+        step = Fraction(1, self._grid)
+        pens = self._grid_pens()
+        for run in self._strobe_runs():
+            a, b = self._bar_time(run["lo"]), self._bar_time(run["hi"] + 1)
+            if b < t0 or a > t1:
+                continue
+            total, phase = run["off"][-1], run["phase"]
+            # 1ms ごとの小節線で白く埋まり、目盛りも音符も読めないので沈める。
+            xa, xb = self._sec_to_x(max(a, t0)), self._sec_to_x(min(b, t1))
+            row = self._row_rects().get("note")
+            p.fillRect(xa + 1, bottom - strip, xb - xa - 1,
+                       max(strip, row[1] if row else 0),
+                       QColor(16, 17, 20, 205))
+            if (b - a) * self._xs_val / float(total / step) < 4:
+                continue
+            for k in range(math.ceil(phase / step), math.ceil((phase + total) / step)):
+                m, slot = self._strobe_addr(run, k * step - phase)
+                t = self._address_time(m, slot, self._measure_grid(m))
+                if t0 <= t <= t1:
+                    pen, frac = pens[(k * step * 4).denominator == 1]
+                    p.setPen(pen)
+                    x = self._sec_to_x(t)
+                    p.drawLine(x, bottom - int(strip * frac), x, bottom)
 
     def _measure_has_tempo_break(self, m):
         """小節 m の途中で、時刻の進み方が変わるか(BPM・拍子・DELAY)。

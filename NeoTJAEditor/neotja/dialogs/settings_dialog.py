@@ -1458,6 +1458,14 @@ class SettingsDialog(QDialog):
             "「通常再生 / 軽量 / 同時再生 / 作譜」です。\n"
             "※戻すと同時再生と作譜は使えません。反映にはアプリの再起動が必要です。"))
 
+        form = self._group(outer, "作譜モード")
+        self.strobe_note_check = QCheckBox("ストロボの中の音符を直接編集する")
+        self.strobe_note_check.setChecked(bool(cfg.get("strobe_note_edit", False)))
+        form.addRow(self.strobe_note_check)
+        form.addRow(self._hint(
+            "ストロボの中にも普通の小節と同じ目盛りが出て、音符を置く・消す・"
+            "動かすことができます。ストロボは同じ値で組み直されます。"))
+
         # 枠の名前は以前「NeoTJAPlayer」だった。内蔵の再生画面のことなのに
         # 旧 Player(別 exe、v15 で廃止)と紛らわしいので「プレビュー」にした。
         form2 = self._group(outer, "プレビュー")
@@ -1567,6 +1575,8 @@ class SettingsDialog(QDialog):
         cfg["preview_modes_legacy"] = self.legacy_modes_check.isChecked()
         cfg["command_panel_follow"] = self.command_panel_follow_check.isChecked()
         cfg["chart_edit_tail_measure"] = self.tail_measure_check.isChecked()
+        cfg["strobe_note_edit"] = self.strobe_note_check.isChecked()
+        self.main_window.preview_dock.chart_edit.forget_strobes()
         cfg["player_unlocked"] = self.player_unlock_check.isChecked()
         cfg["gpu_render"] = self.gpu_render_check.isChecked()
         cfg["gpu_vsync"] = self.gpu_vsync_check.isChecked()

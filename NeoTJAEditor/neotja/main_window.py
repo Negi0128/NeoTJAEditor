@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 
 from neotja import edit_fast, genre
 from neotja import measure_edit
-from neotja import note_edit
+from neotja import note_edit, strobe_notes
 from neotja import settings as settings_mod
 from neotja.analysis_worker import AnalysisWorker
 from neotja.child_env import child_env
@@ -4500,14 +4500,31 @@ class MainWindow(QMainWindow):
             return {"value": note_edit.region_state(
                 text, rng, tuple(op["a"]), tuple(op["b"]), int(op.get("grid", 16)),
                 str(op.get("region", "")).upper())}
+        if op.get("kind") == "peek_strobes":
+            # 印のあるストロボの小節の範囲。実験的機能がオフなら無いことにする
+            # (利用者の指定 2026-12-24)。
+            if (not self.config_data.get("strobe_note_edit", False)
+                    or strobe_notes.BEGIN not in text):
+                return {"runs": []}
+            return {"runs": strobe_notes.marked_runs(text, note_edit.measure_spans(
+                text, note_edit.course_body_span(text, rng)))}
         # 命令を消した跡の行をつなぐときの折り返し(環境設定「リサイズ」)。
         op = dict(op, wraps=wraps_from_config(self.config_data))
         cs = self._collab
         shared = cs is not None and cs.is_free()
         try:
-            # 合作中は、ゴーゴーと小節線の表示を開いたままにしない。
-            res = (note_edit.run_op_closed if shared
-                   else note_edit.run_op)(text, rng, op)
+            if op.get("kind") == "strobe_notes":
+                if op.get("error"):
+                    raise strobe_notes.StrobeError(op["error"])
+                res = strobe_notes.edit(text, rng, op.get("sets") or (),
+                                        op.get("moves") or ())
+            else:
+                # 合作中は、ゴーゴーと小節線の表示を開いたままにしない。
+                res = (note_edit.run_op_closed if shared
+                       else note_edit.run_op)(text, rng, op)
+        except strobe_notes.StrobeError as exc:
+            self.statusBar().showMessage(str(exc), 5000)
+            return None
         except note_edit.OpenRegionError:
             self.statusBar().showMessage(
                 "合作: 終わりの印だけを消したり外したりはできません", 5000)
@@ -6608,7 +6625,9 @@ class MainWindow(QMainWindow):
         except sc.StrobeError as e:
             QMessageBox.information(self, "ストロボ", str(e))
             return
-        self._open_strobe_dialog(text, rng, rng.guess() or (100, 500, "直線 (Linear)", 3))
+        values = rng.guess() or (100, 500, "直線 (Linear)", 3)
+        rng.forget_shape()
+        self._open_strobe_dialog(text, rng, values)
 
     def start_discord_presence(self):
         """Discord の「プレイ中」表示を始める。起動の入口(__main__)からだけ

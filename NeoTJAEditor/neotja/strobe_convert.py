@@ -4,6 +4,7 @@
 作り方 2026-12-24)。範囲が小節の途中で始まる・終わるときは、その小節を分けて
 残りを元の長さのまま残す。位置はどれも全音符を1とした分数で持つ。
 """
+import bisect
 import math
 import re
 from fractions import Fraction
@@ -248,12 +249,8 @@ class StrobeRange(_Block):
         self._split(a - m0, b - m0)
 
     def _split(self, fa, fb):
-        heads, pos, ev = self._heads, self.total, self._events
-
-        def where(f):
-            i = int(f)
-            return pos if i >= len(heads) else heads[i][0] + heads[i][1] * (f - i)
-        self.a, self.b = where(fa), where(fb)
+        ev = self._events
+        self.a, self.b = self.where(fa), self.where(fb)
         #: 範囲の頭と終わり(差し替える本文の頭からの秒)。
         self.seconds = tuple(self._second(ev, p) for p in (self.a, self.b))
         # 範囲の頭にちょうどある命令は中へ、終わりにちょうどある命令は後ろへ。
@@ -297,7 +294,52 @@ class StrobeRange(_Block):
                     last.feed(*_cmd(c))
             self.note_scrolls.append(last.scroll)
 
+    def where(self, f):
+        """「何小節目 + 小節の中の割合」を、範囲の頭からの長さへ直す。"""
+        i = int(f)
+        if i >= len(self._heads):
+            return self.total
+        return self._heads[i][0] + self._heads[i][1] * (f - i)
+
     # -- 書き出し -------------------------------------------------------
+    #: 今の刻みの細かさのまま組み直すか(手で決めた粗い刻みを守る)。
+    keep_unit = False
+    #: どのカーブにも乗らないときの、元の値の並び [(時間の割合, 値)]。
+    _shape = None
+
+    def forget_shape(self):
+        self._shape = None
+
+    def _unit_in(self, lo, hi):
+        """lo〜hi でいちばん多い1本の長さ。"""
+        sizes = [z for p, z, _v in self._samples if lo <= p < hi]
+        return max(sorted(set(sizes)), key=sizes.count) if sizes else hi - lo
+
+    @property
+    def unit(self):
+        return self._unit_in(self.a, self.b)
+
+    def base_scroll(self):
+        """音符が1つも無いときに、流れてくる音符の速さとみなす値。"""
+        return self.tail.scroll if not self.has_tail else self.note_scrolls[-1]
+
+    def notes(self):
+        """範囲の音符 [(位置, 文字, SCROLL)]。最後の音符(has_tail)は含まない。"""
+        return [(e[0], e[2], v) for e, v in zip(
+            (e for e in self._mid if e[1] == "note"), self.note_scrolls)]
+
+    def set_notes(self, notes):
+        """範囲の音符を入れ替える。命令はそのまま。"""
+        last = self.note_scrolls[-1:] if self.has_tail else []
+        self.note_scrolls = [n[2] for n in notes] + last
+        self.has_notes = bool(self.note_scrolls)
+        put = [(p, "note", ch) for p, ch, _v in notes]
+
+        def merge(ev):
+            return sorted([e for e in ev if e[1] == "cmd"] + put,
+                          key=lambda e: (e[0], e[1] == "note"))
+        self._mid, self._keys = merge(self._mid), merge(self._keys)
+
     def _segments(self):
         """BPM が同じ区間ごとの (頭, 終わり, BPM, N または None)。"""
         cuts = [(self.a, _bpm(self.head.bpm))]
@@ -316,6 +358,9 @@ class StrobeRange(_Block):
             for p in [e[0] for e in self._keys if lo <= e[0] < hi] + [hi]:
                 d = (p - lo).denominator
                 need = need * d // math.gcd(need, d)
+            if self.keep_unit:
+                out.append((lo, hi, bpm, self._unit_in(lo, hi)))
+                continue
             n = need * max(1, round(Fraction(240000) / bpm / need))
             if not _UNIT_MS[0] <= Fraction(240000) / (bpm * n) <= _UNIT_MS[1]:
                 n = draw_divisor(bpm)
@@ -373,8 +418,13 @@ class StrobeRange(_Block):
                     out.append("#BARLINEON")
                 else:
                     t = min(1.0, (done + float((pos - lo) / bpm)) / length)
-                    write("%.*f" % (prec, start + (end - start) * curve_value(t, curve)),
-                          "0,")
+                    if self._shape:
+                        i = bisect.bisect_right(self._shape, (t + 1e-9, "~"))
+                        val = self._shape[max(0, i - 1)][1]
+                    else:
+                        val = "%.*f" % (prec, start + (end - start)
+                                        * curve_value(t, curve))
+                    write(val, "0,")
                 pos += m
             done += float((hi - lo) / bpm)
         return out
@@ -478,6 +528,7 @@ class StrobeRange(_Block):
                 best = (got, a, b, curve)
         if best is None or best[0] > 10 ** -prec:
             # どのカーブにも乗らない(手で書いたもの)。両端の値だけ使う。
+            self._shape = [(t, p[2]) for t, p in zip(ts, pts)]
             return ys[0], ys[-1], CURVES[0], prec
         return best[1], best[2], best[3], prec
 
@@ -568,6 +619,8 @@ def edit_range(text, spans, run, m):
     tail = rest is not None and rest.first in tuple("12345679")
     rng = StrobeRange(text, spans, lo, hi + 1, tail)
     rng.head_bar = _bar_before(text, spans, lo)     # 刻みの中の命令は数えない
+    ms = Fraction(240000) * rng.unit / _bpm(rng.head.bpm)
+    rng.keep_unit = not _UNIT_MS[0] <= ms <= _UNIT_MS[1]
     return rng
 
 
