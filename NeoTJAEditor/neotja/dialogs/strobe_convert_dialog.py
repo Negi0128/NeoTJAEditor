@@ -27,10 +27,10 @@ class StrobeConvertDialog(ConvertDialog):
         self._section(layout, "プレビュー", self.preview, opened=True)
 
         form = QFormLayout()
-        self.ed_start = QLineEdit("90")
+        # 初期値は利用者の指定(2026-12-24)。
+        self.ed_start = QLineEdit("100")
         form.addRow("開始 SCROLL", self.ed_start)
-        # 終了は、自分で打つまで開始と同じ値(= 速さの変わらないストロボ)。
-        self.ed_end = QLineEdit("90")
+        self.ed_end = QLineEdit("500")
         form.addRow("終了 SCROLL", self.ed_end)
         form.addRow(self._line())
         self.cb_curve = QComboBox()
@@ -60,12 +60,9 @@ class StrobeConvertDialog(ConvertDialog):
         self._wait.setSingleShot(True)
         self._wait.setInterval(80)
         self._wait.timeout.connect(self._convert)
-        self._own = set()               # 自分で打った終了の欄
-        for a, b in ((self.ed_start, self.ed_end),
-                     (self.ed_note, self.ed_note_end)):
-            b.textEdited.connect(lambda _t, b=b: self._own.add(b))
-            a.textChanged.connect(
-                lambda t, b=b: None if b in self._own else b.setText(t))
+        self._linked = True
+        self.ed_note_end.textEdited.connect(self._unlink)
+        self.ed_note.textChanged.connect(self._follow)
         for sig in (self.ed_start.textChanged, self.ed_end.textChanged,
                     self.ed_note.textChanged, self.ed_note_end.textChanged,
                     self.cb_curve.currentTextChanged, self.sp_prec.valueChanged):
@@ -74,6 +71,13 @@ class StrobeConvertDialog(ConvertDialog):
 
     def _must(self):
         return (self.ed_start, self.ed_end, self.ed_note, self.ed_note_end)
+
+    def _unlink(self, *_):
+        self._linked = False
+
+    def _follow(self, text):
+        if self._linked:
+            self.ed_note_end.setText(text)
 
     def _convert(self):
         self._wait.stop()

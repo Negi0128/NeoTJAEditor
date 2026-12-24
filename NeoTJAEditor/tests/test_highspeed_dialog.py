@@ -48,6 +48,8 @@ class HighSpeedDialogTest(unittest.TestCase):
         QTest.keyClick(d.ed_start, Qt.Key_Return)
         self.assertEqual(self.got, [])
         self.assertIs(d.focusWidget(), d.ed_end)
+        self.assertEqual(d.ed_end.selectedText(), "1.5")
+        QTest.keyClick(d.ed_end, Qt.Key_Delete)
         QTest.keyClick(d.ed_end, Qt.Key_Return)      # 空のままでは閉じない
         self.assertEqual(self.got, [])
         self.assertTrue(d.isVisible())

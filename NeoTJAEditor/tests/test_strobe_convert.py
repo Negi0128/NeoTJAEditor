@@ -178,7 +178,9 @@ class StrobeConvertTest(unittest.TestCase):
         QTest.qWait(30)
         self.assertIs(d.focusWidget(), d.ed_start)
         QTest.keyClicks(d.ed_start, "50")
-        self.assertEqual(d.ed_end.text(), "50")
+        self.assertEqual(d.ed_end.text(), "500")
+        d.ed_note.setText("2")                # 打つまでは開始と同じ値
+        self.assertEqual(d.ed_note_end.text(), "2")
         QTest.keyClick(d.ed_start, Qt.Key_Return)
         QTest.keyClicks(d.ed_end, "70")
         d._convert()
