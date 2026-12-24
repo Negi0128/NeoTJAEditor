@@ -174,6 +174,9 @@ class _Block:
         self._heads, self.total = heads, pos
         self._samples = samples
         self._events = [e for e in ev if e[2] not in (BEGIN, FINISH)]
+        #: 頭に、手前のストロボの「終了」の印が付いているか。消さずに残す。
+        self._closes = next((e[2] for e in ev if e[2] in (BEGIN, FINISH)),
+                            None) == FINISH
 
     def _second(self, events, pos):
         bpm, at, total = _bpm(self.before.bpm), Fraction(0), 0.0
@@ -204,8 +207,7 @@ class _Block:
             for k, c in here:
                 name = _cmd(c)[0] if k == "cmd" else None
                 if k == "note" or name == "MEASURE" or (
-                        name in ("BARLINEON", "BARLINEOFF")
-                        and not (keep_bar and i == 0)):
+                        name in ("BARLINEON", "BARLINEOFF") and not keep_bar):
                     continue
                 if row:
                     out.append(row)
@@ -304,6 +306,8 @@ class StrobeRange(_Block):
     # -- 書き出し -------------------------------------------------------
     #: 今の刻みの細かさのまま組み直すか(手で決めた粗い刻みを守る)。
     keep_unit = False
+    #: 変換済みのものを組み直しているか。
+    redo = False
     #: どのカーブにも乗らないときの、元の値の並び [(時間の割合, 値)]。
     _shape = None
 
@@ -454,7 +458,7 @@ class StrobeRange(_Block):
     def build(self, start, end, curve, prec, notes):
         """(差し替える本文, そのうちストロボの部分)。"""
         core = self.core(start, end, curve, prec, notes)
-        out = []
+        out = [FINISH] if self._closes else []
         if self.a > 0:
             out += self._plain(self._pre, Fraction(0), self.a, True, self._grids[0])
         if self.head_bar != self.head.bar:
@@ -479,7 +483,9 @@ class StrobeRange(_Block):
         else:
             out += [c for _p, _k, c in self._post
                     if _cmd(c)[0] not in ("MEASURE", "BARLINEON", "BARLINEOFF")]
-        if "MEASURE" not in self.next:
+        # 後ろに自分で書いた拍子があっても、元の拍子を1行残す。解除のときに
+        # 何拍子へ戻すかを、ここから読む。
+        if not self.redo or "MEASURE" not in self.next:
             out.append("#MEASURE " + self.after.meter)
         if bar != self.after.bar and not self.next & {"BARLINEON", "BARLINEOFF"}:
             out.append("#BARLINEON" if self.after.bar else "#BARLINEOFF")
@@ -554,20 +560,44 @@ def strobe_run(bars, m):
     return (lo, hi) if hi - lo + 1 >= _MIN_LINES else None
 
 
+def marked_runs(text, spans):
+    """印のあるストロボの [(最初の小節, 最後の小節)]。"""
+    out = []
+    if BEGIN not in text or not spans:
+        return out
+    heads = [s[0] for s in spans]
+    pos = text.find(BEGIN, spans[0][0])
+    while 0 <= pos < spans[-1][1]:
+        nxt = text.find(BEGIN, pos + 1)
+        end = text.find(FINISH, pos)
+        if end >= 0 and (nxt < 0 or end < nxt):
+            lo = bisect.bisect_right(heads, pos) - 1
+            # 終わりの印は、次の小節の頭に書いてある。
+            hi = (bisect.bisect_right(heads, end) - 2 if end < spans[-1][1]
+                  else len(spans) - 1)
+            if hi > lo:
+                out.append((lo, hi))
+        pos = nxt
+    return out
+
+
 def _trim(text, spans, run, m):
-    """つながった2つのストロボを、書いてある印の所で分ける。"""
-    lo, hi = run
-    hi = min(hi, len(spans) - 1)
+    """つながった細かい小節の中から、m のあるストロボだけを取り出す。"""
+    lo, hi = run[0], min(run[1], len(spans) - 1)
     m = min(m, hi)
-    for i in range(m, lo - 1, -1):
-        if BEGIN in text[spans[i][0]:spans[i][1]]:
-            lo = i
-            break
-    for i in range(m + 1, hi + 1):
-        part = text[spans[i][0]:spans[i][1]]
-        if BEGIN in part or FINISH in part:
-            hi = i - 1
-            break
+    for a, b in marked_runs(text, spans):
+        if a <= m <= b:
+            return a, b
+        if b < m:
+            lo = max(lo, b + 1)
+        elif a > m:
+            hi = min(hi, a - 1)
+    if hi - lo + 1 < _MIN_LINES:
+        # ストロボの隣にある短い切れ端を押した。隣のほうを相手にする。
+        near = [r for r in marked_runs(text, spans)
+                if run[0] <= r[1] and r[0] <= run[1]]
+        if near:
+            return min(near, key=lambda r: min(abs(r[0] - m), abs(r[1] - m)))
     return lo, hi
 
 
@@ -578,7 +608,8 @@ class _Head:
         self.ok = 0 <= i < len(spans)
         pos = spans[i][0] if self.ok else spans[-1][1]
         self.state = state_at(text, pos)
-        self.names, self.first = set(), ""
+        self.names, self.first, order = set(), "", []
+        first_meter = None
         for line in text[pos:].split("\n"):
             name, val = _cmd(line)
             code = line.split("//", 1)[0].strip()
@@ -587,8 +618,16 @@ class _Head:
                 break
             if name:
                 self.names.add(name)
+                order.append(name)
+                if name == "MEASURE" and order.count(name) == 1:
+                    first_meter = val
                 self.state.feed(name, val)
         self.size = _meter(self.state.meter)
+        #: 最初に書いてある拍子(変換が書いた「元の拍子」)。
+        self.meter = first_meter or self.state.meter
+        #: #BARLINEOFF のあとに #MEASURE があるか(変換の書き方)。
+        self.cut = ("BARLINEOFF" in order and "MEASURE" in
+                    order[order.index("BARLINEOFF"):])
 
 
 def _bar_before(text, spans, lo):
@@ -598,26 +637,26 @@ def _bar_before(text, spans, lo):
     return state_at(text, max(pos, mark)).bar
 
 
-def _is_rest(text, spans, lo, hi):
+def _is_rest(text, spans, hi):
     """ストロボのすぐ後ろが、変換で小節線を隠した小節なら、その頭。"""
     if hi + 1 >= len(spans) or spans[hi][1] != spans[hi + 1][0]:
         return None
     h = _Head(text, spans, hi + 1)
-    if "BARLINEOFF" not in h.names or h.state.bar:
-        return None
-    if not _bar_before(text, spans, lo) and (
-            hi + 2 >= len(spans) or _Head(text, spans, hi + 2).size <= h.size):
-        return None         # 元から隠してある譜面の、ふつうの小節
-    return h
+    # 変換は「隠す → 長さ → 音符 → 長さを戻す」と書く。自分で隠してある
+    # ふつうの小節は、この形にならない。
+    if h.cut and "MEASURE" in _Head(text, spans, hi + 2).names:
+        return h
+    return None
 
 
 def edit_range(text, spans, run, m):
     """変換済みのストロボを、値を変えて作り直すための StrobeRange。"""
     lo, hi = _trim(text, spans, run, m)
-    rest = _is_rest(text, spans, lo, hi)
+    rest = _is_rest(text, spans, hi)
     # 音符を選んで変換したときの、最後の音符。
     tail = rest is not None and rest.first in tuple("12345679")
     rng = StrobeRange(text, spans, lo, hi + 1, tail)
+    rng.redo = True
     rng.head_bar = _bar_before(text, spans, lo)     # 刻みの中の命令は数えない
     ms = Fraction(240000) * rng.unit / _bpm(rng.head.bpm)
     rng.keep_unit = not _UNIT_MS[0] <= ms <= _UNIT_MS[1]
@@ -631,9 +670,9 @@ def release(text, spans, run, m):
     元の長さへ戻す。
     """
     lo, hi = _trim(text, spans, run, m)
-    rest = _is_rest(text, spans, lo, hi)
+    rest = _is_rest(text, spans, hi)
     first = _Head(text, spans, lo)
-    meter = _Head(text, spans, hi + (2 if rest else 1)).state.meter
+    meter = _Head(text, spans, hi + (2 if rest else 1)).meter
     core = _Block(text, spans, lo, hi)
     if _meter(meter) <= first.size * 2:
         meter = core.before.meter           # 後ろで拍子を戻していない
@@ -652,8 +691,7 @@ def release(text, spans, run, m):
     b = a + core.total
     start, end, final = block.start, block.end, block.after.copy()
     # 変換が後ろへ書いた「元へ戻す命令」も一緒に片付ける。
-    bar0 = _bar_before(text, spans, lo)
-    left = {"SCROLL", "MEASURE", "BARLINEON" if bar0 else "BARLINEOFF"}
+    left = {"SCROLL", "MEASURE", "BARLINEON" if rest else "BARLINEOFF"}
     while True:
         m2 = re.match(r"\r?\n([^\n]*)", text[end:])
         line = m2.group(1).strip() if m2 else ""
@@ -667,13 +705,28 @@ def release(text, spans, run, m):
             break
         end += m2.end()
     st = block.before.copy()
+    # 印の手前に書いてある「小節線を隠す」は、頭の命令として書き直す。
+    bar0 = st.bar if join else _bar_before(text, spans, lo)
+    bar, mine, lead = bar0, bool(rest), _bar_before(text, spans, lo)
     last, events = st.scroll, []
     for p, k, c in block._events:
         name, val = _cmd(c) if k == "cmd" else (None, "")
         if k == "cmd":
             st.feed(name, val)
         inside = a <= p < b
-        if name in ("BARLINEON", "BARLINEOFF", "MEASURE"):
+        if p >= a and lead is not None:
+            if lead != bar:             # ストロボの頭にあった命令
+                events.append((a, "cmd", "#BARLINEON" if lead else "#BARLINEOFF"))
+                bar = lead
+            lead = None
+        if name in ("BARLINEON", "BARLINEOFF"):
+            if inside:
+                continue
+            if p == b and mine and name == "BARLINEOFF":
+                mine = False            # 変換が書いた1本
+                continue
+            bar = name == "BARLINEON"
+        if name == "MEASURE":
             continue
         if name == "SCROLL":
             if inside or (p == b and _same_scroll(last, val)):
@@ -683,7 +736,11 @@ def release(text, spans, run, m):
             events.append((p, "cmd", "#SCROLL " + st.scroll))
             last = st.scroll
         events.append((p, k, c))
-    out = []
+    if rest and bar != final.bar:
+        # 最後の音符の頭にあった「隠す / 出す」。変換は小節の後ろへ回している。
+        events.append((b, "cmd", "#BARLINEON" if final.bar else "#BARLINEOFF"))
+        bar = final.bar
+    out = [FINISH] if block._closes else []
     if _meter(block.before.meter) != size:
         out.append("#MEASURE " + meter)
     if bar0 != block.before.bar:
@@ -696,14 +753,16 @@ def release(text, spans, run, m):
             out.append("#MEASURE %d/%d" % (cur.numerator, cur.denominator))
         part = [e for e in events if pos <= e[0] < to
                 or (to == block.total and e[0] == to)]
-        head, rows = block._rows(part, pos, to, False, to - pos)
+        head, rows = block._rows(part, pos, to, True, to - pos)
         out += head + rows
         pos = to
     following = _names_after(text, end)
+    if re.match(r"\s*(#END\b|$)", text[end:]):
+        return start, end, "\n".join(out)       # 後ろに譜面が無い。戻す相手も無い
     if not _same_scroll(last, final.scroll) and "SCROLL" not in following:
         out.append("#SCROLL " + final.scroll)
     if cur != _meter(final.meter) and "MEASURE" not in following:
         out.append("#MEASURE " + final.meter)
-    if bar0 != final.bar and not following & {"BARLINEON", "BARLINEOFF"}:
+    if bar != final.bar and not following & {"BARLINEON", "BARLINEOFF"}:
         out.append("#BARLINEON" if final.bar else "#BARLINEOFF")
     return start, end, "\n".join(out)

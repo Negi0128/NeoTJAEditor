@@ -11,28 +11,9 @@ import bisect
 from fractions import Fraction
 
 from neotja import note_edit
-from neotja.strobe_convert import BEGIN, FINISH, StrobeError, edit_range
-
-
-def marked_runs(text, spans):
-    """印のあるストロボの [(最初の小節, 最後の小節)]。"""
-    out = []
-    if BEGIN not in text or not spans:
-        return out
-    heads = [s[0] for s in spans]
-    pos = text.find(BEGIN, spans[0][0])
-    while 0 <= pos < spans[-1][1]:
-        nxt = text.find(BEGIN, pos + 1)
-        end = text.find(FINISH, pos)
-        if end >= 0 and (nxt < 0 or end < nxt):
-            lo = bisect.bisect_right(heads, pos) - 1
-            # 終わりの印は、次の小節の頭に書いてある。
-            hi = (bisect.bisect_right(heads, end) - 2 if end < spans[-1][1]
-                  else len(spans) - 1)
-            if hi > lo:
-                out.append((lo, hi))
-        pos = nxt
-    return out
+from neotja.strobe_convert import (  # noqa: F401
+    BEGIN, StrobeError, edit_range, marked_runs,
+)
 
 
 def _between(notes, p, base):

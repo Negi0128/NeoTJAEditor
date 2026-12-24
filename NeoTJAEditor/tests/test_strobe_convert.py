@@ -12,7 +12,8 @@ from PySide6.QtWidgets import QApplication, QWidget
 from neotja import note_edit
 from neotja.dialogs.strobe_dialog import CURVES, MODES, build_strobe
 from neotja.strobe_convert import (
-    StrobeError, StrobeRange, edit_range, release, state_at, strobe_run,
+    StrobeError, StrobeRange, edit_range, marked_runs, release, state_at,
+    strobe_run,
 )
 from neotja.tja_analyzer import TJACourseAnalyzer
 
@@ -185,6 +186,41 @@ class StrobeConvertTest(unittest.TestCase):
             s, e, got = release(text, spans_of(text), run, m)
             self.assertEqual(text[:s] + got + text[e:],
                              HEAD + "1111,\n0,\n0,\n1111,\n#END\n")
+
+    def bars(self, text):
+        return [(round(t[0], 6), t[3]) for t in play(text)[1]]
+
+    def test_two_strobes_side_by_side(self):
+        _, one, _ = convert("11,\n1212,\n2121,\n11,\n", 1, 2, 100, 500, None)
+        hi = marked_runs(one, spans_of(one))[0][1]
+        r = StrobeRange(one, spans_of(one), hi + 1, hi + 2)
+        two = one[:r.start] + r.build(30, 90, CURVE, 3, None)[0] + one[r.end:]
+        runs = marked_runs(two, spans_of(two))
+        self.assertEqual(len(runs), 2)
+        times = [t[0] for t in play(two)[1]]
+        for i, (lo, _hi) in enumerate(runs):
+            run = strobe_run(times, lo + 9)
+            e = edit_range(two, spans_of(two), run, lo + 9)
+            self.assertEqual(e.guess()[:2], ((100, 500), (30, 90))[i])
+            new = two[:e.start] + e.build(5, 6, CURVE, 3, None)[0] + two[e.end:]
+            self.assertEqual(len(marked_runs(new, spans_of(new))), 2)
+            s, z, got = release(two, spans_of(two), run, lo + 9)
+            back = two[:s] + got + two[z:]
+            self.same(two, back)
+            self.assertEqual(len(marked_runs(back, spans_of(back))), 1)
+
+    def test_release_keeps_own_commands(self):
+        # 自分で書いた小節線・拍子の命令は、解除しても元の所に残る。
+        for body, a, b, tail in (
+                ("1111,\n2222\n#BARLINEOFF\n1111,\n1,\n#BARLINEON\n1,\n", F(13, 8), F(9, 4), True),
+                ("1111,\n2222,\n#BARLINEOFF\n1111,\n1,\n", 0, 2, False),
+                ("1111,\n1111,\n#MEASURE 3/4\n111,\n1,\n", F(3, 4), F(7, 4), True),
+                ("1111,\n#BARLINEOFF\n1111,\n#BARLINEON\n1,\n1,\n", F(3, 2), 2, True)):
+            old, new, _ = convert(body, a, b, 100, 500, None, tail)
+            s, e, got = release(new, spans_of(new), *self.hit(new))
+            back = new[:s] + got + new[e:]
+            self.assertEqual(self.bars(old), self.bars(back), back)
+            self.assertEqual([n[3] for n in play(old)[0]], [n[3] for n in play(back)[0]])
 
     def test_refuse(self):
         for body, a, b in (("5008,\n1,\n", 0, 1), ("7008,\n", 0, 1),
