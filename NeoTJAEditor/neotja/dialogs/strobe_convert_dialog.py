@@ -83,8 +83,7 @@ class StrobeConvertDialog(ConvertDialog):
         self._result, _core = self._rng.build(
             vals[0], vals[1], self.cb_curve.currentText(),
             self.sp_prec.value(), vals[2:])
-        self.preview.set_text(self._result, *self._rng.seconds,
-                              whole=self._rng.has_tail)
+        self.preview.set_text(self._result, *self._rng.seconds)
         self._show_text()
         return True
 

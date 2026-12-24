@@ -8,7 +8,7 @@ import re
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
 _CMD = re.compile(r"^\s*#\s*([A-Za-z]+)\s*(.*)$")
@@ -109,8 +109,6 @@ class _Lane(QWidget):
     """レーン1本。譜面の時刻 now の絵を、幅に合わせて縮めて描く。"""
 
     W, H, JUDGE = 947, 130, 81
-    #: 範囲の線を音符の中心からどれだけ離すか(音符の半径より少し外)。
-    EDGE = 46
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -123,32 +121,6 @@ class _Lane(QWidget):
         cp.begin_offline_render()
         self.setAttribute(Qt.WA_OpaquePaintEvent)
         self.setFixedHeight(84)
-        self.edges = ()         # 範囲の両端 (時刻, 流れる速さ, 横のずらし)
-
-    def set_range(self, a, b, whole):
-        """範囲の両端を、そこの音符と一緒に流れる線として覚える。
-
-        whole=True は終わりの時刻にある音符まで範囲に入っている、の意味。
-        """
-        notes = [n for n in (self.cp._preview_data_cache or {}).get("notes", ())
-                 if n[1] != "0"]
-        eps = 1e-4
-        first = next((n for n in notes if n[0] >= a - eps), None)
-        if whole:
-            last = next((n for n in reversed(notes) if n[0] <= b + eps), None)
-        else:
-            last = next((n for n in notes if n[0] >= b - eps), first)
-
-        def speed(n):
-            return self.cp._speed(n[2], n[3]) if n else self.cp._speed(120.0)
-        self.edges = ((a, speed(first), -self.EDGE),
-                      (b, speed(last), self.EDGE if whole else -self.EDGE))
-
-    def edge_x(self):
-        now = self.cp._render_time or 0.0
-        # SCROLL が負なら左から流れてくるので、ずらす向きも逆。
-        return [self.JUDGE + (t - now) * v + (dx if v >= 0 else -dx)
-                for t, v, dx in self.edges]
 
     def resizeEvent(self, ev):
         self.setFixedHeight(max(20, round(self.width() * self.H / self.W)))
@@ -159,28 +131,8 @@ class _Lane(QWidget):
         try:
             p.scale(self.width() / self.W, self.height() / self.H)
             self.cp.paint_lane(p)
-            self._paint_range(p)
         finally:
             p.end()
-
-
-    def _paint_range(self, p):
-        """変換する範囲に色を敷き、両端に線を立てる。"""
-        if not self.edges:
-            return
-        a, b = self.edge_x()
-        color = QColor(self.cp._color("accent"))
-        p.setPen(Qt.NoPen)
-        lo, hi = max(0.0, min(a, b)), min(float(self.W), max(a, b))
-        if hi > lo:
-            color.setAlpha(34)
-            p.setBrush(color)
-            p.drawRect(QRectF(lo, 0, hi - lo, self.H))
-        color.setAlpha(255)
-        p.setBrush(color)
-        for x in (a, b):
-            if -4 <= x <= self.W + 4:
-                p.drawRect(QRectF(x - 3, 0, 6, self.H))
 
 
 class _SeekBar(QWidget):
@@ -246,7 +198,7 @@ class ConvertPreview(QWidget):
         self._analyzer = analyzer
         self._ctx = context
         self._text = ""
-        self._marks = (0.0, None, False)
+        self._marks = (0.0, None)
         self._playing = True
         self._held = False
         self._wall = None
@@ -281,12 +233,12 @@ class ConvertPreview(QWidget):
         self._rebuild_timer.timeout.connect(self.rebuild)
 
     # -- 中身 -----------------------------------------------------------
-    def set_text(self, text, a=0.0, b=None, whole=False):
+    def set_text(self, text, a=0.0, b=None):
         """変換後の本文 text と、その中で変える範囲(本文の頭からの秒)。
 
-        b が None なら本文の終わりまで。whole は _Lane.set_range を参照。
+        b が None なら本文の終わりまで。
         """
-        marks = (a, b, whole)
+        marks = (a, b)
         if (text, marks) != (self._text, self._marks):
             self._text, self._marks = text, marks
             self._rebuild_timer.start()
@@ -302,10 +254,9 @@ class ConvertPreview(QWidget):
         cp, sk = self.lane.cp, self.seek
         cp.set_preview_data(data)
         cp.set_offset(0.0)
-        a, b, whole = self._marks
+        a, b = self._marks
         sk.a, sk.b = lo + a, hi if b is None else lo + b
         sk.lo, sk.hi = max(0.0, sk.a - self.LEAD), sk.b + self.TAIL
-        self.lane.set_range(sk.a, sk.b, whole)
         if self._fresh:
             self._fresh = False
             sk.now = sk.lo

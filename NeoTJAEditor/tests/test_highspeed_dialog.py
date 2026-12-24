@@ -69,13 +69,11 @@ class HighSpeedDialogTest(unittest.TestCase):
         notes = d.preview.lane.cp._preview_data_cache["notes"]
         self.assertEqual(len(notes), 9)              # 範囲の8個と、後ろの1個
         self.assertAlmostEqual(notes[7][3], 3.0)
-        sk, lane = d.preview.seek, d.preview.lane
+        sk = d.preview.seek
         self.assertAlmostEqual(sk.a, 4.0)     # 空き1 + 手前1小節
         self.assertAlmostEqual(sk.b, 8.0)
         self.assertLess(sk.lo, sk.a)
         self.assertGreater(sk.hi, sk.b)
-        d.preview.set_time(sk.a)              # 範囲の頭が判定枠に来た所
-        self.assertAlmostEqual(lane.edge_x()[0], lane.JUDGE - lane.EDGE)
 
     def test_range_follows_selected_notes(self):
         d = self.make(span=((0, 0.5), (1, 0.25)))
@@ -84,9 +82,6 @@ class HighSpeedDialogTest(unittest.TestCase):
         sk = d.preview.seek
         self.assertAlmostEqual(sk.a, 5.0)
         self.assertAlmostEqual(sk.b, 6.5)
-        d.preview.set_time(sk.b)
-        lane = d.preview.lane
-        self.assertAlmostEqual(lane.edge_x()[1], lane.JUDGE + lane.EDGE)
 
     def test_context_stops_at_course_and_branch(self):
         text = ("BPM:100\nCOURSE:Oni\n#START\n#SCROLL 2\n1,\n2,\n3,\n4,\n"

@@ -250,14 +250,14 @@ class HighSpeedDialog(ConvertDialog):
                                   *self._preview_marks())
 
     def _preview_marks(self):
-        """プレビューで示す範囲 (頭の秒, 終わりの秒, 終わりの音符も入るか)。"""
+        """プレビューで示す範囲 (頭の秒, 終わりの秒)。"""
         if not self._span:
-            return 0.0, None, False
+            return 0.0, None
         parsed = parse_measure_lines(self.txt_before.toPlainText().strip())
         tmap = self._time_map(parsed)
         at = [tmap[mi][1][i] for mi, i in self._marks_for(parsed)
               if mi < len(tmap) and i < len(tmap[mi][1])]
-        return (at[0], at[-1], True) if at else (0.0, None, False)
+        return (at[0], at[-1]) if at else (0.0, None)
 
     def _convert(self):
         raw0 = self.txt_before.toPlainText().strip()
