@@ -357,6 +357,10 @@ def build_qss(p: dict) -> str:
         background-color: {p['accent']};
         color: {p['fg_bright']};
     }}
+    QMenu::item:disabled {{
+        background-color: transparent;
+        color: {p['fg_dim']};
+    }}
     QStatusBar {{
         background-color: {p['bg3']};
         color: {p['fg_dim']};

@@ -37,8 +37,9 @@ class StrobeConvertDialog(ConvertDialog):
         self.cb_curve.addItems(list(CURVES))
         form.addRow("変化カーブ", self.cb_curve)
         # 流れてくる音符の速さ。範囲に音符があるときだけ出す(利用者の指定
-        # 2026-12-24)。終了は、自分で打つまで開始と同じ値。
-        self.ed_note, self.ed_note_end = QLineEdit("1"), QLineEdit("1")
+        # 2026-12-24)。触らなければ、音符ごとに今の値をそのまま引き継ぐ。
+        ns = rng.note_scrolls or ["1"]
+        self.ed_note, self.ed_note_end = QLineEdit(ns[0]), QLineEdit(ns[-1])
         if rng.has_notes:
             form.addRow("音符の開始 SCROLL", self.ed_note)
             form.addRow("音符の終了 SCROLL", self.ed_note_end)
@@ -60,9 +61,12 @@ class StrobeConvertDialog(ConvertDialog):
         self._wait.setSingleShot(True)
         self._wait.setInterval(80)
         self._wait.timeout.connect(self._convert)
-        self._linked = True
+        self._linked = ns[0] == ns[-1]      # 終了を打つまでは開始と同じ値
+        self._same_notes = True
         self.ed_note_end.textEdited.connect(self._unlink)
         self.ed_note.textChanged.connect(self._follow)
+        for ed in (self.ed_note, self.ed_note_end):
+            ed.textChanged.connect(self._notes_changed)
         for sig in (self.ed_start.textChanged, self.ed_end.textChanged,
                     self.ed_note.textChanged, self.ed_note_end.textChanged,
                     self.cb_curve.currentTextChanged, self.sp_prec.valueChanged):
@@ -70,7 +74,12 @@ class StrobeConvertDialog(ConvertDialog):
         self._convert()
 
     def _must(self):
+        if self._same_notes:
+            return (self.ed_start, self.ed_end)
         return (self.ed_start, self.ed_end, self.ed_note, self.ed_note_end)
+
+    def _notes_changed(self, *_):
+        self._same_notes = False
 
     def _unlink(self, *_):
         self._linked = False
@@ -86,7 +95,7 @@ class StrobeConvertDialog(ConvertDialog):
             return False
         self._result, _core = self._rng.build(
             vals[0], vals[1], self.cb_curve.currentText(),
-            self.sp_prec.value(), vals[2:])
+            self.sp_prec.value(), None if self._same_notes else vals[2:])
         self.preview.set_text(self._result, *self._rng.seconds)
         self._show_text()
         return True

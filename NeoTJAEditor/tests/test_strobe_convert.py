@@ -140,6 +140,13 @@ class StrobeConvertTest(unittest.TestCase):
         old, new, _ = convert("1111,\n5008,\n1,\n", 0, 1, tail=True)
         self.same(old, new)
 
+    def test_note_scroll_is_kept(self):
+        body = "1111,\n#SCROLL 1.5\n11\n#SCROLL -2\n11,\n#SCROLL 3\n1,\n1,\n"
+        for a, b, tail in ((1, 2, False), (1, 2, True), (F(1, 2), F(7, 4), True)):
+            old, new, _ = convert(body, a, b, 100, 500, None, tail)
+            x, y = self.same(old, new)
+            self.assertEqual([n[3] for n in x], [n[3] for n in y])
+
     def test_pane_span(self):
         from neotja.chart_edit_widget import ChartEditWaveform
         ce = ChartEditWaveform(show_demo=False, show_stereo=False)
@@ -179,6 +186,7 @@ class StrobeConvertTest(unittest.TestCase):
         self.assertIs(d.focusWidget(), d.ed_start)
         QTest.keyClicks(d.ed_start, "50")
         self.assertEqual(d.ed_end.text(), "500")
+        self.assertEqual(d.ed_note.text(), "1")
         d.ed_note.setText("2")                # 打つまでは開始と同じ値
         self.assertEqual(d.ed_note_end.text(), "2")
         QTest.keyClick(d.ed_start, Qt.Key_Return)

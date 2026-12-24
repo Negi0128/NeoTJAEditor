@@ -188,9 +188,19 @@ class StrobeRange:
             if k == "cmd":
                 self.head.feed(*_cmd(c))
         self.tail = self.head.copy()
+        #: 範囲の音符それぞれに、今かかっている SCROLL(書いてある字のまま)。
+        self.note_scrolls = []
         for _p, k, c in self._mid:
             if k == "cmd":
                 self.tail.feed(*_cmd(c))
+            else:
+                self.note_scrolls.append(self.tail.scroll)
+        if self.has_tail:
+            last = self.tail.copy()
+            for p, k, c in self._post:
+                if p == self.b and k == "cmd":
+                    last.feed(*_cmd(c))
+            self.note_scrolls.append(last.scroll)
 
     def _second(self, events, pos):
         bpm, at, total = _bpm(self.before.bpm), Fraction(0), 0.0
@@ -263,7 +273,10 @@ class StrobeRange:
         return out
 
     def core(self, start, end, curve, prec, notes):
-        """ストロボの部分だけの行。notes は音符の SCROLL の (開始, 終了)。"""
+        """ストロボの部分だけの行。
+
+        notes は音符の SCROLL の (開始, 終了)。None なら今の値を引き継ぐ。
+        """
         segs = self._segments()
         last = segs[-1]
         length = sum(float((hi - lo) / bpm) for lo, hi, bpm, _u in segs)
@@ -272,11 +285,12 @@ class StrobeRange:
               for p, k, _c in self._mid if k == "note"]
         if self.has_tail:
             at.append(length)
-        self._note_values = values = []
-        for t in at:
+        values = [] if notes else list(self.note_scrolls)
+        for t in at if notes else ():
             k = (t - at[0]) / (at[-1] - at[0]) if at[-1] > at[0] else 0.0
             v = "%.*f" % (prec, notes[0] + (notes[1] - notes[0]) * k)
             values.append((v.rstrip("0").rstrip(".") if "." in v else v) or "0")
+        self._note_values = values
         # 最後の1本で終わりの値になるよう、1本ぶん手前を終点にする。
         length = max(1e-12, length - float(min(last[3], last[1] - last[0]) / last[2]))
         out = [] if self.head.bar else ["#BARLINEON"]

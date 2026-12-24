@@ -60,6 +60,10 @@ class HighSpeedDialogTest(unittest.TestCase):
         self.assertTrue(self.got[0].startswith("#SCROLL 2.000\n1"))
         self.assertIn("#SCROLL 4.000\n2,", self.got[0])
 
+    def test_end_is_blank_when_scroll_is_set(self):
+        d = self.make(base_scroll=2)
+        self.assertEqual((d.ed_start.text(), d.ed_end.text()), ("2", ""))
+
     def test_mode_is_gone(self):
         d = self.make()
         self.assertEqual(d.findChildren(QComboBox), [d.cb_tail])

@@ -23,7 +23,7 @@ from PySide6.QtGui import (QBrush, QColor, QPainter, QPen, QPixmap,
                            QPolygon, QKeySequence)
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu,
                                QSlider, QVBoxLayout,
-                               QWidget)  # noqa: F401  (QWidget は型注釈用)
+                               QWidget, QWidgetAction)  # noqa: F401  (QWidget は型注釈用)
 
 from neotja import note_edit
 from neotja.waveform_widget import WaveformWidget
@@ -2915,11 +2915,8 @@ class ChartEditWaveform(WaveformWidget):
             # 2026-11-05)。音符や命令の話は混ぜない。
             self._measure_menu(menu)
             return
-        m, s = self._cursor_addr()
-        head = menu.addAction("%d小節目  %d/%d"
-                              % (m + 1, s, self._measure_grid(m)))
-        head.setEnabled(False)
-        menu.addSeparator()
+        # 並びと分け方は利用者の指定(2026-12-24)。上から コピーなど →
+        # 音符の編集 → 小節の編集 → シミュレーター。
         # コピー / 切り取り / 貼り付け。キー(Ctrl+C / X / V)と同じもの。
         has_src = self._clip_source() is not None
         for text, key, fn, enabled in (
@@ -2929,19 +2926,89 @@ class ChartEditWaveform(WaveformWidget):
             act = menu.addAction("%s	%s" % (text, key))
             act.setEnabled(enabled)
             act.triggered.connect(lambda _c=False, f=fn: f())
-        menu.addSeparator()
+
+        self._menu_heading(menu, "音符の編集")
+        # エディタのツールバーにある道具。範囲(または選んだ音符)に効く
+        # (利用者の指定 2026-10-01)。無いときは薄い色で出す。
+        has = self.has_tool_target()
+        if self._tool_cb is not None:
+            self._tool_action(menu, "highspeed", has)
+            self._tool_action(menu, "strobe_convert", has)
+        self._lyric_menu(menu, at_x, at_y)
+        if self._tool_cb is not None:
+            self._tool_action(menu, "reverse", has)
+        size = menu.addAction("音符サイズ反転")
+        size.setData("size")
+        size.setEnabled(has)
+        size.triggered.connect(lambda _c=False: self.apply_transform("size"))
         # 選んだ音符にまとめて付ける(選んでいるときだけ出る)。
+        # BPM / スクロール / ゴーゴー / 小節線 を1か所ずつ置くのは**命令パネル**
+        # (右クリックからは外した。利用者の指定 2026-10-31)。
         self._selection_menu(menu)
-        if self._sel:
-            menu.addSeparator()
-        # BPM / スクロール / ゴーゴー / 小節線 は**命令パネル**にあるので、
-        # 右クリックからは外した(利用者の指定 2026-10-31)。同じ物が2か所に
-        # あると、どちらを使えばいいのか分からなくなる。
-        # 歌詞は値が文字なので、命令パネル(数の欄しか無い)ではなく
-        # ここから置く(利用者の要望 2026-11-07)。
-        # 比べる時刻はどれも**このペインの時刻**(cursor_time / 帯と同じ)。
+        bal = self.balloon_at(at_x, at_y) if at_x is not None else None
+        if bal is not None:
+            act = menu.addAction("打数…")
+            act.setData("balloon_count")
+            act.triggered.connect(
+                lambda _c=False, b=bal: self.open_balloon_popup(b))
+
+        self._menu_heading(menu, "小節の編集")
+        ins = menu.addAction("小節の追加…")
+        ins.setData("measure_insert")
+        ins.triggered.connect(self.open_measure_insert)
+        # 押した所までを譜面の終わりにする(利用者の希望 2026-11-06
+        # 「自分で終了位置を決めて小節を敷き詰めたい」
+        #  「クリックしたところを終了地点にした方がわかりやすい」)。
+        t_end = self._x_to_sec(at_x) if at_x is not None else None
+        need = self.measures_to_time(t_end)
+        fill = menu.addAction("現在位置を最終小節に設定（あと%d小節）" % need
+                              if need else "現在位置を最終小節に設定")
+        fill.setData("fill_measures")
+        fill.setEnabled(need > 0)
+        fill.setToolTip("押した所まで、空の小節を敷き詰めます。")
+        fill.triggered.connect(
+            lambda _c=False, _t=t_end: self.fill_measures_to_time(_t))
+
+        self._menu_heading(menu, "シミュレーター")
+        chara = menu.addAction("どんちゃんの表示")
+        chara.setData("show_chara")
+        chara.setCheckable(True)
+        chara.setChecked(bool(self.show_chara))
+        chara.triggered.connect(self._toggle_chara)
+        self._move_basis_menu(menu)
+        # 波形の縦の倍率(見るためのものなので、譜面は1文字も変わらない)。
+        self._wave_gain_menu(menu)
+
+    def _menu_heading(self, menu, text):
+        """メニューの中の見出し。押せない項目(薄い色)と見分けが付くよう、
+        項目ではなく文字だけを置く。"""
+        menu.addSeparator()
+        from neotja import theme as theme_mod
+        lab = QLabel(text, menu)
+        _use_ui_family(lab)
+        lab.setStyleSheet("color: %s; font-weight: bold; padding: 5px 10px 3px 10px;"
+                          " background: transparent;" % theme_mod.COLORS["accent"])
+        act = QWidgetAction(menu)
+        act.setDefaultWidget(lab)
+        act.setText(text)
+        act.setEnabled(False)
+        menu.addAction(act)
+
+    def _tool_action(self, menu, key, enabled):
+        act = menu.addAction(self.CHART_TOOLS[key])
+        act.setData(key)
+        act.setEnabled(enabled)
+        act.triggered.connect(lambda _c=False: self._tool_cb(key))
+
+    def _lyric_menu(self, menu, at_x, at_y):
+        """歌詞(#LYRIC)の小メニュー。
+
+        歌詞は値が文字なので、命令パネル(数の欄しか無い)ではなくここから
+        置く(利用者の要望 2026-11-07)。比べる時刻はどれも**このペインの
+        時刻**(cursor_time / 帯と同じ)。"""
+        sub = menu.addMenu("LYRIC")
         here = self.lyric_at(self.cursor_time())
-        lyr = menu.addAction("歌詞…" if here is None else "歌詞を直す…")
+        lyr = sub.addAction("LYRICを新規追加…" if here is None else "LYRICを直す…")
         # 右に「L」を出す。キーでも同じ欄が出るという案内(2026-11-13)。
         # 名前に \t で足すと項目の文字が変わるので、ショートカットとして
         # 持たせる(メニューを開いている間に L を押しても同じ物が選ばれる)。
@@ -2950,62 +3017,17 @@ class ChartEditWaveform(WaveformWidget):
         lyr.setData("lyric")
         lyr.triggered.connect(self.open_lyric_popup)
         if here is None and self.lyric_band_at() is not None:
-            # 帯の途中: 「歌詞…」はここへ新しく置く(歌詞は切れ目なく続く
+            # 帯の途中: 「新規追加」はここへ新しく置く(歌詞は切れ目なく続く
             # ので、帯の中に置けないと次の歌詞を足せない)。帯の歌詞を直す
             # 道も別に出す。直すのは帯の頭の行。
-            fix = menu.addAction("歌詞を直す…")
+            fix = sub.addAction("LYRICを直す…")
             fix.setData("lyric_fix")
             fix.triggered.connect(self.open_lyric_fix_popup)
-        bal = self.balloon_at(at_x, at_y) if at_x is not None else None
-        if bal is not None:
-            act = menu.addAction("打数…")
-            act.setData("balloon_count")
-            act.triggered.connect(
-                lambda _c=False, b=bal: self.open_balloon_popup(b))
-        stop = menu.addAction("歌詞をここで消す")
+        stop = sub.addAction("LYRICを現在位置で終了")
         stop.setData("lyric_stop")
         stop.setToolTip("文字の無い #LYRIC を置きます。ここで歌詞が消えます。")
         stop.triggered.connect(self.place_lyric_stop)
-        self._jacket_menu(menu, at_x, at_y)
-        menu.addSeparator()
-        ins = menu.addAction("小節を前に挿入…")
-        ins.triggered.connect(self.open_measure_insert)
-        # 押した所までを譜面の終わりにする(利用者の希望 2026-11-06
-        # 「自分で終了位置を決めて小節を敷き詰めたい」
-        #  「クリックしたところを終了地点にした方がわかりやすい」)。
-        t_end = self._x_to_sec(at_x) if at_x is not None else None
-        need = self.measures_to_time(t_end)
-        fill = menu.addAction("終了位置の設定（あと%d小節）" % need
-                              if need else "終了位置の設定")
-        fill.setData("fill_measures")
-        fill.setEnabled(need > 0)
-        fill.setToolTip("押した所まで、空の小節を敷き詰めます。")
-        fill.triggered.connect(
-            lambda _c=False, _t=t_end: self.fill_measures_to_time(_t))
-        menu.addSeparator()
-        self._move_basis_menu(menu)
-        # 波形の縦の倍率(見るためのものなので、譜面は1文字も変わらない)。
-        self._wave_gain_menu(menu)
-        chara = menu.addAction("どんちゃんを表示")
-        chara.setData("show_chara")
-        chara.setCheckable(True)
-        chara.setChecked(bool(self.show_chara))
-        chara.triggered.connect(self._toggle_chara)
-        menu.addSeparator()
-        # エディタのツールバーにある道具。範囲(または選んだ音符)があれば
-        # そこ、無ければカーソルの小節に効く(利用者の指定 2026-10-01)。
-        # 中身は今までと同じ道具で、効かせる範囲を作譜ペインから渡すだけ。
-        if self._tool_cb is not None:
-            has = self.has_tool_target()
-            for key, text, needs_range in self.CHART_TOOLS:
-                act = menu.addAction(text)
-                act.setData(key)
-                act.setEnabled(has or not needs_range)
-                act.triggered.connect(lambda _c=False, k=key: self._tool_cb(k))
-            menu.addSeparator()
-        clr = menu.addAction("範囲を解除")
-        clr.setEnabled(self.has_range())
-        clr.triggered.connect(self.clear_range)
+        self._jacket_menu(sub, at_x, at_y)
 
     #: 目盛りを押したとき、「押しただけ」と見なす手ブレの幅(px)。
     #: 4px では手が少し動いただけで擦り扱いになり、小節を選べたり選べ
@@ -3025,7 +3047,7 @@ class ChartEditWaveform(WaveformWidget):
     def _measure_menu(self, menu):
         """小節を選んでいるときの右クリックメニュー。
 
-        出すのは「どの小節か」「小節を前に挿入」「選択を解除」の3つだけ
+        出すのは「どの小節か」「小節の追加」「選択を解除」の3つだけ
         (利用者の指定 2026-11-05)。"""
         ms = self.selected_measures()
         if len(ms) == 1:
@@ -3035,7 +3057,7 @@ class ChartEditWaveform(WaveformWidget):
         head = menu.addAction(label)
         head.setEnabled(False)
         menu.addSeparator()
-        ins = menu.addAction("小節を前に挿入…")
+        ins = menu.addAction("小節の追加…")
         ins.setData("measure_insert")
         ins.triggered.connect(self.open_measure_insert)
         # 選んだ小節をそのままストロボにする(利用者の指定 2026-12-24)。
@@ -3054,13 +3076,12 @@ class ChartEditWaveform(WaveformWidget):
         clr.triggered.connect(lambda: self.set_selected_measures([]))
         return menu
 
-    #: 右クリックから呼べる、エディタの道具。(鍵, 見出し, 範囲が要るか)。
-    #: ストロボ生成はカーソルの位置に作るので範囲は要らない。
+    #: 右クリックから呼べる、エディタの道具(鍵 → 見出し)。
     # ノーツ間隔リサイズとストロボ生成は、ツールバーにあるのでここからは
     # 外した(利用者の指定 2026-10-31)。
-    CHART_TOOLS = (("highspeed", "ハイスピ変換…", True),
-                   ("strobe_convert", "ストロボ変換…", True),
-                   ("reverse", "あべこべ反転", True))
+    CHART_TOOLS = {"highspeed": "ハイスピ変換…",
+                   "strobe_convert": "ストロボ変換…",
+                   "reverse": "あべこべ反転"}
     _tool_cb = None
 
     def set_tool_cb(self, cb):
@@ -3178,7 +3199,7 @@ class ChartEditWaveform(WaveformWidget):
 
     def _move_basis_menu(self, menu):
         """「移動の基準」の小メニュー。いまの基準に印を付ける。"""
-        sub = menu.addMenu("移動の基準")
+        sub = menu.addMenu("移動の基準設定")
         for value, label in note_edit.MOVE_BASES:
             act = sub.addAction(label)
             act.setCheckable(True)
@@ -3213,7 +3234,7 @@ class ChartEditWaveform(WaveformWidget):
 
     def _wave_gain_menu(self, menu):
         """「波形の高さ」の小メニュー。いまの倍率に印を付ける。"""
-        sub = menu.addMenu("波形の高さ")
+        sub = menu.addMenu("波形の高さ設定")
         for g in self.WAVE_GAINS:
             act = sub.addAction("x%g" % g)
             act.setData(("wave_gain", g))

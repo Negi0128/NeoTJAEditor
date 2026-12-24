@@ -109,8 +109,9 @@ class HighSpeedDialog(ConvertDialog):
         # (利用者の報告 2026-11-05)。札モードは1本目の札の値から。
         self.ed_start = QLineEdit(self._start_default_text(initial_text))
         form.addRow("開始 SCROLL", self.ed_start)
-        # 初期値は利用者の指定(2026-12-24)。
-        self.ed_end = QLineEdit("1.5")
+        # 初期値は 1 → 1.5。別の SCROLL が効いている所では、1.5 に意味が
+        # 無いので空欄にする(利用者の指定 2026-12-24)。
+        self.ed_end = QLineEdit("1.5" if self._number(self.ed_start) == 1 else "")
         form.addRow("終了 SCROLL", self.ed_end)
 
         # 変化カーブの欄は廃止(利用者の指定 2026-10-15)。常に直線。
