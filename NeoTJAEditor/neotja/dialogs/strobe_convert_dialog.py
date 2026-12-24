@@ -5,13 +5,15 @@ from PySide6.QtWidgets import (
 )
 
 from neotja.dialogs.convert_dialog import ConvertDialog
-from neotja.dialogs.convert_preview import ConvertPreview, PreviewContext
+from neotja.dialogs.convert_preview import ConvertPreview
 from neotja.dialogs.strobe_dialog import CURVES
 
 
 class StrobeConvertDialog(ConvertDialog):
-    def __init__(self, main_window, rng, apply_cb, analyzer, parent=None):
-        """rng は strobe_convert.StrobeRange。apply_cb(新しい本文) で書き戻す。"""
+    def __init__(self, main_window, rng, apply_cb, analyzer, context,
+                 parent=None):
+        """rng は strobe_convert.StrobeRange。apply_cb(新しい本文) で書き戻す。
+        context は範囲の前後の譜面(PreviewContext)。"""
         super().__init__(parent or main_window)
         self._rng = rng
         self.apply_cb = apply_cb
@@ -21,8 +23,7 @@ class StrobeConvertDialog(ConvertDialog):
         self.resize(640, 0)
 
         layout = QVBoxLayout(self)
-        ctx = PreviewContext(bpm=rng.head.bpm)
-        self.preview = ConvertPreview(analyzer, ctx, self)
+        self.preview = ConvertPreview(analyzer, context, self)
         self._section(layout, "プレビュー", self.preview, opened=True)
 
         form = QFormLayout()
@@ -79,10 +80,11 @@ class StrobeConvertDialog(ConvertDialog):
         vals = [self._number(ed) for ed in self._must()]
         if None in vals:
             return False
-        self._result, core = self._rng.build(
+        self._result, _core = self._rng.build(
             vals[0], vals[1], self.cb_curve.currentText(),
             self.sp_prec.value(), vals[2:])
-        self.preview.set_text(core)
+        self.preview.set_text(self._result, *self._rng.seconds,
+                              whole=self._rng.has_tail)
         self._show_text()
         return True
 

@@ -169,6 +169,8 @@ class StrobeRange:
             return pos if i >= len(heads) else heads[i][0] + heads[i][1] * (f - i)
         self.total, self.a, self.b = pos, where(fa), where(fb)
         ev = [e for e in ev if e[2] not in (BEGIN, FINISH)]
+        #: 範囲の頭と終わり(差し替える本文の頭からの秒)。
+        self.seconds = tuple(self._second(ev, p) for p in (self.a, self.b))
         # 範囲の頭にちょうどある命令は中へ、終わりにちょうどある命令は後ろへ。
         self._pre = [e for e in ev if e[0] < self.a]
         self._mid = [e for e in ev if self.a <= e[0] < self.b]
@@ -189,6 +191,15 @@ class StrobeRange:
         for _p, k, c in self._mid:
             if k == "cmd":
                 self.tail.feed(*_cmd(c))
+
+    def _second(self, events, pos):
+        bpm, at, total = _bpm(self.before.bpm), Fraction(0), 0.0
+        for p, k, c in events:
+            name, val = _cmd(c) if k == "cmd" else (None, "")
+            if name == "BPMCHANGE" and _bpm(val) and p < pos:
+                total += float((p - at) * 240 / bpm)
+                at, bpm = p, _bpm(val)
+        return total + float((pos - at) * 240 / bpm)
 
     # -- 書き出し -------------------------------------------------------
     @staticmethod
@@ -326,7 +337,7 @@ class StrobeRange:
         return self._plain(post, b, self.total, False, self._grids[-1]) + back
 
     def build(self, start, end, curve, prec, notes):
-        """(差し替える本文, 窓のプレビューに流す本文)。"""
+        """(差し替える本文, そのうちストロボの部分)。"""
         core = self.core(start, end, curve, prec, notes)
         out = []
         if self.a > 0:
@@ -350,9 +361,4 @@ class StrobeRange:
         out.append("#MEASURE " + self.after.meter)
         if bar != self.after.bar:
             out.append("#BARLINEON" if self.after.bar else "#BARLINEOFF")
-        if self.has_tail:
-            # プレビューは、最後の音符が判定枠に届いた所で終わる。
-            char = next(c for p, k, c in self._post if p == self.b and k == "note")
-            core = core + ["#BARLINEOFF", "#SCROLL " + value,
-                           (char if char in "1234" else "0") + ","]
         return "\n".join(out), "\n".join(core)

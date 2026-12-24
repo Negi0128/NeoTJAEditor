@@ -6546,7 +6546,11 @@ class MainWindow(QMainWindow):
             self.setWindowModified(True)
             self._force_update()
         from neotja.dialogs.strobe_convert_dialog import StrobeConvertDialog
-        dlg = StrobeConvertDialog(self, rng, apply, self.analyzer)
+        from neotja.dialogs.convert_preview import PreviewContext
+        context = PreviewContext.from_text(
+            text, rng.start, rng.end,
+            lambda pos: self._state_before(to_qt(text, pos)))
+        dlg = StrobeConvertDialog(self, rng, apply, self.analyzer, context)
         dlg.exec()
         dlg.deleteLater()
 

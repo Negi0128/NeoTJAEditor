@@ -33,7 +33,7 @@ class HighSpeedDialogTest(unittest.TestCase):
         kw.setdefault("base_bpm", 120)
         kw.setdefault("base_scroll", 1)
         kw.setdefault("analyzer", TJACourseAnalyzer({}))
-        kw.setdefault("context", PreviewContext("", "", 120, (4, 4), 1))
+        kw.setdefault("context", PreviewContext("0,", "1,", 120, (4, 4), 1))
         self.dlg = HighSpeedDialog(self.host, body, self.got.append, **kw)
         self.dlg.show()
         self.dlg.activateWindow()
@@ -67,29 +67,37 @@ class HighSpeedDialogTest(unittest.TestCase):
         d.ed_end.setText("3")
         d.preview.rebuild()
         notes = d.preview.lane.cp._preview_data_cache["notes"]
-        self.assertEqual(len(notes), 8)              # 範囲の音符だけ
+        self.assertEqual(len(notes), 9)              # 範囲の8個と、後ろの1個
         self.assertAlmostEqual(notes[7][3], 3.0)
-        self.assertAlmostEqual(d.preview.seek.lo, 2.0)    # 頭の空き1小節のあと
-        self.assertAlmostEqual(d.preview.seek.hi, 6.0)
-        self.assertAlmostEqual(notes[0][0], 2.0)
+        sk, lane = d.preview.seek, d.preview.lane
+        self.assertAlmostEqual(sk.a, 4.0)     # 空き1 + 手前1小節
+        self.assertAlmostEqual(sk.b, 8.0)
+        self.assertLess(sk.lo, sk.a)
+        self.assertGreater(sk.hi, sk.b)
+        d.preview.set_time(sk.a)              # 範囲の頭が判定枠に来た所
+        self.assertAlmostEqual(lane.edge_x()[0], lane.JUDGE - lane.EDGE)
 
-    def test_context_fills_cut_measures(self):
-        text = ("BPM:120\nCOURSE:Oni\n#START\n3,\n#SCROLL 2\n1122,\n1111,\n"
-                "2211,\n#N\n1,\n#END\n")
-        at = lambda p: (120, (4, 4), 1)
+    def test_range_follows_selected_notes(self):
+        d = self.make(span=((0, 0.5), (1, 0.25)))
+        d.ed_end.setText("3")
+        d.preview.rebuild()
+        sk = d.preview.seek
+        self.assertAlmostEqual(sk.a, 5.0)
+        self.assertAlmostEqual(sk.b, 6.5)
+        d.preview.set_time(sk.b)
+        lane = d.preview.lane
+        self.assertAlmostEqual(lane.edge_x()[1], lane.JUDGE + lane.EDGE)
 
-        def build(a, b):
-            c = PreviewContext.from_text(text, a, b, at)
-            d, lo, hi = c.build(TJACourseAnalyzer({}), text[a:b])
-            return [(round(n[0] - lo, 3), n[1]) for n in d["notes"]
-                    if n[1] != "0"], hi - lo
-        i = text.index("22,")                        # 小節の途中から途中まで
-        notes, span = build(i, text.index("11,\n#N"))
-        self.assertEqual([n[0] for n in notes], [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5])
-        self.assertAlmostEqual(span, 6.0)
-        i = text.index("1111,")                      # カンマを選び忘れた1小節
-        self.assertEqual(build(i, i + 4), build(i, i + 5))
-        self.assertAlmostEqual(build(i, i + 5)[1], 2.0)
+    def test_context_stops_at_course_and_branch(self):
+        text = ("BPM:100\nCOURSE:Oni\n#START\n#SCROLL 2\n1,\n2,\n3,\n4,\n"
+                "1111,\n0,\n#BRANCHSTART p,1,2\n#N\n1,\n#END\n")
+        a = text.index("1111,")
+        c = PreviewContext.from_text(text, a, a + 5, lambda p: (100, (4, 4), 2))
+        self.assertEqual("".join(c.before), "3,4,")
+        self.assertNotIn("#N", c.after)
+        a = text.index("1,\n2,")
+        c = PreviewContext.from_text(text, a, a + 2, lambda p: (100, (4, 4), 2))
+        self.assertEqual("".join(c.before), "#SCROLL 2")
 
     def test_state_does_not_leak_between_courses(self):
         from types import SimpleNamespace

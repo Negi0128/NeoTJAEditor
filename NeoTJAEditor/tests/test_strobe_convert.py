@@ -90,6 +90,9 @@ class StrobeConvertTest(unittest.TestCase):
         body = "1111,\n11\n#BPMCHANGE 200.5\n#SCROLL 3\n12,\n1111,\n"
         old, new, core = convert(body, 1, 2)
         _a, b = self.same(old, new)
+        r = StrobeRange(old, spans_of(old), F(3, 2), F(2))
+        self.assertAlmostEqual(r.seconds[0], 120 / 170)
+        self.assertAlmostEqual(r.seconds[1], 120 / 170 + 120 / 200.5)
         self.assertIn("#BPMCHANGE 200.5", core)
         self.assertEqual(b[-1][3], 3.0)
 
@@ -126,7 +129,6 @@ class StrobeConvertTest(unittest.TestCase):
         self.assertTrue(new.endswith(
             "// --- ストロボ終了 ---\n#SCROLL 2\n#BARLINEOFF\n#MEASURE 1/1\n1,\n"
             "#SCROLL 1\n#MEASURE 4/4\n#BARLINEON\n1,\n#END\n"), new[-160:])
-        self.assertTrue(core.endswith("#SCROLL 2\n1,"))
         # 途中の音符から途中の音符まで。後ろの音符の SCROLL は元のまま。
         for body in ("1111,\n#SCROLL 3\n1212,\n1,\n",
                      "1111,\n12\n#SCROLL 3\n12,\n1,\n"):
@@ -164,11 +166,13 @@ class StrobeConvertTest(unittest.TestCase):
         self.assertEqual(ce.strobe_span(), (F(5, 4), F(21, 16), False))
 
     def test_dialog_enter_flow(self):
+        from neotja.dialogs.convert_preview import PreviewContext
         from neotja.dialogs.strobe_convert_dialog import StrobeConvertDialog
         text = HEAD + "1111,\n1212,\n1,\n#END\n"
         host, got = QWidget(), []
         d = StrobeConvertDialog(host, StrobeRange(text, spans_of(text), 1, 2),
-                                got.append, TJACourseAnalyzer({}))
+                                got.append, TJACourseAnalyzer({}),
+                                PreviewContext("1111,", "1,", 170))
         d.show()
         d.activateWindow()
         QTest.qWait(30)
@@ -180,8 +184,8 @@ class StrobeConvertTest(unittest.TestCase):
         d._convert()
         d.preview.rebuild()
         cp = d.preview.lane.cp._preview_data_cache
-        self.assertEqual(len([n for n in cp["notes"] if n[1] != "0"]), 4)
-        self.assertAlmostEqual(d.preview.seek.hi - d.preview.seek.lo, 240 / 170, 5)
+        self.assertEqual(len([n for n in cp["notes"] if n[1] != "0"]), 9)
+        self.assertAlmostEqual(d.preview.seek.b - d.preview.seek.a, 240 / 170, 5)
         QTest.keyClick(d.ed_end, Qt.Key_Return)
         self.assertFalse(d.isVisible())
         self.assertIn("#SCROLL 50.014", got[0])     # 頭は音符
