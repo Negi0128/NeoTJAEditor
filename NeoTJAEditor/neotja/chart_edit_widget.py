@@ -23,7 +23,7 @@ from PySide6.QtGui import (QBrush, QColor, QPainter, QPen, QPixmap,
                            QPolygon, QKeySequence)
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu,
                                QSlider, QVBoxLayout,
-                               QWidget, QWidgetAction)  # noqa: F401  (QWidget は型注釈用)
+                               QWidget)  # noqa: F401  (QWidget は型注釈用)
 
 from neotja import note_edit
 from neotja.waveform_widget import WaveformWidget
@@ -2915,8 +2915,8 @@ class ChartEditWaveform(WaveformWidget):
             # 2026-11-05)。音符や命令の話は混ぜない。
             self._measure_menu(menu)
             return
-        # 並びと分け方は利用者の指定(2026-12-24)。上から コピーなど →
-        # 音符の編集 → 小節の編集 → シミュレーター。
+        # 分け方は利用者の指定(2026-12-24)。コピーなど以外は、合わせると
+        # 開く小メニュー(音符の編集・小節の編集・表示)へ入れる。
         # コピー / 切り取り / 貼り付け。キー(Ctrl+C / X / V)と同じもの。
         has_src = self._clip_source() is not None
         for text, key, fn, enabled in (
@@ -2927,15 +2927,22 @@ class ChartEditWaveform(WaveformWidget):
             act.setEnabled(enabled)
             act.triggered.connect(lambda _c=False, f=fn: f())
 
-        self._menu_heading(menu, "音符の編集")
+        # 風船・歌詞の帯を押したときは、その物に効く項目をここへ足す。
+        bal = self.balloon_at(at_x, at_y) if at_x is not None else None
+        if bal is not None:
+            act = menu.addAction("打数…")
+            act.setData("balloon_count")
+            act.triggered.connect(
+                lambda _c=False, b=bal: self.open_balloon_popup(b))
+        self._jacket_menu(menu, at_x, at_y)
+        menu.addSeparator()
+        top, menu = menu, self._sub_menu(menu, "音符の編集")
         # エディタのツールバーにある道具。範囲(または選んだ音符)に効く
         # (利用者の指定 2026-10-01)。無いときは薄い色で出す。
         has = self.has_tool_target()
         if self._tool_cb is not None:
             self._tool_action(menu, "highspeed", has)
             self._tool_action(menu, "strobe_convert", has)
-        self._lyric_menu(menu, at_x, at_y)
-        if self._tool_cb is not None:
             self._tool_action(menu, "reverse", has)
         size = menu.addAction("音符サイズ反転")
         size.setData("size")
@@ -2945,14 +2952,11 @@ class ChartEditWaveform(WaveformWidget):
         # BPM / スクロール / ゴーゴー / 小節線 を1か所ずつ置くのは**命令パネル**
         # (右クリックからは外した。利用者の指定 2026-10-31)。
         self._selection_menu(menu)
-        bal = self.balloon_at(at_x, at_y) if at_x is not None else None
-        if bal is not None:
-            act = menu.addAction("打数…")
-            act.setData("balloon_count")
-            act.triggered.connect(
-                lambda _c=False, b=bal: self.open_balloon_popup(b))
+        menu.addSeparator()
+        self._lyric_menu(menu, at_x, at_y)
+        self._move_basis_menu(menu)
 
-        self._menu_heading(menu, "小節の編集")
+        menu = self._sub_menu(top, "小節の編集")
         ins = menu.addAction("小節の追加…")
         ins.setData("measure_insert")
         ins.triggered.connect(self.open_measure_insert)
@@ -2969,30 +2973,20 @@ class ChartEditWaveform(WaveformWidget):
         fill.triggered.connect(
             lambda _c=False, _t=t_end: self.fill_measures_to_time(_t))
 
-        self._menu_heading(menu, "シミュレーター")
+        menu = self._sub_menu(top, "表示")
         chara = menu.addAction("どんちゃんの表示")
         chara.setData("show_chara")
         chara.setCheckable(True)
         chara.setChecked(bool(self.show_chara))
         chara.triggered.connect(self._toggle_chara)
-        self._move_basis_menu(menu)
         # 波形の縦の倍率(見るためのものなので、譜面は1文字も変わらない)。
         self._wave_gain_menu(menu)
 
-    def _menu_heading(self, menu, text):
-        """メニューの中の見出し。押せない項目(薄い色)と見分けが付くよう、
-        項目ではなく文字だけを置く。"""
-        menu.addSeparator()
-        from neotja import theme as theme_mod
-        lab = QLabel(text, menu)
-        _use_ui_family(lab)
-        lab.setStyleSheet("color: %s; font-weight: bold; padding: 5px 10px 3px 10px;"
-                          " background: transparent;" % theme_mod.COLORS["accent"])
-        act = QWidgetAction(menu)
-        act.setDefaultWidget(lab)
-        act.setText(text)
-        act.setEnabled(False)
-        menu.addAction(act)
+    @staticmethod
+    def _sub_menu(menu, text):
+        sub = menu.addMenu(text)
+        _use_ui_family(sub)
+        return sub
 
     def _tool_action(self, menu, key, enabled):
         act = menu.addAction(self.CHART_TOOLS[key])
@@ -3027,7 +3021,6 @@ class ChartEditWaveform(WaveformWidget):
         stop.setData("lyric_stop")
         stop.setToolTip("文字の無い #LYRIC を置きます。ここで歌詞が消えます。")
         stop.triggered.connect(self.place_lyric_stop)
-        self._jacket_menu(sub, at_x, at_y)
 
     #: 目盛りを押したとき、「押しただけ」と見なす手ブレの幅(px)。
     #: 4px では手が少し動いただけで擦り扱いになり、小節を選べたり選べ
@@ -3257,7 +3250,7 @@ class ChartEditWaveform(WaveformWidget):
     # 選んだ音符にまとめて付ける
     # ------------------------------------------------------------------
     def _selection_menu(self, menu):
-        """「選んだ音符に」の小メニュー。選んでいなければ出さない。
+        """「命令をまとめて付ける」の小メニュー。選んでいなければ出さない。
 
         ゴーゴーは**最初から最後まで**を1本の帯にする。音符ごとに
         ON/OFF を切り替えたいときは「音符ごとにゴーゴー」(次の音符との
@@ -3268,7 +3261,7 @@ class ChartEditWaveform(WaveformWidget):
         items = self.selected_items()
         if not any(i.get("kind") == "note" for i in items):
             return
-        sub = menu.addMenu("選んだ音符に")
+        sub = menu.addMenu("命令をまとめて付ける")
         for name in ("SCROLL", "BPMCHANGE"):
             act = sub.addAction("%sを付ける…" % self._COMMAND_LABELS[name])
             act.setData(("sel_cmd", name))
@@ -3282,7 +3275,7 @@ class ChartEditWaveform(WaveformWidget):
                 lambda _c=False, k=kind, o=on, md=mode:
                 self.apply_selection_region(k, o, md))
 
-    #: 「選んだ音符に」の帯の項目。(種類, 付ける/外す, 帯の切り方, 見出し)。
+    #: 「命令をまとめて付ける」の帯の項目。(種類, 付ける/外す, 帯の切り方, 見出し)。
     #: 切り方は note_edit.op_region_items の mode。
     _SELECTION_REGION_LABELS = (
         ("GOGO", True, "span", "ゴーゴーにする"),
@@ -3333,7 +3326,7 @@ class ChartEditWaveform(WaveformWidget):
         ゴーゴーは**一押しで**「音符ごとに次との隔たりの半分」を付ける
         (利用者の指定 2026-10-08)。小節線は隠す・出すのどちらか決まらない
         ので、今までどおりその場所で選んでもらう。外すのと「最初から
-        最後まで」は右クリックの「選んだ音符に」にある。"""
+        最後まで」は右クリックの「命令をまとめて付ける」にある。"""
         if not self.has_note_selection():
             return None
         kind = str(kind).upper()

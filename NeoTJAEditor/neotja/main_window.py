@@ -3898,7 +3898,12 @@ class MainWindow(QMainWindow):
         except Exception:  # noqa: BLE001
             traceback.print_exc()
 
+    #: プレビューの窓の中に重ねて出している変換の窓があるか。
+    _overlay_open = False
+
     def eventFilter(self, obj, event):
+        if self._overlay_open:
+            return False            # キーもマウスも、重ねた窓のもの
         # Alt はドン/カの大音符入力(Alt+F/J)、Alt+0〜9 のカスタムショートカット、
         # 命令挿入(Alt+B/D/G/L/R)など、このアプリでは修飾キーとして多用している。
         # Qt の既定では Alt を単独で押して離すとメニューバーがハイライトされ、
@@ -5127,9 +5132,25 @@ class MainWindow(QMainWindow):
                               base_meter=meter, base_scroll=scroll,
                               on_scrolls=on_scrolls, analyzer=self.analyzer,
                               context=context)
-        dlg.exec()
+        self._exec_convert(dlg)
         # レーンの絵を抱えているので、閉じたら手放す。
         dlg.deleteLater()
+
+    def _exec_convert(self, dlg):
+        """変換の窓を出す。プレビューを切り出しているあいだは、その窓の中に
+        重ねる(別の窓だと配信に映らない。利用者の要望 2026-12-24)。"""
+        pop = self._popout
+        # ゲーム画面が独立した窓(設定 gpu_screen_window)だと重ねても隠れる。
+        if (not self.is_preview_popped() or pop.isMinimized()
+                or self.config_data.get("gpu_screen_window")):
+            return dlg.exec()
+        from neotja.dialogs.overlay import exec_inside
+        self._overlay_open = True
+        try:
+            return exec_inside(dlg, pop)
+        finally:
+            self._overlay_open = False
+            pop._focus_content()
 
     #: ヘッダの BPM を探す行。
     _HDR_BPM = "BPM:"
@@ -6551,7 +6572,7 @@ class MainWindow(QMainWindow):
             text, rng.start, rng.end,
             lambda pos: self._state_before(to_qt(text, pos)))
         dlg = StrobeConvertDialog(self, rng, apply, self.analyzer, context)
-        dlg.exec()
+        self._exec_convert(dlg)
         dlg.deleteLater()
 
     def start_discord_presence(self):

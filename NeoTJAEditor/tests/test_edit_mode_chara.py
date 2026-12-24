@@ -27,7 +27,9 @@ class EditModeCharaTests(unittest.TestCase):
             self.assertTrue(gs.is_compact())
             self.assertTrue(gs._chara_compact)
             menu = dock.chart_edit._build_command_menu()
-            act = [a for a in menu.actions() if a.data() == "show_chara"][0]
+            from PySide6.QtWidgets import QMenu
+            act = [a for sub in menu.findChildren(QMenu)
+                   for a in sub.actions() if a.data() == "show_chara"][0]
             self.assertTrue(act.isChecked())
             if SHOT:
                 dock.game_preview_window.show()
