@@ -1,8 +1,9 @@
 import re
 
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-    QPlainTextEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget,
+    QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QLineEdit,
+    QPlainTextEdit, QPushButton, QSpinBox, QToolButton, QVBoxLayout,
 )
 
 from neotja.measure_math import parse_measure_lines
@@ -55,7 +56,8 @@ def _meter_of(line):
 class HighSpeedDialog(QDialog):
     def __init__(self, main_window, initial_text, apply_cb, parent=None,
                  span=None, base_bpm=None, base_meter=None,
-                 base_scroll=None, on_scrolls=False):
+                 base_scroll=None, on_scrolls=False,
+                 analyzer=None, context=None):
         """span を渡すと、その範囲に入っている音符だけに #SCROLL を入れる。
 
         形は ((小節の番号, 小節内の割合), (小節の番号, 割合))。小節の番号は
@@ -80,20 +82,24 @@ class HighSpeedDialog(QDialog):
         self._base_scroll = (float(base_scroll)
                              if base_scroll is not None else None)
         self.setWindowTitle("ハイスピ変換")
-        self.resize(580, 780)
+        self.setMinimumWidth(480)
+        self.resize(640, 0)
 
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("▸ 変換前の譜面データ（編集可）"))
+        # 並びは利用者の指定(2026-12-24)。上から プレビュー → 開始・終了 →
+        # 区切り線 → ふだん触らない設定 → 譜面データ(畳んである)。
+        self.preview = None
+        if analyzer is not None and context is not None:
+            from neotja.dialogs.convert_preview import ConvertPreview
+            self.preview = ConvertPreview(analyzer, context, self)
+            self._section(layout, "プレビュー", self.preview, opened=True)
+
         self.txt_before = QPlainTextEdit(initial_text)
-        self.txt_before.setFixedHeight(120)
-        layout.addWidget(self.txt_before)
+        self.txt_before.setFixedHeight(130)
 
         form = QFormLayout()
-        self.cb_mode = QComboBox()
-        # 「ノーツ毎」は廃止(利用者の指定 2026-10-15)。なめらかが時間で刻む
-        # ようになって、役目が重なったため。
-        self.cb_mode.addItems(["なめらかハイスピ", "特定間隔ハイスピ"])
-        form.addRow("変換モード", self.cb_mode)
+        # 変換モードの欄は廃止し、「なめらか」(時間で刻む)で固定(利用者の
+        # 指定 2026-12-24)。「ノーツ毎」は 2026-10-15 に廃止済み。
 
         # 開始は**範囲の手前で効いている値**を初期値にする。そこから
         # 動かさないなら命令を置く意味が無いので、同じ値なら置かない。
@@ -111,10 +117,15 @@ class HighSpeedDialog(QDialog):
 
         # 変化カーブの欄は廃止(利用者の指定 2026-10-15)。常に直線。
 
-        self.sp_prec = QSpinBox()
-        self.sp_prec.setRange(1, 5)
-        self.sp_prec.setValue(3)
-        form.addRow("小数点以下", self.sp_prec)
+        line = QFrame()
+        line.setFrameShape(QFrame.HLine)
+        line.setObjectName("convertLine")
+        from neotja import theme as theme_mod
+        line.setStyleSheet("#convertLine { border: none; max-height: 1px; "
+                           "background: %s; margin: 5px 0; }"
+                           % theme_mod.COLORS["border"])
+        line.setFixedHeight(11)
+        form.addRow(line)
 
         # 終わりの値(例 2.00)を**どこに届かせるか**。
         #
@@ -140,17 +151,17 @@ class HighSpeedDialog(QDialog):
             "  範囲の次に合わせる:   1 / 1.25 / 1.50 / 1.75 → 次から 2.00")
         form.addRow("終わりの値", self.cb_tail)
 
-        self.row_interval = QWidget()
-        interval_layout = QFormLayout(self.row_interval)
-        interval_layout.setContentsMargins(0, 0, 0, 0)
-        self.ed_interval = QLineEdit("8")
-        interval_layout.addRow("分割間隔(分音符)", self.ed_interval)
-        form.addRow(self.row_interval)
+        self.sp_prec = QSpinBox()
+        self.sp_prec.setRange(1, 5)
+        self.sp_prec.setValue(3)
+        form.addRow("小数点以下", self.sp_prec)
 
         layout.addLayout(form)
-        layout.addWidget(QLabel("▸ 変換後プレビュー"))
         self.txt_after = QPlainTextEdit()
-        layout.addWidget(self.txt_after, 1)
+        self.txt_after.setFixedHeight(180)
+        self._section(layout, "変換前の譜面データ（編集可）", self.txt_before)
+        self._section(layout, "変換後の譜面データ", self.txt_after)
+        layout.addStretch(1)
 
         btn_row = QHBoxLayout()
         btn_row.addStretch()
@@ -162,26 +173,83 @@ class HighSpeedDialog(QDialog):
         btn_row.addWidget(btn_apply)
         btn_row.addWidget(btn_cancel)
         layout.addLayout(btn_row)
-        # 終了値を入れてすぐ Enter で適用できるように(利用者の要望
-        # 2026-11-07)。本文の欄(QPlainTextEdit)の中では今までどおり
-        # 改行が入る。
+        # 開始 → Enter → 終了 → Enter で適用(利用者の指定 2026-12-24)。
+        # 既定のボタンが Enter を拾う前に、欄のほうで受ける(eventFilter)。
+        # 本文の欄(QPlainTextEdit)の中では今までどおり改行が入る。
         from neotja.dialogs import set_default_button
         set_default_button(self, btn_apply)
-        for ed in (self.ed_start, self.ed_end, self.ed_interval):
-            ed.returnPressed.connect(self._apply)
+        for ed in (self.ed_start, self.ed_end):
+            ed.installEventFilter(self)
 
         self.txt_before.textChanged.connect(self._preview)
-        self.cb_mode.currentTextChanged.connect(self._on_mode_change)
         for w, sig in (
             (self.ed_start, self.ed_start.textChanged),
             (self.ed_end, self.ed_end.textChanged),
             (self.sp_prec, self.sp_prec.valueChanged),
-            (self.ed_interval, self.ed_interval.textChanged),
             (self.cb_tail, self.cb_tail.currentTextChanged),
         ):
             sig.connect(self._preview)
 
-        self._on_mode_change()
+        self._preview()
+
+    def _section(self, layout, title, body, opened=False):
+        """見出しを押すと開け閉めできる欄。"""
+        btn = QToolButton()
+        btn.setText(title)
+        btn.setCheckable(True)
+        btn.setChecked(opened)
+        btn.setAutoRaise(True)
+        btn.setFocusPolicy(Qt.NoFocus)
+        btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        btn.setStyleSheet("QToolButton, QToolButton:checked, QToolButton:hover "
+                          "{ background: transparent; border: none; padding: 2px 0; }")
+
+        def flip(on):
+            btn.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
+            body.setVisible(on)
+            # 開け閉めしたぶんだけ窓の高さを合わせる(幅はそのまま)。
+            QTimer.singleShot(0, self._fit_height)
+        btn.setArrowType(Qt.DownArrow if opened else Qt.RightArrow)
+        layout.addWidget(btn)
+        layout.addWidget(body)
+        body.setVisible(opened)
+        btn.toggled.connect(flip)
+        return btn
+
+    def _fit_height(self):
+        self.layout().activate()
+        self.resize(self.width(), self.minimumSizeHint().height())
+
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        self._fit_height()
+        self._focus(self.ed_start)
+
+    @staticmethod
+    def _focus(ed):
+        ed.setFocus()
+        ed.selectAll()
+
+    @staticmethod
+    def _number(ed):
+        try:
+            v = float(ed.text())
+        except ValueError:
+            return None
+        return v if abs(v) < 1e9 else None      # nan / inf は数として扱わない
+
+    def eventFilter(self, obj, ev):
+        if (ev.type() == QEvent.KeyPress
+                and ev.key() in (Qt.Key_Return, Qt.Key_Enter)
+                and obj in (self.ed_start, self.ed_end)):
+            if ev.isAutoRepeat():
+                return True     # 押しっぱなしで2つの欄を通り過ぎない
+            if obj is self.ed_start:
+                self._focus(self.ed_end)
+            else:
+                self._apply()
+            return True
+        return super().eventFilter(obj, ev)
 
     def _first_scroll_text(self, raw):
         """範囲に入っている1本目の #SCROLL の値の字面。無ければ手前の値。"""
@@ -239,7 +307,7 @@ class HighSpeedDialog(QDialog):
             return self._first_scroll_text(raw)
         try:
             parsed = parse_measure_lines(raw.strip())
-            marks = self._marks_for(parsed, self.cb_mode.currentText())
+            marks = self._marks_for(parsed)
         except Exception:
             return _fmt_scroll(self._base_scroll)
         if not marks:
@@ -256,15 +324,16 @@ class HighSpeedDialog(QDialog):
         except (TypeError, ValueError):
             return _fmt_scroll(self._base_scroll)
 
-    def _on_mode_change(self, *_):
-        mode = self.cb_mode.currentText()
-        self.row_interval.setVisible("特定間隔" in mode)
-        self._preview()
-
-    # ノーツ毎モードで #SCROLL を差し込む対象の文字(休符 0 と終端 8 は除く)。
+    # #SCROLL を差し込む対象の文字(休符 0 と終端 8 は除く)。
     _ACTIVE = "12345679"
 
     def _preview(self, *_):
+        self._convert()
+        if self.preview is not None:
+            self.preview.set_texts(self.txt_before.toPlainText(),
+                                   self.txt_after.toPlainText())
+
+    def _convert(self):
         raw0 = self.txt_before.toPlainText().strip()
         if not self.ed_end.text().strip():
             # 終わりの値がまだ空。何も足さずに元の本文を見せる。
@@ -277,7 +346,6 @@ class HighSpeedDialog(QDialog):
         except ValueError:
             return
 
-        mode = self.cb_mode.currentText()
         raw = raw0
         # 命令行(#BPMCHANGE 等)やコメントを落とさずに小節へ分ける。以前は
         # raw から数字とカンマだけを拾っていたため、`#BPMCHANGE 180` の 180 が
@@ -286,11 +354,7 @@ class HighSpeedDialog(QDialog):
         if not any(m["type"] == "measure" and m["notes"] for m in parsed):
             return
 
-        try:
-            marks = self._marks_for(parsed, mode)
-        except ValueError as ex:
-            self.txt_after.setPlainText(f"エラー: {str(ex)}")
-            return
+        marks = self._marks_for(parsed)
         if not marks:
             self.txt_after.setPlainText(raw)
             return
@@ -300,48 +364,42 @@ class HighSpeedDialog(QDialog):
         #   範囲の次に合わせる   … **範囲の次**が e。
         tail_next = "次" in self.cb_tail.currentText()
 
-        if "なめらか" in mode:
-            # **時間で刻む**(利用者の指定 2026-10-15)。文字数の多い小節が
-            # 変化を余計に受け持ってしまうのを直したもの。
-            tmap = self._time_map(parsed)
-            t0, t_end = self._span_times(tmap)
-            at = []
-            for mi, i in marks:
-                times = tmap[mi][1] if mi < len(tmap) else []
-                at.append(times[i] if i < len(times) else t0)
-            # 「範囲の次に合わせる」の“次”は、**最後の音符の1つ先**。
-            # 範囲の終わり(span)は最後の音符そのものを指しているので、
-            # 最後の間隔ぶん伸ばした所を終わりとみなす。等間隔の譜面なら
-            # 今までの 1 / 1.25 / 1.5 / 1.75 → 次が 2.0 と同じになる。
-            if self._on_scrolls and at:
-                # 1本目の印は札そのもの。範囲の端に持たせた余裕
-                # (±1/384)が混ざると、1本目が開始値きっかりに
-                # ならない(利用者の報告 2026-11-05)。
-                t0 = at[0]
-            if tail_next:
-                if len(at) >= 2:
-                    goal = at[-1] + (at[-1] - at[-2])
-                elif at and tmap:
-                    mi = marks[-1][0]
-                    n = max(1, len(tmap[mi][1])) if mi < len(tmap) else 1
-                    goal = at[-1] + (tmap[mi][2] / n if mi < len(tmap) else 1.0)
-                else:
-                    goal = t_end
+        # **時間で刻む**(利用者の指定 2026-10-15)。文字数の多い小節が
+        # 変化を余計に受け持ってしまうのを直したもの。
+        tmap = self._time_map(parsed)
+        t0, t_end = self._span_times(tmap)
+        at = []
+        for mi, i in marks:
+            times = tmap[mi][1] if mi < len(tmap) else []
+            at.append(times[i] if i < len(times) else t0)
+        # 「範囲の次に合わせる」の“次”は、**最後の音符の1つ先**。
+        # 範囲の終わり(span)は最後の音符そのものを指しているので、
+        # 最後の間隔ぶん伸ばした所を終わりとみなす。等間隔の譜面なら
+        # 今までの 1 / 1.25 / 1.5 / 1.75 → 次が 2.0 と同じになる。
+        if self._on_scrolls and at:
+            # 1本目の印は札そのもの。範囲の端に持たせた余裕
+            # (±1/384)が混ざると、1本目が開始値きっかりに
+            # ならない(利用者の報告 2026-11-05)。
+            t0 = at[0]
+        if tail_next:
+            if len(at) >= 2:
+                goal = at[-1] + (at[-1] - at[-2])
+            elif at and tmap:
+                mi = marks[-1][0]
+                n = max(1, len(tmap[mi][1])) if mi < len(tmap) else 1
+                goal = at[-1] + (tmap[mi][2] / n if mi < len(tmap) else 1.0)
             else:
-                goal = at[-1] if at else t_end
-            width = goal - t0
-
-            def ratio(k):
-                if k >= total:
-                    return 1.0
-                if width <= 1e-9:
-                    return 0.0
-                return max(0.0, min(1.0, (at[k] - t0) / width))
+                goal = t_end
         else:
-            div = total if tail_next else max(1, total - 1)
+            goal = at[-1] if at else t_end
+        width = goal - t0
 
-            def ratio(k):
-                return (k / div) if div > 0 else 0.0
+        def ratio(k):
+            if k >= total:
+                return 1.0
+            if width <= 1e-9:
+                return 0.0
+            return max(0.0, min(1.0, (at[k] - t0) / width))
 
         def scroll_at(i):
             # 変化は常に直線(カーブの欄は廃止。利用者の指定 2026-10-15)。
@@ -575,25 +633,13 @@ class HighSpeedDialog(QDialog):
         marks.sort()
         return marks
 
-    def _marks_for(self, parsed, mode):
+    def _marks_for(self, parsed):
         """#SCROLL を入れる所 [(小節の番号, 小節内の何文字目)] を順に。
-
-        3つのモードの違いはここだけ。描き出しは _render_marks に一本化した。
         """
         if self._on_scrolls:
             return [(mi, i) for mi, i, _v in self._scroll_marks(parsed)]
         marks = []
         mi = -1
-        if "特定間隔" in mode:
-            try:
-                interval = int(self.ed_interval.text())
-            except ValueError:
-                raise ValueError("分割間隔は数字で指定してください。")
-            if interval <= 0:
-                raise ValueError("分割間隔は1以上を指定してください。")
-            if not any(m["type"] == "measure" and m["has_comma"] for m in parsed):
-                raise ValueError(
-                    "小節の終端（カンマ）が含まれていません。1小節以上を選択してください。")
         for item in parsed:
             if item["type"] != "measure":
                 continue
@@ -607,13 +653,9 @@ class HighSpeedDialog(QDialog):
                 # 音符が1つも無い小節には何も置かない(利用者の指定
                 # 2026-10-15: 小節の頭や音符以外には付けなくてよい)。
                 continue
-            if "特定間隔" in mode:
-                size = max(1, len(notes) // interval)
-                idxs = range(0, len(notes), size)
-            else:
-                # なめらか: **音符の所だけ**。小節の頭・休符・連打の
-                # 終端には置かない(利用者の指定 2026-10-15)。
-                idxs = [i for i, ch in enumerate(notes) if ch in self._ACTIVE]
+            # なめらか: **音符の所だけ**。小節の頭・休符・連打の
+            # 終端には置かない(利用者の指定 2026-10-15)。
+            idxs = [i for i, ch in enumerate(notes) if ch in self._ACTIVE]
             for i in idxs:
                 if self._in_span(mi, i, len(notes)):
                     marks.append((mi, i))
@@ -721,7 +763,12 @@ class HighSpeedDialog(QDialog):
         return out
 
     def _apply(self):
+        # 数字が入っていない欄があれば、閉じずにそこへカーソルを移す。
+        for ed in (self.ed_start, self.ed_end):
+            if self._number(ed) is None:
+                self._focus(ed)
+                return
         t = self.txt_after.toPlainText().strip()
-        if t and not t.startswith("エラー:"):
+        if t:
             self.apply_cb(t)
             self.accept()

@@ -5114,9 +5114,19 @@ class MainWindow(QMainWindow):
         # 効いている BPM・拍子・スクロールが要る(選んだ本文だけでは
         # 分からない)。利用者の指定 2026-10-15。
         bpm, meter, scroll = self._state_before(cursor.selectionStart())
-        HighSpeedDialog(self, txt, apply, span=span, base_bpm=bpm,
-                        base_meter=meter, base_scroll=scroll,
-                        on_scrolls=on_scrolls).exec()
+        from neotja.dialogs.convert_preview import PreviewContext
+        text = self.editor.toPlainText()
+        context = PreviewContext.from_text(
+            text, from_qt(text, cursor.selectionStart()),
+            from_qt(text, cursor.selectionEnd()),
+            lambda pos: self._state_before(to_qt(text, pos)))
+        dlg = HighSpeedDialog(self, txt, apply, span=span, base_bpm=bpm,
+                              base_meter=meter, base_scroll=scroll,
+                              on_scrolls=on_scrolls, analyzer=self.analyzer,
+                              context=context)
+        dlg.exec()
+        # レーンの絵を抱えているので、閉じたら手放す。
+        dlg.deleteLater()
 
     #: ヘッダの BPM を探す行。
     _HDR_BPM = "BPM:"
@@ -5130,11 +5140,12 @@ class MainWindow(QMainWindow):
         text = self.editor.toPlainText()
         text = text[:from_qt(text, int(pos))]
         bpm, meter, scroll = 120.0, (4, 4), None
+        header_bpm = bpm
         for line in text.replace("\r\n", "\n").split("\n"):
             s = line.strip()
             if s.upper().startswith(self._HDR_BPM):
                 try:
-                    bpm = float(s.split(":", 1)[1])
+                    header_bpm = bpm = float(s.split(":", 1)[1])
                 except (TypeError, ValueError):
                     pass
                 continue
@@ -5142,6 +5153,10 @@ class MainWindow(QMainWindow):
             if not m:
                 continue
             name, val = m.group(1).upper(), m.group(2).strip()
+            if name == "START":
+                # 手前のコースの最後の値を、次のコースへ持ち越さない。
+                bpm, meter, scroll = header_bpm, (4, 4), None
+                continue
             try:
                 if name == "BPMCHANGE":
                     bpm = float(val) or bpm
