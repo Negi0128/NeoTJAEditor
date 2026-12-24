@@ -11,14 +11,17 @@ from neotja.dialogs.strobe_dialog import CURVES
 
 class StrobeConvertDialog(ConvertDialog):
     def __init__(self, main_window, rng, apply_cb, analyzer, context,
-                 parent=None):
+                 values=None, parent=None):
         """rng は strobe_convert.StrobeRange。apply_cb(新しい本文) で書き戻す。
-        context は範囲の前後の譜面(PreviewContext)。"""
+        context は範囲の前後の譜面(PreviewContext)。
+        values は変換済みのストロボの値 (開始, 終了, カーブ, 小数点以下)。
+        渡すと「ストロボの変更」になる。"""
         super().__init__(parent or main_window)
         self._rng = rng
         self.apply_cb = apply_cb
         self._result = None
-        self.setWindowTitle("ストロボ変換")
+        self.setWindowTitle("ストロボの変更" if values else "ストロボ変換")
+        start, end, curve, prec = values or (100, 500, CURVES[0], 3)
         self.setMinimumWidth(480)
         self.resize(640, 0)
 
@@ -28,13 +31,14 @@ class StrobeConvertDialog(ConvertDialog):
 
         form = QFormLayout()
         # 初期値は利用者の指定(2026-12-24)。
-        self.ed_start = QLineEdit("100")
+        self.ed_start = QLineEdit("%.10g" % start)
         form.addRow("開始 SCROLL", self.ed_start)
-        self.ed_end = QLineEdit("500")
+        self.ed_end = QLineEdit("%.10g" % end)
         form.addRow("終了 SCROLL", self.ed_end)
         form.addRow(self._line())
         self.cb_curve = QComboBox()
         self.cb_curve.addItems(list(CURVES))
+        self.cb_curve.setCurrentText(curve)
         form.addRow("変化カーブ", self.cb_curve)
         # 流れてくる音符の速さ。範囲に音符があるときだけ出す(利用者の指定
         # 2026-12-24)。触らなければ、音符ごとに今の値をそのまま引き継ぐ。
@@ -45,7 +49,7 @@ class StrobeConvertDialog(ConvertDialog):
             form.addRow("音符の終了 SCROLL", self.ed_note_end)
         self.sp_prec = QSpinBox()
         self.sp_prec.setRange(1, 5)
-        self.sp_prec.setValue(3)
+        self.sp_prec.setValue(prec)
         form.addRow("小数点以下", self.sp_prec)
         layout.addLayout(form)
 

@@ -8,13 +8,15 @@ import math
 import re
 from fractions import Fraction
 
-from neotja.dialogs.strobe_dialog import _same_scroll, draw_divisor
+from neotja.dialogs.strobe_dialog import CURVES, _same_scroll, draw_divisor
 from neotja.easing import curve_value
 from neotja.measure_math import parse_measure_lines
 
 BEGIN = "// --- ストロボ開始 ---"
 FINISH = "// --- ストロボ終了 ---"
 _CMD = re.compile(r"^\s*#\s*([A-Za-z]+)\s*(.*?)\s*$")
+#: 刻むときに書き直す命令(音符の位置を決めるのには使わない)。
+_OWN = ("SCROLL", "MEASURE", "BARLINEON", "BARLINEOFF")
 _WALLS = {"START", "END", "BRANCHSTART", "BRANCHEND", "N", "E", "M"}
 #: 1本の長さ(ミリ秒)として許す幅。上限はストロボ生成の「パフォーマンス」と同じ。
 _UNIT_MS = (Fraction(4, 5), Fraction(32, 25))
@@ -86,24 +88,25 @@ def state_at(text, pos):
     return st
 
 
-class StrobeRange:
-    """変える範囲。build() で値を入れて、差し替える本文を作る。
+def _names_after(text, pos):
+    """pos から次の音符までに書いてある命令の名前(終わりの印も)。"""
+    out = set()
+    while pos < len(text):
+        nl = text.find("\n", pos)
+        nl = len(text) if nl < 0 else nl
+        line = text[pos:nl].strip()
+        pos = nl + 1
+        name = _cmd(line)[0]
+        if name in _WALLS or (name is None and line and line[:2] != "//"):
+            break
+        out.add(FINISH if line == FINISH else name)
+    return out
 
-    spans は note_edit.measure_spans の結果。a, b は「小節番号 + 小節の中の割合」で、
-    b はその手前まで。start, end は差し替える本文の文字の位置。
 
-    tail=True は「b にある音符まで選んだ」の意味(利用者の指定 2026-12-24)。
-    ストロボは b の手前で終わり、その音符は小節線を隠して音符の SCROLL で流す。
-    """
+class _Block:
+    """小節 m0〜m1 を、位置の付いた音符と命令の並びへ開いたもの。"""
 
-    def __init__(self, text, spans, a, b, tail=False):
-        self.has_tail = bool(tail)
-        a, b = max(Fraction(0), Fraction(a)), min(Fraction(b), Fraction(len(spans)))
-        if b <= a:
-            raise StrobeError("ストロボにする小節を選んでください。")
-        m0, m1 = int(a), int(b) if tail else math.ceil(b) - 1
-        if m1 >= len(spans):
-            raise StrobeError("ストロボにする小節を選んでください。")
+    def __init__(self, text, spans, m0, m1):
         for i in range(m0, m1):
             if spans[i][1] != spans[i + 1][0]:
                 raise StrobeError("譜面分岐をまたぐ範囲は変換できません。")
@@ -129,12 +132,14 @@ class StrobeRange:
             raise StrobeError("譜面分岐をまたぐ範囲は変換できません。")
         self.start += sum(len(s) + 1 for s in head)
         self.before = state_at(text, self.start)
-        self._read(lines[skip:], a - m0, b - m0)
+        self._read(lines[skip:])
+        #: 次の音符までに、後ろの譜面が自分で書いている命令の名前。
+        self.next = _names_after(text, self.end)
 
-    def _read(self, lines, fa, fb):
+    def _read(self, lines):
         """小節を [(位置, 種類, 中身)] へ開く。"""
         st = self.before.copy()
-        ev, pos, heads, grids = [], Fraction(0), [], []
+        ev, pos, heads, grids, samples = [], Fraction(0), [], [], []
         for item in parse_measure_lines("\n".join(lines)):
             if item["type"] == "keep":
                 if item["text"].strip():
@@ -156,6 +161,8 @@ class StrobeRange:
                     if line:
                         ev.append((at, "cmd", line))
                         st.feed(*_cmd(line))
+                if n == 1 and i == 0 and item["notes"] == "0":
+                    samples.append((at, size, st.scroll))
                 if i < n and item["notes"][i] != "0":
                     ev.append((at, "note", item["notes"][i]))
             pos += size
@@ -163,44 +170,9 @@ class StrobeRange:
                 ev.append((pos, "cmd", item["comment"]))
         self.after = st
         self._grids = grids
-
-        def where(f):
-            i = int(f)
-            return pos if i >= len(heads) else heads[i][0] + heads[i][1] * (f - i)
-        self.total, self.a, self.b = pos, where(fa), where(fb)
-        ev = [e for e in ev if e[2] not in (BEGIN, FINISH)]
-        #: 範囲の頭と終わり(差し替える本文の頭からの秒)。
-        self.seconds = tuple(self._second(ev, p) for p in (self.a, self.b))
-        # 範囲の頭にちょうどある命令は中へ、終わりにちょうどある命令は後ろへ。
-        self._pre = [e for e in ev if e[0] < self.a]
-        self._mid = [e for e in ev if self.a <= e[0] < self.b]
-        self._post = [e for e in ev if e[0] >= self.b]
-        if self.has_tail and not any(p == self.b and k == "note"
-                                     for p, k, _c in self._post):
-            self.has_tail = False       # 位置が合わない。範囲だけで変える
-        if any(k == "note" and c not in "1234" for _p, k, c in self._mid):
-            raise StrobeError("連打や風船が入っている範囲は変換できません。")
-        #: 変える範囲に音符があるか。
-        self.has_notes = self.has_tail or any(e[1] == "note" for e in self._mid)
-        #: 範囲の頭・終わりで効いている値。
-        self.head = self.before.copy()
-        for _p, k, c in self._pre:
-            if k == "cmd":
-                self.head.feed(*_cmd(c))
-        self.tail = self.head.copy()
-        #: 範囲の音符それぞれに、今かかっている SCROLL(書いてある字のまま)。
-        self.note_scrolls = []
-        for _p, k, c in self._mid:
-            if k == "cmd":
-                self.tail.feed(*_cmd(c))
-            else:
-                self.note_scrolls.append(self.tail.scroll)
-        if self.has_tail:
-            last = self.tail.copy()
-            for p, k, c in self._post:
-                if p == self.b and k == "cmd":
-                    last.feed(*_cmd(c))
-            self.note_scrolls.append(last.scroll)
+        self._heads, self.total = heads, pos
+        self._samples = samples
+        self._events = [e for e in ev if e[2] not in (BEGIN, FINISH)]
 
     def _second(self, events, pos):
         bpm, at, total = _bpm(self.before.bpm), Fraction(0), 0.0
@@ -211,9 +183,8 @@ class StrobeRange:
                 at, bpm = p, _bpm(val)
         return total + float((pos - at) * 240 / bpm)
 
-    # -- 書き出し -------------------------------------------------------
     @staticmethod
-    def _plain(events, lo, hi, keep_bar, cell):
+    def _rows(events, lo, hi, keep_bar, cell):
         """小節の残り lo〜hi を、元の位置のまま1小節として書く。"""
         size = hi - lo
         # 元の行の文字数(分割)をなるべくそのまま使う。
@@ -246,12 +217,91 @@ class StrobeRange:
             out.append(",")
         else:
             out.append(row + ",")
+        return head, out
+
+    def _plain(self, events, lo, hi, keep_bar, cell):
+        """_rows に、その長さの #MEASURE を付けたもの。"""
+        size = hi - lo
+        head, out = self._rows(events, lo, hi, keep_bar, cell)
         return head + ["#MEASURE %d/%d" % (size.numerator, size.denominator)] + out
 
+
+class StrobeRange(_Block):
+    """変える範囲。build() で値を入れて、差し替える本文を作る。
+
+    spans は note_edit.measure_spans の結果。a, b は「小節番号 + 小節の中の割合」で、
+    b はその手前まで。start, end は差し替える本文の文字の位置。
+
+    tail=True は「b にある音符まで選んだ」の意味(利用者の指定 2026-12-24)。
+    ストロボは b の手前で終わり、その音符は小節線を隠して音符の SCROLL で流す。
+    """
+
+    def __init__(self, text, spans, a, b, tail=False):
+        self.has_tail = bool(tail)
+        a, b = max(Fraction(0), Fraction(a)), min(Fraction(b), Fraction(len(spans)))
+        if b <= a:
+            raise StrobeError("ストロボにする小節を選んでください。")
+        m0, m1 = int(a), int(b) if tail else math.ceil(b) - 1
+        if m1 >= len(spans):
+            raise StrobeError("ストロボにする小節を選んでください。")
+        super().__init__(text, spans, m0, m1)
+        self._split(a - m0, b - m0)
+
+    def _split(self, fa, fb):
+        heads, pos, ev = self._heads, self.total, self._events
+
+        def where(f):
+            i = int(f)
+            return pos if i >= len(heads) else heads[i][0] + heads[i][1] * (f - i)
+        self.a, self.b = where(fa), where(fb)
+        #: 範囲の頭と終わり(差し替える本文の頭からの秒)。
+        self.seconds = tuple(self._second(ev, p) for p in (self.a, self.b))
+        # 範囲の頭にちょうどある命令は中へ、終わりにちょうどある命令は後ろへ。
+        self._pre = [e for e in ev if e[0] < self.a]
+        self._mid = [e for e in ev if self.a <= e[0] < self.b]
+        self._post = [e for e in ev if e[0] >= self.b]
+        if self.has_tail and not any(p == self.b and k == "note"
+                                     for p, k, _c in self._post):
+            self.has_tail = False       # 位置が合わない。範囲だけで変える
+        if any(k == "note" and c not in "1234" for _p, k, c in self._mid):
+            raise StrobeError("連打や風船が入っている範囲は変換できません。")
+        #: 刻みを合わせる相手(書き直す命令は除く)。
+        self._keys = [e for e in self._mid
+                      if e[1] == "note" or _cmd(e[2])[0] not in _OWN]
+        #: 変える範囲に音符があるか。
+        self.has_notes = self.has_tail or any(e[1] == "note" for e in self._mid)
+        #: 範囲の頭・終わりで効いている値。
+        self.head = self.before.copy()
+        for _p, k, c in self._pre:
+            if k == "cmd":
+                self.head.feed(*_cmd(c))
+        #: 範囲の頭で小節線を出しているか。頭ちょうどの命令も数える。
+        self.head_bar = self.head.bar
+        for p, k, c in self._mid:
+            if p != self.a or k == "note":
+                break
+            if _cmd(c)[0] in ("BARLINEON", "BARLINEOFF"):
+                self.head_bar = _cmd(c)[0] == "BARLINEON"
+        self.tail = self.head.copy()
+        #: 範囲の音符それぞれに、今かかっている SCROLL(書いてある字のまま)。
+        self.note_scrolls = []
+        for _p, k, c in self._mid:
+            if k == "cmd":
+                self.tail.feed(*_cmd(c))
+            else:
+                self.note_scrolls.append(self.tail.scroll)
+        if self.has_tail:
+            last = self.tail.copy()
+            for p, k, c in self._post:
+                if p == self.b and k == "cmd":
+                    last.feed(*_cmd(c))
+            self.note_scrolls.append(last.scroll)
+
+    # -- 書き出し -------------------------------------------------------
     def _segments(self):
         """BPM が同じ区間ごとの (頭, 終わり, BPM, N または None)。"""
         cuts = [(self.a, _bpm(self.head.bpm))]
-        for p, k, c in self._mid:
+        for p, k, c in self._keys:
             name, val = _cmd(c) if k == "cmd" else (None, "")
             if name == "BPMCHANGE" and _bpm(val):
                 if cuts[-1][0] == p:
@@ -263,7 +313,7 @@ class StrobeRange:
             # 音符や命令の位置がぴったり刻みに乗る 1/N を探す。乗れば拍子が
             # 1種類で済み、分母も小さい(分母が大きいと TNDE の fps が落ちる)。
             need = 1
-            for p in [e[0] for e in self._mid if lo <= e[0] < hi] + [hi]:
+            for p in [e[0] for e in self._keys if lo <= e[0] < hi] + [hi]:
                 d = (p - lo).denominator
                 need = need * d // math.gcd(need, d)
             n = need * max(1, round(Fraction(240000) / bpm / need))
@@ -293,9 +343,9 @@ class StrobeRange:
         self._note_values = values
         # 最後の1本で終わりの値になるよう、1本ぶん手前を終点にする。
         length = max(1e-12, length - float(min(last[3], last[1] - last[0]) / last[2]))
-        out = [] if self.head.bar else ["#BARLINEON"]
+        out = [] if self.head_bar else ["#BARLINEON"]
         size = scroll = None
-        ev, k, done, order = self._mid, 0, 0.0, iter(values)
+        ev, k, done, order = self._keys, 0, 0.0, iter(values)
 
         def write(val, row):
             nonlocal scroll
@@ -310,8 +360,7 @@ class StrobeRange:
                 while k < len(ev) and ev[k][0] == pos:
                     if ev[k][1] == "note":
                         note = ev[k][2]
-                    elif _cmd(ev[k][2])[0] not in ("SCROLL", "MEASURE", "BARLINEON",
-                                                   "BARLINEOFF"):
+                    else:
                         out.append(ev[k][2])
                     k += 1
                 m = min(unit, (ev[k][0] if k < len(ev) else hi) - pos, hi - pos)
@@ -348,6 +397,8 @@ class StrobeRange:
         if nxt is not None:
             post[nxt:nxt] = [(post[nxt][0], "cmd", x) for x in back]
             back = []
+        elif "SCROLL" in self.next:
+            back = []
         return self._plain(post, b, self.total, False, self._grids[-1]) + back
 
     def build(self, start, end, curve, prec, notes):
@@ -356,10 +407,16 @@ class StrobeRange:
         out = []
         if self.a > 0:
             out += self._plain(self._pre, Fraction(0), self.a, True, self._grids[0])
-        out += [BEGIN] + core + [FINISH]
+        if self.head_bar != self.head.bar:
+            # 印の外へ残す。あとで元へ戻すときに、ここを見る。
+            out.append("#BARLINEON" if self.head_bar else "#BARLINEOFF")
+        out += [BEGIN] + core
+        if FINISH not in self.next:
+            out.append(FINISH)
         last = next(s[8:] for s in reversed(core) if s.startswith("#SCROLL "))
         value = self._note_values[-1] if self.has_tail else self.tail.scroll
-        if not _same_scroll(last, value):
+        if not _same_scroll(last, value) and not (
+                self.b == self.total and "SCROLL" in self.next):
             out.append("#SCROLL " + value)
         bar = True
         if self.b < self.total:
@@ -372,7 +429,228 @@ class StrobeRange:
         else:
             out += [c for _p, _k, c in self._post
                     if _cmd(c)[0] not in ("MEASURE", "BARLINEON", "BARLINEOFF")]
-        out.append("#MEASURE " + self.after.meter)
-        if bar != self.after.bar:
+        if "MEASURE" not in self.next:
+            out.append("#MEASURE " + self.after.meter)
+        if bar != self.after.bar and not self.next & {"BARLINEON", "BARLINEOFF"}:
             out.append("#BARLINEON" if self.after.bar else "#BARLINEOFF")
         return "\n".join(out), "\n".join(core)
+
+    # -- 変換済みのストロボから値を読む ---------------------------------
+    def guess(self):
+        """(開始, 終了, 変化カーブ, 小数点以下)。いま書いてある SCROLL から逆算する。
+
+        値をどこかに控えておかないので、手で書いたストロボにも使える。
+        """
+        pts = [p for p in self._samples if self.a <= p[0] < self.b]
+        try:
+            ys = [float(p[2]) for p in pts]
+        except ValueError:
+            ys = []
+        if not ys:
+            return None
+        prec = max(1, min(5, max(len(p[2].partition(".")[2]) for p in pts)))
+        if max(ys) == min(ys):
+            return ys[0], ys[0], CURVES[0], prec
+        tempo = [e for e in self._events if _cmd(e[2])[0] == "BPMCHANGE"]
+        base = self._second(tempo, self.a)
+        end = self._second(tempo, max(self.a + pts[0][1], self.b - pts[-1][1])) - base
+        ts = [min(1.0, (self._second(tempo, p[0]) - base) / max(1e-12, end))
+              for p in pts]
+        best = None
+        for curve in CURVES:
+            cs = [curve_value(t, curve) for t in ts]
+            mc, my = sum(cs) / len(cs), sum(ys) / len(ys)
+            var = sum((x - mc) ** 2 for x in cs)
+            if var <= 0:
+                continue
+            k = sum((x - mc) * (y - my) for x, y in zip(cs, ys)) / var
+            s0 = my - k * mc
+
+            def err(a, b):
+                return max(abs(a + (b - a) * x - y) for x, y in zip(cs, ys))
+            got = err(s0, s0 + k)
+            if best is None or got < best[0] - 1e-9:
+                # 丸めた値で同じ譜面になるなら、いちばん短い値にする。
+                for d in range(prec + 1):
+                    a, b = round(s0, d), round(s0 + k, d)
+                    if err(a, b) <= 0.5 * 10 ** -prec + 1e-9:
+                        break
+                best = (got, a, b, curve)
+        if best is None or best[0] > 10 ** -prec:
+            # どのカーブにも乗らない(手で書いたもの)。両端の値だけ使う。
+            return ys[0], ys[-1], CURVES[0], prec
+        return best[1], best[2], best[3], prec
+
+
+#: 1小節がこれより短ければ(秒)ストロボの1本とみなす。描画の側
+#: (ChartPreviewWidget.STROBE_MEASURE_MAX_SEC)と同じ。
+_TINY_SEC = 0.05
+#: 何本続けばストロボとみなすか。
+_MIN_LINES = 8
+
+
+def strobe_run(bars, m):
+    """小節の頭の時刻 bars から、m 小節目を含むストロボの (最初, 最後)。"""
+    def tiny(i):
+        return 0 <= i < len(bars) - 1 and bars[i + 1] - bars[i] < _TINY_SEC
+    if not tiny(m):
+        return None
+    lo = hi = m
+    while tiny(lo - 1):
+        lo -= 1
+    while tiny(hi + 1):
+        hi += 1
+    return (lo, hi) if hi - lo + 1 >= _MIN_LINES else None
+
+
+def _trim(text, spans, run, m):
+    """つながった2つのストロボを、書いてある印の所で分ける。"""
+    lo, hi = run
+    hi = min(hi, len(spans) - 1)
+    m = min(m, hi)
+    for i in range(m, lo - 1, -1):
+        if BEGIN in text[spans[i][0]:spans[i][1]]:
+            lo = i
+            break
+    for i in range(m + 1, hi + 1):
+        part = text[spans[i][0]:spans[i][1]]
+        if BEGIN in part or FINISH in part:
+            hi = i - 1
+            break
+    return lo, hi
+
+
+class _Head:
+    """小節 i の頭で効いている値と、その小節の手前に書いてある命令。"""
+
+    def __init__(self, text, spans, i):
+        self.ok = 0 <= i < len(spans)
+        pos = spans[i][0] if self.ok else spans[-1][1]
+        self.state = state_at(text, pos)
+        self.names, self.first = set(), ""
+        for line in text[pos:].split("\n"):
+            name, val = _cmd(line)
+            code = line.split("//", 1)[0].strip()
+            if name in _WALLS or (name is None and code):
+                self.first = code[:1] if name is None else ""
+                break
+            if name:
+                self.names.add(name)
+                self.state.feed(name, val)
+        self.size = _meter(self.state.meter)
+
+
+def _bar_before(text, spans, lo):
+    """ストロボにする前、小節線が出ていたか(開始の印の手前までを読む)。"""
+    pos = spans[lo][0]
+    mark = text.find(BEGIN, pos, spans[lo][1])
+    return state_at(text, max(pos, mark)).bar
+
+
+def _is_rest(text, spans, lo, hi):
+    """ストロボのすぐ後ろが、変換で小節線を隠した小節なら、その頭。"""
+    if hi + 1 >= len(spans) or spans[hi][1] != spans[hi + 1][0]:
+        return None
+    h = _Head(text, spans, hi + 1)
+    if "BARLINEOFF" not in h.names or h.state.bar:
+        return None
+    if not _bar_before(text, spans, lo) and (
+            hi + 2 >= len(spans) or _Head(text, spans, hi + 2).size <= h.size):
+        return None         # 元から隠してある譜面の、ふつうの小節
+    return h
+
+
+def edit_range(text, spans, run, m):
+    """変換済みのストロボを、値を変えて作り直すための StrobeRange。"""
+    lo, hi = _trim(text, spans, run, m)
+    rest = _is_rest(text, spans, lo, hi)
+    # 音符を選んで変換したときの、最後の音符。
+    tail = rest is not None and rest.first in tuple("12345679")
+    rng = StrobeRange(text, spans, lo, hi + 1, tail)
+    rng.head_bar = _bar_before(text, spans, lo)     # 刻みの中の命令は数えない
+    return rng
+
+
+def release(text, spans, run, m):
+    """ストロボを普通の小節へ戻す。(始まり, 終わり, 差し替える本文)。
+
+    音符とその SCROLL は残す。変換のときに途中で分けた小節は、前後とつないで
+    元の長さへ戻す。
+    """
+    lo, hi = _trim(text, spans, run, m)
+    rest = _is_rest(text, spans, lo, hi)
+    first = _Head(text, spans, lo)
+    meter = _Head(text, spans, hi + (2 if rest else 1)).state.meter
+    core = _Block(text, spans, lo, hi)
+    if _meter(meter) <= first.size * 2:
+        meter = core.before.meter           # 後ろで拍子を戻していない
+        if _meter(meter) <= first.size * 2:
+            meter = "4/4"
+    size = _meter(meter)
+    total = core.total + (rest.size if rest else 0)
+    join = 0
+    if lo > 0 and spans[lo - 1][1] == spans[lo][0]:
+        pre = _Head(text, spans, lo - 1)
+        if ("MEASURE" in pre.names and pre.size < size
+                and (pre.size + total) % size == 0):
+            join = 1
+    block = _Block(text, spans, lo - join, hi + (1 if rest else 0))
+    a = pre.size if join else Fraction(0)
+    b = a + core.total
+    start, end, final = block.start, block.end, block.after.copy()
+    # 変換が後ろへ書いた「元へ戻す命令」も一緒に片付ける。
+    bar0 = _bar_before(text, spans, lo)
+    left = {"SCROLL", "MEASURE", "BARLINEON" if bar0 else "BARLINEOFF"}
+    while True:
+        m2 = re.match(r"\r?\n([^\n]*)", text[end:])
+        line = m2.group(1).strip() if m2 else ""
+        name, val = _cmd(line)
+        if line == FINISH:
+            pass
+        elif name in left:
+            left.discard(name)
+            final.feed(name, val)
+        else:
+            break
+        end += m2.end()
+    st = block.before.copy()
+    last, events = st.scroll, []
+    for p, k, c in block._events:
+        name, val = _cmd(c) if k == "cmd" else (None, "")
+        if k == "cmd":
+            st.feed(name, val)
+        inside = a <= p < b
+        if name in ("BARLINEON", "BARLINEOFF", "MEASURE"):
+            continue
+        if name == "SCROLL":
+            if inside or (p == b and _same_scroll(last, val)):
+                continue
+            last = val
+        elif k == "note" and c != "8" and not _same_scroll(last, st.scroll):
+            events.append((p, "cmd", "#SCROLL " + st.scroll))
+            last = st.scroll
+        events.append((p, k, c))
+    out = []
+    if _meter(block.before.meter) != size:
+        out.append("#MEASURE " + meter)
+    if bar0 != block.before.bar:
+        out.append("#BARLINEON" if bar0 else "#BARLINEOFF")
+    cur, pos = size, Fraction(0)
+    while pos < block.total:
+        to = min(pos + size, block.total)
+        if to - pos != cur:
+            cur = to - pos
+            out.append("#MEASURE %d/%d" % (cur.numerator, cur.denominator))
+        part = [e for e in events if pos <= e[0] < to
+                or (to == block.total and e[0] == to)]
+        head, rows = block._rows(part, pos, to, False, to - pos)
+        out += head + rows
+        pos = to
+    following = _names_after(text, end)
+    if not _same_scroll(last, final.scroll) and "SCROLL" not in following:
+        out.append("#SCROLL " + final.scroll)
+    if cur != _meter(final.meter) and "MEASURE" not in following:
+        out.append("#MEASURE " + final.meter)
+    if bar0 != final.bar and not following & {"BARLINEON", "BARLINEOFF"}:
+        out.append("#BARLINEON" if final.bar else "#BARLINEOFF")
+    return start, end, "\n".join(out)

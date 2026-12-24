@@ -2586,6 +2586,19 @@ class ChartEditWaveform(WaveformWidget):
             return (m + 1, 0)
         return (m, max(0, slot))
 
+    #: 右クリックした所のストロボ。strobe_at の戻り値。
+    _strobe_hit = None
+
+    def strobe_at(self, at_x=None):
+        """押した所(無ければカーソル)にあるストロボ ((最初, 最後), 押した小節)。"""
+        from neotja.strobe_convert import strobe_run
+        t = self._x_to_sec(at_x) if at_x is not None else self.cursor_time()
+        if t is None:
+            return None
+        m = bisect.bisect_right(self._bar_times, t + 1e-6) - 1
+        run = strobe_run(self._bar_times, m)
+        return None if run is None else (run, m)
+
     def strobe_span(self):
         """ストロボ変換の相手 (始まり, 終わりの手前まで, 終わりの音符も選んだか)。
         単位は小節。無ければ None。
@@ -2927,7 +2940,12 @@ class ChartEditWaveform(WaveformWidget):
             act.setEnabled(enabled)
             act.triggered.connect(lambda _c=False, f=fn: f())
 
-        # 風船・歌詞の帯を押したときは、その物に効く項目をここへ足す。
+        # 風船・歌詞の帯・ストロボを押したときは、その物に効く項目をここへ足す。
+        self._strobe_hit = self.strobe_at(at_x)
+        if self._strobe_hit is not None and self._tool_cb is not None:
+            menu.addSeparator()
+            self._tool_action(menu, "strobe_edit", True)
+            self._tool_action(menu, "strobe_release", True)
         bal = self.balloon_at(at_x, at_y) if at_x is not None else None
         if bal is not None:
             act = menu.addAction("打数…")
@@ -3074,6 +3092,8 @@ class ChartEditWaveform(WaveformWidget):
     # 外した(利用者の指定 2026-10-31)。
     CHART_TOOLS = {"highspeed": "ハイスピ変換…",
                    "strobe_convert": "ストロボ変換…",
+                   "strobe_edit": "ストロボの変更…",
+                   "strobe_release": "ストロボの解除",
                    "reverse": "あべこべ反転"}
     _tool_cb = None
 

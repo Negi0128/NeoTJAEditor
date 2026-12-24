@@ -4634,6 +4634,9 @@ class MainWindow(QMainWindow):
         if name == "strobe_convert":
             self.open_strobe_convert()
             return
+        if name in ("strobe_edit", "strobe_release"):
+            self.open_strobe_edit(release=name == "strobe_release")
+            return
         fn = funcs.get(name)
         if fn is None:
             return
@@ -6532,48 +6535,80 @@ class MainWindow(QMainWindow):
                               restore_measure=st.meter,
                               restore_scroll=st.scroll).exec()
 
+    def _strobe_source(self):
+        """ストロボの道具が見る (本文, 小節の範囲)。コースが無ければ spans は空。"""
+        text = self.editor.toPlainText()
+        key = self._course_key_in(text)
+        course = self.analyzer.course_line_range(text, key) if key else None
+        if course is None:
+            return text, []
+        with note_edit.editing_branch(self._preview_branch_level,
+                                      self._preview_branch_path):
+            return text, note_edit.measure_spans(
+                text, note_edit.course_body_span(text, course))
+
+    def _replace_measures(self, text, start, end, new_text):
+        """本文 text の start〜end を差し替える(取り消しは1回ぶん)。"""
+        tc = self.editor.textCursor()
+        tc.setPosition(to_qt(text, start))
+        tc.setPosition(to_qt(text, end), QTextCursor.KeepAnchor)
+        pos = tc.selectionStart()
+        tc.insertText(new_text)
+        # 小節の番号が変わるので、選んだままにしない。
+        ce = self.preview_dock.chart_edit
+        ce.clear_selection()
+        ce.clear_range()
+        self.editor.mark_edited(pos, tc.position())
+        self.setWindowModified(True)
+        self._force_update()
+
+    def _open_strobe_dialog(self, text, rng, values=None):
+        from neotja.dialogs.convert_preview import PreviewContext
+        from neotja.dialogs.strobe_convert_dialog import StrobeConvertDialog
+        context = PreviewContext.from_text(
+            text, rng.start, rng.end,
+            lambda pos: self._state_before(to_qt(text, pos)))
+        dlg = StrobeConvertDialog(
+            self, rng, lambda new: self._replace_measures(
+                text, rng.start, rng.end, new),
+            self.analyzer, context, values)
+        self._exec_convert(dlg)
+        dlg.deleteLater()
+
     def open_strobe_convert(self):
         """作譜ペインで選んだ範囲を、長さも音符もそのままストロボにする
         (利用者の指定 2026-12-24)。"""
         from neotja.strobe_convert import StrobeError, StrobeRange
         ce = getattr(self.preview_dock, "chart_edit", None)
         span = ce.strobe_span() if ce is not None else None
-        text = self.editor.toPlainText()
-        key = self._course_key_in(text)
-        course = self.analyzer.course_line_range(text, key) if key else None
-        if span is None or course is None:
+        text, spans = self._strobe_source()
+        if span is None or not spans:
             self.statusBar().showMessage("ストロボにする小節を選んでください。", 4000)
             return
-        with note_edit.editing_branch(self._preview_branch_level,
-                                      self._preview_branch_path):
-            spans = note_edit.measure_spans(
-                text, note_edit.course_body_span(text, course))
         try:
             rng = StrobeRange(text, spans, *span)
         except StrobeError as e:
             QMessageBox.information(self, "ストロボ変換", str(e))
             return
+        self._open_strobe_dialog(text, rng)
 
-        def apply(new_text):
-            tc = self.editor.textCursor()
-            tc.setPosition(to_qt(text, rng.start))
-            tc.setPosition(to_qt(text, rng.end), QTextCursor.KeepAnchor)
-            start = tc.selectionStart()
-            tc.insertText(new_text)
-            # 小節の番号が変わるので、選んだままにしない。
-            ce.clear_selection()
-            ce.clear_range()
-            self.editor.mark_edited(start, tc.position())
-            self.setWindowModified(True)
-            self._force_update()
-        from neotja.dialogs.strobe_convert_dialog import StrobeConvertDialog
-        from neotja.dialogs.convert_preview import PreviewContext
-        context = PreviewContext.from_text(
-            text, rng.start, rng.end,
-            lambda pos: self._state_before(to_qt(text, pos)))
-        dlg = StrobeConvertDialog(self, rng, apply, self.analyzer, context)
-        self._exec_convert(dlg)
-        dlg.deleteLater()
+    def open_strobe_edit(self, release=False):
+        """右クリックした所のストロボの値を変える / 普通の小節へ戻す
+        (利用者の指定 2026-12-24)。"""
+        from neotja import strobe_convert as sc
+        hit = getattr(self.preview_dock.chart_edit, "_strobe_hit", None)
+        text, spans = self._strobe_source()
+        if hit is None or not spans or hit[1] >= len(spans):
+            return
+        try:
+            if release:
+                self._replace_measures(text, *sc.release(text, spans, *hit))
+                return
+            rng = sc.edit_range(text, spans, *hit)
+        except sc.StrobeError as e:
+            QMessageBox.information(self, "ストロボ", str(e))
+            return
+        self._open_strobe_dialog(text, rng, rng.guess() or (100, 500, "直線 (Linear)", 3))
 
     def start_discord_presence(self):
         """Discord の「プレイ中」表示を始める。起動の入口(__main__)からだけ

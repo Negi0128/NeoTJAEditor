@@ -5,6 +5,18 @@ from gui_support import editor_session, open_test_chart, real_qt_test
 
 
 class OverlayDialogTests(unittest.TestCase):
+    @staticmethod
+    def _edit(pop, bad):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from neotja.dialogs.convert_dialog import ConvertDialog
+        dlg = pop.findChildren(ConvertDialog)[0]
+        if dlg.windowTitle() != "ストロボの変更" or dlg.ed_end.text() != "4":
+            bad.append((dlg.windowTitle(), dlg.ed_end.text()))
+        QTest.keyClick(dlg.ed_start, Qt.Key_Return)
+        QTest.keyClicks(dlg.ed_end, "7")
+        QTest.keyClick(dlg.ed_end, Qt.Key_Return)
+
     @real_qt_test
     def test_convert_dialog_inside_popout(self):
         from PySide6.QtCore import QPoint, Qt, QTimer
@@ -75,6 +87,19 @@ class OverlayDialogTests(unittest.TestCase):
             run("strobe_convert", apply)
             self.assertEqual((seen[2:], bad), (["apply"], []))
             self.assertIn("ストロボ開始", win.editor.toPlainText())
+            # 右クリックから、値を変えて、解除して、元の譜面へ戻る。
+            QTest.qWait(300)
+            ce._strobe_hit = ce.strobe_at(ce._sec_to_x(ce._bar_times[30]))
+            self.assertIsNotNone(ce._strobe_hit)
+            QTimer.singleShot(300, lambda: self._edit(pop, bad))
+            win.run_chart_tool("strobe_edit")
+            QTest.qWait(300)
+            self.assertEqual(bad, [])
+            self.assertIn("#SCROLL 7", win.editor.toPlainText())
+            ce._strobe_hit = ce.strobe_at(ce._sec_to_x(ce._bar_times[30]))
+            self.assertIsNotNone(ce._strobe_hit)
+            win.run_chart_tool("strobe_release")
+            self.assertNotIn("ストロボ", win.editor.toPlainText())
             win.toggle_preview_popout()
             # 切り出していなければ、今までどおり別の窓。
             top = []

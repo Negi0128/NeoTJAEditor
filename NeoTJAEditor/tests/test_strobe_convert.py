@@ -10,7 +10,10 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from neotja import note_edit
-from neotja.strobe_convert import StrobeError, StrobeRange, state_at
+from neotja.dialogs.strobe_dialog import CURVES, MODES, build_strobe
+from neotja.strobe_convert import (
+    StrobeError, StrobeRange, edit_range, release, state_at, strobe_run,
+)
 from neotja.tja_analyzer import TJACourseAnalyzer
 
 app = QApplication.instance() or QApplication([])
@@ -104,6 +107,84 @@ class StrobeConvertTest(unittest.TestCase):
         got = again.build(40, 40, CURVE, 3, (1, 1))[0]
         self.same(old, new[:again.start] + got + new[again.end:])
         self.assertEqual(got.count("ストロボ開始"), 1)
+
+    CASES = (
+        ("1111,\n1020112010001020,\n1111,\n0,\n", 1, 2, False),
+        ("1000200010102000,\n1,\n1,\n", 0, 1, True),
+        ("1111,\n1212121212121212,\n1111,\n1,\n", F(5, 4), F(7, 4), True),
+        ("1111,\n1212121212121212,\n1111,\n1,\n", F(3, 2), F(5, 2), False),
+        ("1111,\n1212,\n2222,\n1,\n", F(1, 2), F(5, 2), True),
+        ("#MEASURE 3/4\n#SCROLL -1.5\n111,\n#SCROLL 2\n#BARLINEOFF\n112,\n"
+         "1,\n#BARLINEON\n1,\n", 1, 2, False),
+        ("1111,\n#GOGOSTART\n1111,\n#GOGOEND\n#BPMCHANGE 200\n1111,\n1,\n",
+         F(5, 4), F(9, 4), True),
+        ("1111,\n1212,\n", 1, 2, False),
+        ("1111,\n1212,\n5008,\n1,\n", 1, 2, True),
+    )
+
+    def hit(self, text):
+        """本文のまんなかのストロボ。"""
+        bars = [b[0] for b in play(text)[1]]
+        n = len(bars)
+        m = next(i for i in range(n - 1) if strobe_run(bars, i)) + 20
+        return strobe_run(bars, m), m
+
+    def test_release(self):
+        for body, a, b, tail in self.CASES:
+            old, new, _ = convert(body, a, b, 100, 500, None, tail)
+            s, e, got = release(new, spans_of(new), *self.hit(new))
+            back = new[:s] + got + new[e:]
+            x, y = self.same(old, back)
+            self.assertEqual([n[3] for n in x], [n[3] for n in y], back)
+            self.assertNotIn("ストロボ", back)
+            # 小節線も元どおり(時刻・見えるか)。
+            self.assertEqual([(round(t[0], 6), t[3]) for t in play(old)[1]],
+                             [(round(t[0], 6), t[3]) for t in play(back)[1]], back)
+
+    def test_release_is_clean(self):
+        old, new, _ = convert("1111,\n1000200010102000,\n1,\n1,\n", 1, 2, tail=True)
+        s, e, got = release(new, spans_of(new), *self.hit(new))
+        self.assertEqual(new[:s] + got + new[e:],
+                         old.replace("1000200010102000", "10201120"))
+
+    def test_edit(self):
+        for body, a, b, tail in self.CASES:
+            old, new, _ = convert(body, a, b, 100, 500, (1, 3), tail)
+            r = edit_range(new, spans_of(new), *self.hit(new))
+            self.assertEqual(r.has_tail, tail or body == self.CASES[3][0])
+            got = r.guess()
+            self.assertEqual(got[:2], (100, 500))
+            self.assertEqual(got[2:], (CURVE, 3))
+            back = new[:r.start] + r.build(20, 40, CURVE, 3, None)[0] + new[r.end:]
+            want = convert(body, a, b, 20, 40, (1, 3), tail)[1]
+            x, y = self.same(want, back)
+            self.assertEqual([n[3] for n in x], [n[3] for n in y], body)
+            self.assertEqual([(round(t[0], 6), t[2], t[3]) for t in play(want)[1]],
+                             [(round(t[0], 6), t[2], t[3]) for t in play(back)[1]])
+            self.assertEqual(back.count("ストロボ"), 2)
+
+    def test_guess_curves(self):
+        for curve in CURVES:
+            text = HEAD + "1111,\n1212,\n1,\n#END\n"
+            r = StrobeRange(text, spans_of(text), 1, 2)
+            new = text[:r.start] + r.build(-3.5, 80, curve, 4, None)[0] + text[r.end:]
+            got = edit_range(new, spans_of(new), *self.hit(new)).guess()
+            self.assertEqual(got, (-3.5, 80, curve, 4))
+
+    def test_generated_strobe(self):
+        # ツールバーの「ストロボ生成」で入れたものも同じように扱える。
+        for mode in MODES:
+            made = build_strobe(mode, F(170), 120, F(2), 90, 30, CURVES[2], 3)
+            text = HEAD + "1111,\n" + made + "\n1111,\n#END\n"
+            run, m = self.hit(text)
+            r = edit_range(text, spans_of(text), run, m)
+            s, e, curve, _p = r.guess()
+            self.assertAlmostEqual(s, 90, delta=.01)
+            self.assertAlmostEqual(e, 30, delta=.01)
+            self.assertEqual(curve, CURVES[2])
+            s, e, got = release(text, spans_of(text), run, m)
+            self.assertEqual(text[:s] + got + text[e:],
+                             HEAD + "1111,\n0,\n0,\n1111,\n#END\n")
 
     def test_refuse(self):
         for body, a, b in (("5008,\n1,\n", 0, 1), ("7008,\n", 0, 1),
