@@ -330,8 +330,7 @@ class HighSpeedDialog(QDialog):
     def _preview(self, *_):
         self._convert()
         if self.preview is not None:
-            self.preview.set_texts(self.txt_before.toPlainText(),
-                                   self.txt_after.toPlainText())
+            self.preview.set_text(self.txt_after.toPlainText())
 
     def _convert(self):
         raw0 = self.txt_before.toPlainText().strip()
