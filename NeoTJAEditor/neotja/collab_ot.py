@@ -319,18 +319,32 @@ def measures_touched(text, pos, rm):
 # 自分の操作だけを元に戻す(利用者の指定 2026-12-22)
 # ----------------------------------------------------------------------
 def invert(op, text):
-    """op を当てる前の本文 text から、op を打ち消す操作を作る。"""
-    out, i = [], 0
+    """op を当てる前の本文 text から、op を打ち消す操作を作る。
+
+    1か所では必ず「消してから入れる」順にする。逆だと、ほかの人が同じ所へ
+    足した小節の手前に字が入り、小節の途中で切れる(実測 2026-12-27:
+    「0000,」の頭に置いた音符を戻すと「00,」と「000,」に割れた)。"""
+    out, i, cut, put = [], 0, 0, ""
     for c in op:
         if isinstance(c, str):
-            _push(out, -len(c))
+            cut += len(c)
         elif c > 0:
+            _push(out, -cut)
+            _push(out, put)
+            cut, put = 0, ""
             _push(out, c)
             i += c
         else:
-            _push(out, text[i:i - c])
+            put += text[i:i - c]
             i -= c
+    _push(out, -cut)
+    _push(out, put)
     return out
+
+
+def _removed(ops):
+    """並びが消す字の数。"""
+    return sum(-c for op in ops for c in op if not isinstance(c, str) and c < 0)
 
 
 class UndoHistory:
@@ -338,7 +352,11 @@ class UndoHistory:
     それに合わせてずらす(戻すとき他人のぶんを消さないように)。
 
     1つの塊(group)は「前から順に当てる打ち消しの並び」。続けて打った
-    ぶん(MERGE_SEC 以内)は1つの塊にまとめ、Ctrl+Z 1回で戻す。"""
+    ぶん(MERGE_SEC 以内)は1つの塊にまとめ、Ctrl+Z 1回で戻す。
+
+    **一番上の塊はいまの本文に、その下は上を戻したあとの本文に当てる形で持つ。**
+    全部をいまの本文に合わせて持つと、置いて消した音符を2回戻したときに
+    字が余る(「0000,」が「01000,」になった 2026-12-27)。"""
 
     MERGE_SEC = 1.0
     LIMIT = 300
@@ -347,60 +365,77 @@ class UndoHistory:
         self.undo = []
         self.redo = []
         self.mode = "normal"        # "normal" / "undo" / "redo"(いま当てているもの)
+        self.lost = False           # begin が、相手に書き直されていて戻せなかった
+        self._size = {"undo": [], "redo": []}   # 塊ごとの、積んだときに消す字の数
         self._new_group = True
         self._last_t = -9.0
 
     def clear(self):
         self.undo, self.redo = [], []
+        self._size = {"undo": [], "redo": []}
 
-    def _shift(self, op, skip=None):
-        for stack in (self.undo, self.redo):
-            for i, g in enumerate(stack):
-                if g is skip:
-                    continue
-                stack[i], _ = transform_list(g, op)
+    @staticmethod
+    def _slide(stack, op):
+        """op が本文に当たった。上から順に、残りを通しながらずらす。"""
+        for i in range(len(stack) - 1, -1, -1):
+            stack[i], op = transform_list(stack[i], op)
+
+    def _put(self, name, inv, merge):
+        stack, size = getattr(self, name), self._size[name]
+        if merge:
+            stack[-1] = [inv] + stack[-1]
+            size[-1] = size[-1] + _removed([inv])
+        else:
+            stack.append([inv])
+            size.append(_removed([inv]))
+        del stack[:-self.LIMIT], size[:-self.LIMIT]
 
     def record(self, op, before, now=0.0):
         """自分が op を当てた(before はその前の本文)。"""
         inv = invert(op, before)
         if self.mode == "normal":
-            merge = (not self._new_group and self.undo
-                     and now - self._last_t <= self.MERGE_SEC)
+            merge = bool(not self._new_group and self.undo
+                         and now - self._last_t <= self.MERGE_SEC)
             self._last_t = now
             self._new_group = False
-            self.redo = []
-            if merge:
-                top = self.undo[-1]
-                self._shift(op, skip=top)
-                self.undo[-1] = [inv] + top
-            else:
-                self._shift(op)
-                self.undo.append([inv])
-            del self.undo[:-self.LIMIT]
+            self.redo, self._size["redo"] = [], []
+            self._put("undo", inv, merge)
             return
         # 戻している/やり直している最中: 反対側の山へ積む(1回ぶんで1つ)。
-        dst = self.redo if self.mode == "undo" else self.undo
-        if self._new_group or not dst:
-            self._shift(op)
-            dst.append([inv])
-            self._new_group = False
-        else:
-            top = dst[-1]
-            self._shift(op, skip=top)
-            dst[-1] = [inv] + top
+        name = "redo" if self.mode == "undo" else "undo"
+        self._put(name, inv, not self._new_group and bool(getattr(self, name)))
+        self._new_group = False
 
     def remote(self, op):
         """他人の op が当たった。"""
-        self._shift(op)
+        self._slide(self.undo, op)
+        self._slide(self.redo, op)
 
-    def begin(self, mode):
-        """mode = "undo" / "redo" の1回ぶんを始める。当てる塊を返す(無ければ None)。"""
+    def begin(self, mode, text=None):
+        """mode = "undo" / "redo" の1回ぶんを始める。当てる塊を返す(無ければ None)。
+
+        戻す所を相手が書き直していたら、当てると字が余って小節がずれる。
+        text(いまの本文)があれば、その塊は当てずに捨てて lost を立てる。"""
+        self.lost = False
         src = self.undo if mode == "undo" else self.redo
         if not src:
             return None
+        group, size = src.pop(), self._size[mode].pop()
+        if text is not None and _removed(group) < size:
+            self.lost = True
+            self._slide_back(src, group, text)  # 捨てたぶんを、下の塊からも外す
+            return None
         self.mode = mode
         self._new_group = True
-        return src.pop()
+        return group
+
+    def _slide_back(self, stack, group, text):
+        backs = []
+        for op in group:
+            backs.append(invert(op, text))
+            text = apply(text, op)
+        for op in reversed(backs):
+            self._slide(stack, op)
 
     def end(self):
         self.mode = "normal"

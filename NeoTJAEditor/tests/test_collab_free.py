@@ -185,6 +185,37 @@ class FreeEditTest(unittest.TestCase):
         guest.collab_follow("")
 
     @real_qt_test
+    def _check_undo_measure(self, host, guest):
+        """置いて消した音符を2回戻しても、小節の字数が変わらない(2026-12-27)。"""
+        from PySide6.QtGui import QTextCursor
+
+        def put(win, pos, rm, ins):
+            c = QTextCursor(win.editor.document())
+            c.setPosition(pos)
+            c.setPosition(pos + rm, QTextCursor.KeepAnchor)
+            c.insertText(ins)
+
+        same = lambda: guest.editor.toPlainText() == host.editor.toPlainText()
+        t0 = guest.editor.toPlainText()
+        a = t0.index("3000,")
+        time.sleep(1.1)
+        put(guest, a, 1, "0")
+        time.sleep(1.1)
+        put(guest, a, 1, "3")
+        guest._undo_here(False)
+        guest._undo_here(False)
+        self.assertEqual(guest.editor.toPlainText(), t0)
+        self.assertTrue(_wait(same))
+        # 置いた直後に、相手がすぐ前へ小節を足す
+        time.sleep(1.1)
+        put(guest, a, 1, "4")
+        self.assertTrue(_wait(same))
+        put(host, a, 0, "0,\n")
+        self.assertTrue(_wait(same))
+        guest._undo_here(False)
+        self.assertEqual(guest.editor.toPlainText(), t0[:a] + "0,\n" + t0[a:])
+        self.assertTrue(_wait(same))
+
     def test_two_windows_write_at_once_and_lock(self):
         from neotja import collab
         from neotja.main_window import MainWindow
@@ -243,6 +274,7 @@ class FreeEditTest(unittest.TestCase):
                 self.assertTrue(_wait(lambda: "// mine" in host.editor.toPlainText()
                                       and guest.editor.toPlainText() == host.editor.toPlainText()))
 
+                self._check_undo_measure(host, guest)
                 self._check_steady_typing(host, guest)
                 self._check_click_follow(host, guest)
                 self._check_seek_while_playing(host, guest, hs)

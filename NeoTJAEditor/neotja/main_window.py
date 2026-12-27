@@ -6240,7 +6240,12 @@ class MainWindow(QMainWindow):
         from neotja.text_pos import to_qt
         cs = self._collab
         h = cs.history
-        group = h.begin("redo" if redo else "undo")
+        group = h.begin("redo" if redo else "undo",
+                        self.editor.toPlainText())
+        if group is None and h.lost:
+            self.statusBar().showMessage(
+                "合作: ほかの人が書き直した所なので、戻せません", 4000)
+            return
         if group is None:
             self.statusBar().showMessage(
                 "合作: やり直せる操作がありません" if redo

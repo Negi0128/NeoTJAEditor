@@ -170,6 +170,83 @@ class UndoHistoryTest(unittest.TestCase):
                 h.end()
 
 
+class UndoMeasureTest(unittest.TestCase):
+    """戻しても小節の字数が変わらないこと(2026-12-27)。"""
+
+    def _edit(self, h, t, pos, rm, ins, mine=True, now=0.0):
+        op = O.from_edit(len(t), pos, rm, ins)
+        h.record(op, t, now) if mine else h.remote(op)
+        return O.apply(t, op)
+
+    def _step(self, h, t, mode="undo"):
+        g = h.begin(mode, t)
+        if g is None:
+            return t
+        for op in g:
+            before, t = t, O.apply(t, op)
+            h.record(op, before)
+        h.end()
+        return t
+
+    def test_put_and_erase(self):
+        h, t = O.UndoHistory(), "0000,"
+        t = self._edit(h, t, 0, 1, "1", now=0)
+        t = self._edit(h, t, 0, 1, "0", now=5)
+        seen = [t]
+        for mode in ("undo", "undo", "redo", "redo"):
+            t = self._step(h, t, mode)
+            seen.append(t)
+        self.assertEqual(seen, ["0000,", "1000,", "0000,", "1000,", "0000,"])
+
+    def test_measure_added_before(self):
+        h, t = O.UndoHistory(), "0000,\n"
+        t = self._edit(h, t, 0, 1, "1")
+        t = self._edit(h, t, 0, 0, "0,\n", mine=False)
+        self.assertEqual(self._step(h, t), "0,\n0000,\n")
+
+    def test_overwritten_by_other(self):
+        h, t = O.UndoHistory(), "0000,"
+        t = self._edit(h, t, 2, 1, "2", now=0)
+        t = self._edit(h, t, 0, 1, "1", now=5)
+        t = self._edit(h, t, 0, 1, "3", mine=False)
+        self.assertEqual(self._step(h, t), "3020,")
+        self.assertTrue(h.lost)
+        self.assertEqual(self._step(h, t), "3000,")     # その前のは戻せる
+
+    def test_random_measures(self):
+        """音符の置き換えと、ほかの人の小節の足し引き。全部戻すと元の字。"""
+        rng = random.Random(7)
+        for _ in range(1500):
+            h, ms = O.UndoHistory(), [[i, "0000"] for i in range(5)]
+            first, n, now = {i: "0000" for i in range(5)}, 100, 0.0
+            t = "".join(m[1] + ",\n" for m in ms)
+            for _k in range(10):
+                now += rng.choice((0.2, 5.0))
+                k = rng.randrange(len(ms))
+                if rng.random() < 0.6:
+                    x = rng.randrange(len(ms[k][1]))
+                    pos = sum(len(m[1]) + 2 for m in ms[:k]) + x
+                    ch = rng.choice("01234")
+                    t = self._edit(h, t, pos, 1, ch, now=now)
+                    ms[k][1] = ms[k][1][:x] + ch + ms[k][1][x + 1:]
+                else:
+                    pos = sum(len(m[1]) + 2 for m in ms[:k])
+                    t = self._edit(h, t, pos, 0, "0,\n", mine=False)
+                    ms.insert(k, [n, "0"])
+                    first[n] = "0"
+                    n += 1
+            top = t
+            steps = 0
+            while h.undo:
+                t = self._step(h, t)
+                self.assertFalse(h.lost)
+                steps += 1
+            self.assertEqual(t, "".join(first[m[0]] + ",\n" for m in ms))
+            for _k in range(steps):
+                t = self._step(h, t, "redo")
+            self.assertEqual(t, top)
+
+
 class PermissionTest(unittest.TestCase):
     """許可の無い人が書けるもの(音符・HS・ゴーゴー・小節線の表示・風船)。"""
     BASE = "TITLE:a\nBPM:120\nBALLOON:5\nCOURSE:Oni\n#START\n1000,\n2000,\n#LYRIC あ\n0,\n#END\n"
