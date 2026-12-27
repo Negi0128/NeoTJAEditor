@@ -14,7 +14,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QComboBox, QDialog, QFileDialog, QFrame,
-    QHBoxLayout, QLabel, QMainWindow, QMessageBox, QLineEdit, QProgressDialog,
+    QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMessageBox, QLineEdit, QProgressDialog,
     QPushButton, QScrollArea, QSpinBox, QSplitter, QStackedWidget, QStatusBar,
     QToolBar, QToolButton, QVBoxLayout, QWidget,
 )
@@ -24,6 +24,7 @@ from neotja import measure_edit
 from neotja import note_edit, strobe_notes
 from neotja import settings as settings_mod
 from neotja.analysis_worker import AnalysisWorker
+from neotja.chart_pack import Pack, PackError, is_pack
 from neotja.child_env import child_env
 from neotja.constants import APP_NAME, VERSION, new_file_text
 from neotja.find_replace import FindReplaceBar
@@ -3544,19 +3545,55 @@ class MainWindow(QMainWindow):
     def open_file(self):
         if not self._unsaved_check():
             return
-        path, _ = QFileDialog.getOpenFileName(self, "開く", "", "TJA Files (*.tja);;Text Files (*.txt)")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "開く", "",
+            "譜面 (*.tja *.zip *.mcz *.mc);;TJA Files (*.tja);;"
+            "Text Files (*.txt)")
         if not path:
             return
         self._open_path(path)
 
     def _open_path(self, path):
-        """_open_path_impl のあと、開けていればプラグインへ file_opened を配る。"""
+        """_open_path_impl のあと、開けていればプラグインへ file_opened を配る。
+        zip / mcz / mc は、先に隣のフォルダへ取り出してからその TJA を開く。"""
+        if is_pack(path):
+            path = self._unpack_chart(path)
+            if not path:
+                return None
         r = self._open_path_impl(path)
         pm = getattr(self, "plugin_manager", None)
         if pm is not None and self.current_file and os.path.normcase(
                 os.path.abspath(self.current_file)) == os.path.normcase(os.path.abspath(path)):
             pm.emit("file_opened", path=self.current_file)
         return r
+
+    def _unpack_chart(self, path):
+        """zip / mcz / mc から譜面と音源を取り出し、TJA の道筋を返す。
+        やめた・開けなかったときは None。"""
+        try:
+            with Pack(path) as pack:
+                choice = pack.choices[0]
+                if len(pack.choices) > 1:
+                    # 同じ名前の譜面が並ぶことがあるので、番号で選び分ける
+                    names = ["%d. %s" % (i + 1, c.label)
+                             for i, c in enumerate(pack.choices)]
+                    name, ok = QInputDialog.getItem(
+                        self, "開く", "譜面", names, 0, False)
+                    if not ok:
+                        return None
+                    choice = pack.choices[names.index(name)]
+                self._begin_loading("読み込み中...")
+                try:
+                    dst = pack.extract(choice)
+                finally:
+                    self._end_loading()
+        except PackError as e:
+            QMessageBox.warning(self, "読み込みエラー", str(e))
+            return None
+        self.statusBar().showMessage(
+            "「%s」フォルダへ取り出しました"
+            % os.path.basename(os.path.dirname(dst)), 8000)
+        return dst
 
     def _open_path_impl(self, path):
         """指定パスの TJA を読み込んでエディタに反映する。ダイアログ経由の
@@ -5469,7 +5506,7 @@ class MainWindow(QMainWindow):
         """待合室の「TJA を選択」。"""
         path, _f = QFileDialog.getOpenFileName(
             self, "使用する TJA", self.config_data.get("last_open_dir", ""),
-            "TJA (*.tja);;すべて (*.*)")
+            "譜面 (*.tja *.zip *.mcz *.mc);;すべて (*.*)")
         if path:
             self._collab_wait_use(path)
 
@@ -5477,7 +5514,11 @@ class MainWindow(QMainWindow):
         """手元の TJA を写して使う。元のファイルには触らない。"""
         self._multi_making = True
         try:
-            if self._unsaved_check() and self._collab_copy_in(path):
+            if not self._unsaved_check():
+                return
+            if is_pack(path):
+                path = self._unpack_chart(path)
+            if path and self._collab_copy_in(path):
                 self._collab_offer_tja()
         finally:
             self._multi_making = False

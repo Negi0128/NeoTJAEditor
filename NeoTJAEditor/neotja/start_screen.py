@@ -73,7 +73,7 @@ def dropped_tja_path(event):
         return None
     for url in md.urls():
         p = url.toLocalFile()
-        if p and p.lower().endswith((".tja", ".txt")):
+        if p and p.lower().endswith((".tja", ".txt", ".zip", ".mcz", ".mc")):
             return p
     return None
 
