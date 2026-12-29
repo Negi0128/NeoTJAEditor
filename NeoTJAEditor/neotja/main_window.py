@@ -4253,11 +4253,21 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("小節編集: カーソルを譜面本文(#START〜#END内)の小節に置いてください", 4000)
             return
         start, end, replacement, cursor = result
+        balloons = measure_edit.balloon_change(text, op, pos, arg)
         tc = self.editor.textCursor()
         tc.beginEditBlock()
         tc.setPosition(to_qt(text, start))
         tc.setPosition(to_qt(text, end), QTextCursor.KeepAnchor)
         tc.insertText(replacement)
+        if balloons is not None:
+            # 風船の打数も小節と一緒に動かす。BALLOON: は本文より上にあるので、
+            # 本文を直した後でも場所は変わらない。取り消しは1回で両方戻る。
+            new = note_edit.set_balloon_values(text, *balloons)
+            s0, e0, e1 = note_edit.text_diff_range(text, new)
+            tc.setPosition(to_qt(text, s0))
+            tc.setPosition(to_qt(text, e0), QTextCursor.KeepAnchor)
+            tc.insertText(new[s0:e1])
+            cursor += len(new) - len(text)
         tc.endEditBlock()
         # カーソルを移動先へ。プログラム編集なので dirty を明示的に立てる。
         nc = self.editor.textCursor()

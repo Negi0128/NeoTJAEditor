@@ -69,29 +69,46 @@ def measure_span(text, pos):
     body = _body_span(text, pos)
     if body is None:
         return None
-    bstart, bend = body
-    pos = max(bstart, min(pos, bend))
-    # 直前のカンマ。その次から始まるが、直後の改行1つは前小節の末尾なので飛ばす。
-    a = bstart
-    i = pos - 1
-    while i >= bstart:
-        if text[i] == ",":
-            a = i + 1
-            break
-        i -= 1
-    if a < bend and text[a] == "\n":
-        a += 1
-    # 次のカンマ。その直後の改行1つは自分の末尾として取り込む。
-    b = bend
-    j = pos
-    while j < bend:
-        if text[j] == ",":
-            b = j + 1
-            break
-        j += 1
-    if b < bend and text[b] == "\n":
-        b += 1
-    return (a, b)
+    pos = max(body[0], min(pos, body[1]))
+    return _find(_spans(text, body), pos)[1]
+
+
+def _spans(text, body):
+    """本文の小節を順に [(a, b, 属する最後の位置)] で返す。
+
+    区切りの数え方は作譜ペインと同じ(note_edit.measure_spans)。命令の引数
+    (`#BRANCHSTART p,60,80`)やコメントの中のカンマは区切りにしない。
+    カンマの後ろにコメントだけが続く行は、その行の終わりまでを自分のものにする。"""
+    from neotja.note_edit import measure_spans
+    bend = body[1]
+    out = []
+    a = body[0]
+    for _a, b in measure_spans(text, body, level=None):
+        if b <= a:
+            continue
+        end = b - 1 if text[b - 1] == "\n" else b
+        if text[end - 1:end] != ",":
+            break                         # カンマの無い最後の塊
+        last = end - 1
+        if end == b:
+            eol = text.find("\n", b, bend)
+            stop = bend if eol < 0 else eol
+            rest = text[b:stop].strip()
+            if not rest or rest.startswith("//"):
+                b = stop if eol < 0 else eol + 1
+                last = stop if rest else last
+        out.append((a, b, last))
+        a = b
+    out.append((a, bend, bend))
+    return out
+
+
+def _find(spans, pos):
+    """pos が属する小節の (何番目, (a, b))。"""
+    for i, (a, b, last) in enumerate(spans):
+        if pos <= last:
+            return i, (a, b)
+    return len(spans) - 1, spans[-1][:2]
 
 
 def _slot_count(chunk):
@@ -142,36 +159,56 @@ def op_insert_after(text, pos):
 
 def op_move(text, pos, direction):
     """direction: "up"=前の小節と入れ替え / "down"=次の小節と入れ替え。"""
-    span = measure_span(text, pos)
-    if span is None:
-        return None
-    a, b = span
     body = _body_span(text, pos)
-    bstart, bend = body
+    if body is None:
+        return None
+    spans = _spans(text, body)
+    i, (a, b) = _find(spans, max(body[0], min(pos, body[1])))
+    j = i + 1 if direction == "down" else i - 1
+    if j < 0 or j >= len(spans) or spans[j][0] == spans[j][1]:
+        return None                       # 入れ替える相手が無い
+    c, d, _last = spans[j]
     if direction == "down":
-        if b >= bend:
-            return None   # 次が無い
-        nxt = measure_span(text, b)      # b は次小節の先頭を指す
-        if nxt is None:
-            return None
-        c, d = nxt
-        # a..b(現) と c..d(次) を入れ替え。両者は隣接(b == c)のはず。
-        if c != b:
-            return None
-        new = text[c:d] + text[a:b]
-        cursor = a + (d - c)   # 移動後の現小節の頭
-        return (a, d, new, cursor)
-    else:  # up
-        if a <= bstart:
-            return None   # 前が無い
-        # a-1 は前小節の末尾改行で、その位置は前方(現小節)に解決されてしまう。
-        # 前小節の内容(カンマ)を指す a-2 を使う。
-        prev = measure_span(text, a - 2)
-        if prev is None:
-            return None
-        p, q = prev
-        if q != a:
-            return None
-        new = text[a:b] + text[p:q]
-        cursor = p     # 移動後の現小節の頭
-        return (p, b, new, cursor)
+        return (a, d, text[c:d] + text[a:b], a + (d - c))
+    return (c, b, text[a:b] + text[c:d], c)
+
+
+def balloon_change(text, op, pos, arg=None):
+    """小節の操作に合わせて直した BALLOON: の値。直さなくてよければ None。
+
+    戻り値は (コースの行の範囲, 値の並び)。空の小節の挿入では変わらない。"""
+    from neotja import note_edit
+    body = _body_span(text, pos)
+    if body is None or op not in ("dup", "del", "move"):
+        return None
+    rng = (text.count("\n", 0, body[0]), text.count("\n", 0, body[1]) + 1)
+    spans = _spans(text, body)
+    i, (a, b) = _find(spans, max(body[0], min(pos, body[1])))
+    j = i if op != "move" else (i + 1 if arg == "down" else i - 1)
+    if not 0 <= j < len(spans):
+        return None
+    lo, hi = min(i, j), max(i, j)
+
+    def count(p, q):
+        return sum(note_edit._measure_notes(text, s).count(k)
+                   for s in note_edit.measure_spans(text, body, level=None)
+                   if p <= s[0] < q for k in "79")
+    n0 = count(body[0], spans[lo][0])
+    n1 = count(spans[lo][0], spans[lo][1])
+    vals = note_edit.balloon_values(text, rng)
+    if not n1 and not (hi != lo and count(spans[hi][0], spans[hi][1])):
+        return None
+    if n0 >= len(vals):
+        return None                       # 値が書いていない所
+    new = list(vals)
+    if op == "del":
+        del new[n0:n0 + n1]
+    else:
+        n2 = n1 if op == "dup" else count(spans[hi][0], spans[hi][1])
+        need = n0 + (n1 if op == "dup" else n1 + n2)
+        new += ["0"] * (need - len(new))  # 足りないぶんは 0 打(解析側と同じ)
+        if op == "dup":
+            new[n0 + n1:n0 + n1] = new[n0:n0 + n1]
+        else:
+            new[n0:n0 + n1 + n2] = new[n0 + n1:n0 + n1 + n2] + new[n0:n0 + n1]
+    return None if new == vals else (rng, new)
