@@ -101,7 +101,7 @@ def _same_value(name, a, b):
 class _Measure:
     """1小節ぶん。notes は音符の文字、cmds は [(何文字目の前か, 行)]。"""
 
-    __slots__ = ("notes", "cmds", "tail", "wrap")
+    __slots__ = ("notes", "cmds", "tail", "wrap", "open")
 
     def __init__(self):
         self.notes = ""
@@ -110,6 +110,8 @@ class _Measure:
         self.tail = ""
         #: 1行に何文字で折り返すか(0 は折り返さない)。
         self.wrap = 0
+        #: 分岐の手前などの、「,」で閉じていない塊。「,」を足さずに書き戻す。
+        self.open = False
 
 
 def _split_measures(body):
@@ -124,8 +126,14 @@ def _split_measures(body):
     for line in body:
         s = line.strip()
         c = _cmd_of(line)
-        if c is not None and c[0] == _BRANCH_OPEN:
+        if c is not None and c[0] == _BRANCH_OPEN and not in_branch:
             in_branch = True
+            # 分岐の手前にある命令(#SECTION など)は、分岐より先に書き戻す。
+            # 溜めたままだと、分岐の後ろの小節へ移ってしまう。
+            if cur.notes or cur.cmds:
+                cur.open = True
+                out.append(cur)
+                cur = _Measure()
         if in_branch:
             raw_hold.append(line)
             if c is not None and c[0] == _BRANCH_CLOSE:
@@ -344,7 +352,8 @@ def _regrid_all(measures):
             got = _meter_of(line)
             if got:
                 meter = got
-        moved += _regrid(m, meter)
+        if not m.open:
+            moved += _regrid(m, meter)
         # 途中に置いた #MEASURE は、そこから先(=次の小節)の数え方になる。
         for pos, line in m.cmds:
             if not pos:
@@ -384,6 +393,9 @@ def _render(measures):
                 at = p
             out.extend(cmds[pos])
         rest = _wrapped(m.notes[at:], at, m.wrap)
+        if m.open:
+            out.extend(rest)
+            continue
         if not rest:
             rest = [""]
         rest[-1] = rest[-1] + "," + (m.tail or "")
