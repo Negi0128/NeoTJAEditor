@@ -4,8 +4,11 @@
 回る。選んだ札だけ白く大きくなり、下にその説明を出す(文は利用者が決めた
 2027-01-01)。段位道場は中身ができてから足す。
 """
+import math
+import time
+
 from PySide6.QtCore import (QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect, Qt,
-                            QVariantAnimation, Signal)
+                            QTimer, Signal)
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QWidget
 
@@ -27,8 +30,9 @@ ITEMS = (
     ("back", "ランチャーに戻る", ("NeoTJAPlayerを閉じて、ランチャーに戻ります。",)),
 )
 
-#: 札を送る動きの長さ(ms)。
-MOVE_MS = 110
+#: 札を送る動き。ばねのように、ふわっと動き出して、ゆっくり止まる(利用者の
+#: 指定 2027-01-01)。数が小さいほどやわらかい(1枚送るのにおよそ 5/SOFT 秒)。
+SOFT = 13.0
 #: 札の大きさ(選んだ札・ほかの札)と間。
 BIG, SMALL, GAP = (540, 560), (330, 400), 26
 
@@ -47,10 +51,13 @@ class HomePage(QWidget):
         #: いま真ん中にある位置(動いているあいだは端数。回るので際限なく増減する)。
         self._pos = 0.0
         self._goal = 0
-        self._move = QVariantAnimation(self)
-        self._move.setDuration(MOVE_MS)
-        self._move.setEasingCurve(QEasingCurve.OutCubic)
-        self._move.valueChanged.connect(self._on_move)
+        #: 動いている速さ(枚/秒)。続けて送っても、速さが途切れない。
+        self._speed = 0.0
+        self._last = 0.0
+        self._move = QTimer(self)
+        self._move.setTimerType(Qt.PreciseTimer)
+        self._move.setInterval(6)
+        self._move.timeout.connect(self._on_move)
         # 設定の板。難易度選択のものと同じ部品で、曲ごとの項目だけ出さない。
         self.settings = SettingsPanel(self)
         self.settings.with_art = False
@@ -72,7 +79,7 @@ class HomePage(QWidget):
         """いちばん初めの項目へ(Player に入ったとき)。"""
         self._move.stop()
         self.index = self._goal = 0
-        self._pos = 0.0
+        self._pos = self._speed = 0.0
         self.update()
 
     # --- 選ぶ ----------------------------------------------------------
@@ -85,14 +92,25 @@ class HomePage(QWidget):
         self.sound_requested.emit("ka")
         self._goal += n
         self.index = self._goal % len(ITEMS)
-        self._move.stop()
-        self._move.setStartValue(float(self._pos))
-        self._move.setEndValue(float(self._goal))
-        self._move.start()
-        self.update()
+        if not self._move.isActive():
+            self._last = time.perf_counter()
+            self._move.start()
 
-    def _on_move(self, v):
-        self._pos = float(v)
+    def _on_move(self):
+        now = time.perf_counter()
+        self.step(min(0.05, now - self._last))
+        self._last = now
+
+    def step(self, dt):
+        """dt 秒ぶん進める(行き過ぎないばね。刻みの長さで動きは変わらない)。"""
+        d = self._pos - self._goal
+        k = self._speed + SOFT * d
+        e = math.exp(-SOFT * dt)
+        self._pos = self._goal + (d + k * dt) * e
+        self._speed = (self._speed - SOFT * k * dt) * e
+        if abs(self._pos - self._goal) < 0.0015 and abs(self._speed) < 0.03:
+            self._pos, self._speed = float(self._goal), 0.0
+            self._move.stop()
         self.update()
 
     def decide(self):
@@ -259,7 +277,10 @@ class HomePage(QWidget):
             look.draw_icon(p, kind, x + w / 2, y + h * .40, (68 + 44 * t) * s, ink)
             look.text_mid(p, x + w / 2 - 8 * s, y + h * .77, name, (36 + 20 * t) * s,
                           ink, w - 70 * s)
-        lines = ITEMS[self.index][2]
+        # 説明は、いちばん真ん中に近い札のもの。離れるほど薄くして入れ替える。
+        near = int(round(self._pos))
+        lines = ITEMS[near % n][2]
+        p.setOpacity(max(0.0, 1.0 - 2.0 * abs(self._pos - near)))
         mid = self.height() / 2 + (880 - look.BAND_H - (1080 - look.BAND_H) / 2) * s
         for j, line in enumerate(lines):
             look.text_mid(p, self.width() / 2, mid + (j - (len(lines) - 1) / 2) * 66 * s,

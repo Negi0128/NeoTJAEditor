@@ -43,11 +43,24 @@ class HomeTest(unittest.TestCase):
         QTest.keyClick(self.h, Qt.Key_F)
         self.assertEqual(self.got, ["back", "open"])
 
+    def test_move_starts_softly_and_never_overshoots(self):
+        self.h.move_by(1)
+        self.h._move.stop()
+        seen = [0.0]
+        for _ in range(60):
+            self.h.step(0.01)
+            seen.append(self.h._pos)
+        self.assertEqual(seen, sorted(seen))
+        self.assertLessEqual(seen[-1], 1.0)
+        self.assertLess(seen[1], seen[5] - seen[4])     # 動き出しはゆっくり
+        self.assertGreater(seen[40], 0.95)              # 0.4 秒でほぼ着く
+
     def test_mouse_side_card_moves_then_middle_decides(self):
         off, path = next(c for c in self.h._cards() if round(c[0]) == 1)
         QTest.mouseClick(self.h, Qt.LeftButton, pos=path.boundingRect().center().toPoint())
         self.assertEqual((self.h.current(), self.got), ("recent", []))
-        self.h._move.setCurrentTime(1000)
+        self.h.step(5.0)
+        self.assertEqual(self.h._pos, 1.0)
         mid = QPointF(self.h.width() / 2, self.h.height() * .4).toPoint()
         QTest.mouseClick(self.h, Qt.LeftButton, pos=mid)
         self.assertEqual(self.got, ["recent"])
