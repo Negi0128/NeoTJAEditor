@@ -1024,6 +1024,8 @@ class MainWindow(QMainWindow):
         キー(Ctrl+S・Ctrl+Z・F1〜F3 など)は各ハンドラの頭で
         is_player_visible() を見て何もしない。"""
         self._close_preview_popout()
+        from neotja.player.transitions import slide_over, snap
+        old = snap(self.central_stack)          # Player を作る前に撮る(作った全部の支度が混ざる)
         host = self.player_page
         if host is None:
             from neotja.player.host import PlayerHost
@@ -1047,8 +1049,6 @@ class MainWindow(QMainWindow):
                 audio.pause()
         except Exception:  # noqa: BLE001
             pass
-        from neotja.player.transitions import slide_over
-        old = self.central_stack.grab() if self.central_stack.isVisible() else None
         self._sync_player_fullscreen()          # 設定がウィンドウモードでなければ全画面
         self.menuBar().hide()
         self.toolbar_top.hide()

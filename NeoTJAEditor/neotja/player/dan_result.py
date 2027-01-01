@@ -553,6 +553,7 @@ class DanResultPage(QWidget):
         p.setClipping(False)
 
     def paintEvent(self, _ev):
+        look.own_all(self)
         p = QPainter(self)
         if self.dan is None:
             p.fillRect(self.rect(), look.BASE)

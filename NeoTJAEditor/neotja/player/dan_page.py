@@ -128,7 +128,7 @@ class DanPage(QWidget):
         self._seen[self._path] = index
         self.sound_requested.emit("ka")
         self._t0 = None             # 次に描いた時から動かす
-        self._timer.start()
+        self._timer.start(look.tick_ms(self))
         self.update()
 
     def move_by(self, n):
@@ -235,7 +235,7 @@ class DanPage(QWidget):
             pm = self._layer(
                 (lambda q: dan_view.paint_failed(q, d)) if isinstance(d, Failed) else
                 lambda q: d and not isinstance(d, str) and dan_view.paint_body(
-                    q, d, rec.get("seal"), rec.get("best"), art), Qt.transparent)
+                    q, d, rec.get("seal"), rec.get("best"), art), look.BASE)
             while len(self._bodies) >= KEEP:
                 self._bodies.pop(next(iter(self._bodies)))
         self._bodies[k] = pm            # 最後に使ったものほど後ろ
@@ -270,6 +270,7 @@ class DanPage(QWidget):
                                d if d is None or isinstance(d, str) else d.title, sheet,
                                isinstance(d, Failed))
             q.end()
+            pm.setDevicePixelRatio(self.devicePixelRatioF())
             self._tabs[k] = pm
         return pm
 
@@ -299,13 +300,16 @@ class DanPage(QWidget):
                 continue
             x, y = left + k * V.PITCH, V.TAB_Y + 12 * max(0.0, on.get(k, 0.0))
             pm = self._tab_pm(k, art["plates"])
-            if ease >= 1:           # 止まっているときは画素に合わせる(字がにじまない)
-                x = (round((ox + x * s) * dpr) / dpr - ox) / s
-                y = round((y - look.BAND_H) * s * dpr) / dpr / s + look.BAND_H
+            # 画素に合わせる(字がにじまない。1枚ずつ拡大縮小の計算もしなくて済む)。
+            x = (round((ox + x * s) * dpr) / dpr - ox) / s
+            y = round((y - look.BAND_H) * s * dpr) / dpr / s + look.BAND_H
             r = QRectF(x, y, V.TAB_W, V.TAB_H)
             p.setOpacity(a)
-            p.drawPixmap(QRectF(x, y, pm.width() / dpr / s, pm.height() / dpr / s), pm,
-                         QRectF(pm.rect()))
+            p.save()
+            p.resetTransform()
+            p.drawPixmap(QPointF(round((ox + x * s) * dpr) / dpr,
+                                 round((y - look.BAND_H) * s * dpr) / dpr), pm)
+            p.restore()
             seen.append((k, r, a))
         if self._jump:
             for k, r, a in seen:
@@ -338,16 +342,17 @@ class DanPage(QWidget):
         still = t >= SHOW_SEC
         if still and self._next_bake() is not None:
             self._ahead.start()
+        look.own_all(self)
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        p.fillRect(self.rect(), look.BASE)
         if still:
             p.drawPixmap(0, 0, body)
         else:
             self._x = self._was + (self._to - self._was) * slide(t)
             for at in {math.floor(self._x), math.ceil(self._x)}:
                 if at in self._strip:
-                    p.drawPixmap(QPointF((at - self._x) * self.width(), 0),
+                    dpr = self.devicePixelRatioF()
+                    p.drawPixmap(QPointF(round((at - self._x) * self.width() * dpr) / dpr, 0),
                                  self._body_pm(self._strip[at], art))
         # 名札は動かさず、流れるお題の手前に置く。
         s = self._s()

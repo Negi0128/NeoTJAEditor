@@ -514,6 +514,8 @@ class ResultsPage(QWidget):
         return self._bg_scaled
 
     def paintEvent(self, ev):
+        from neotja.player import look
+        look.own_all(self)
         s, ox, oy = self._place()
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)

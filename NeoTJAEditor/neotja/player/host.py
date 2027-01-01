@@ -113,6 +113,9 @@ class PlayerHost(QWidget):
         self._warm_timer.setSingleShot(True)
         self._warm_timer.setInterval(SLIDE_MS + 60)
         self._warm_timer.timeout.connect(self._warm_core)
+        self._warm_next = QTimer(self)          # 支度の2つ目から
+        self._warm_next.setSingleShot(True)
+        self._warm_next.timeout.connect(self._warm_core)
         v.addWidget(self.body, 1)
         # 入口(やることを選ぶ画面)。
         from neotja.player.home import HomePage
@@ -953,10 +956,31 @@ class PlayerHost(QWidget):
         super().keyPressEvent(ev)
 
     def _warm_core(self):
-        if self._shutting_down or not self.isVisible() or self._core is not None:
+        """再生の支度。まとめてやると 0.3 秒以上(遅い PC ではもっと)画面が
+        止まるので、1つずつ、画面が動いていない隙にやる。"""
+        if self._shutting_down or not self.isVisible():
             return
+        if self._warm_steps is None:
+            if self._core is not None:
+                return
+            self._warm_steps = self._warm_up()
+        page = self.body.currentWidget()
+        if page is self.play_page:          # もう再生に入った。音に重ねない
+            return
+        if any(t is not None and t.isActive() for t in (getattr(page, "_move", None),
+                                                        getattr(page, "_timer", None))):
+            self._warm_next.start(60)
+            return
+        if next(self._warm_steps, self) is not self:
+            self._warm_next.start(40)
+
+    #: 残っている支度(_warm_up)。まだなら None。
+    _warm_steps = None
+
+    def _warm_up(self):
         try:
             core = self._ensure_core()
+            yield
             # 再生ウィンドウをいまのうちに再生画面の子にしておく(初回の付け替えは
             # 約 0.7 秒 GUI と GIL をふさぐ。曲名表示の後では試聴・本編の音に
             # 重なるので、まだ何も鳴っていない選曲の入口で済ませる)。
@@ -964,9 +988,11 @@ class PlayerHost(QWidget):
             gpw = getattr(getattr(core, "dock", None), "game_preview_window", None)
             if adopt is not None and gpw is not None:
                 adopt(gpw)
+                yield
                 # GL の部品が窓に入ったあとの最初の撮影(フェード)は 90ms ほど
                 # 重い。その1回目もここで済ませる。
                 self.library.grab()
+                yield
                 # ゲーム画面の最初の描画(GL の初期化・絵の読み込み 約 0.4 秒)も、
                 # 見せずに1枚描いて済ませる(再生へ入る黒の中で止まらない)。
                 gs = getattr(core.dock, "game_screen", None)
@@ -1226,6 +1252,7 @@ class PlayerHost(QWidget):
         """窓を閉じるとき。試聴を止めて、Player の音声デバイスを閉じる。"""
         self._shutting_down = True
         self._warm_timer.stop()
+        self._warm_next.stop()
         self._reload_timer.stop()
         self.changes.shutdown()
         if self._dan_rec is not None:

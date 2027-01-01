@@ -365,6 +365,7 @@ class DanMakePage(QWidget):
 
     # --- 描く ------------------------------------------------------------
     def paintEvent(self, _ev):
+        look.own_all(self)
         s = self._s()
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform

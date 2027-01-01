@@ -82,6 +82,15 @@ def _available(fams):
     return None
 
 
+def _stand_in(fam):
+    """書体に無い字(▴ や ✓ など)の控えを名指ししておく。
+
+    名指ししないと、Qt がその字を持つ書体を PC 中から探し、初回だけ 0.5 秒
+    止まる(書体を多く入れている PC ほど長い)。出てくる字は同じ。"""
+    if fam and fam != "Yu Gothic UI" and not QFont.substitutes(fam):
+        QFont.insertSubstitution(fam, "Yu Gothic UI")
+
+
 def kantei_family():
     """勘亭流のファミリー名。System の Kanteiryu.otf を読み込んでから照合する。"""
     if "kantei" in _font_cache:
@@ -95,6 +104,7 @@ def kantei_family():
         except Exception:  # noqa: BLE001
             pass
         fam = _available(KANTEI_FAMILIES)
+    _stand_in(fam)
     _font_cache["kantei"] = fam
     return fam
 
@@ -146,6 +156,7 @@ def ui_family():
                 except Exception:  # noqa: BLE001
                     pass
                 fam = _available((SEURAT_FAMILY,))
+        _stand_in(fam)
         _font_cache["ui"] = fam or _available(UI_FAMILIES) or ""
     return _font_cache["ui"]
 
@@ -1439,8 +1450,9 @@ class DifficultyPage(QWidget):
 
     def _start_move(self):
         if not self._move.isActive():
+            from neotja.player import look
             self._last = time.perf_counter()
-            self._move.start()
+            self._move.start(look.tick_ms(self))
 
     def _tick(self):
         now = time.perf_counter()
@@ -1841,18 +1853,26 @@ class DifficultyPage(QWidget):
     DIM = QColor(18, 18, 19, 150)
 
     def paintEvent(self, ev):
-        """曲名の縁取りが重いので、背景より上は1枚に描いたものを使い回す。"""
+        """曲名の縁取りが重いので、1枚に描いたものを使い回す(動画の背景の
+        ときは、背景より上だけ)。演奏オプションの印は切り替えるたびに変わるので
+        その上に描く。"""
+        from neotja.player import look
+        look.own_all(self)
         dpr = self.devicePixelRatioF()
         jacket = self._jacket if self.show_jacket() else None
         vid = self._video_bg if self.show_bg() else None
         bg = self._bg_pixmap() if self.show_bg() and vid is None else None
         key = (self.width(), self.height(), dpr, self.title, self.subtitle,
-               tuple(self._badges()), jacket.cacheKey() if jacket is not None else None)
+               jacket.cacheKey() if jacket is not None else None, vid is not None,
+               bg.cacheKey() if bg is not None else None)
         if self._still[0] != key:
             pm = QPixmap(max(1, round(key[0] * dpr)), max(1, round(key[1] * dpr)))
             pm.setDevicePixelRatio(dpr)
-            pm.fill(Qt.transparent)
+            pm.fill(NAVY if vid is None else Qt.transparent)        # 選曲と同じ黒
             q = QPainter(pm)
+            if bg is not None:
+                q.drawPixmap(0, 0, bg)
+                q.fillRect(self.rect(), self.DIM)
             self._paint_front(q)
             q.end()
             self._still = (key, pm)
@@ -1864,12 +1884,13 @@ class DifficultyPage(QWidget):
             p.drawImage(QRectF(0, 0, w, h), vid,
                         QRectF((vid.width() - sw) / 2, (vid.height() - sh) / 2, sw, sh))
             p.fillRect(self.rect(), self.DIM)
-        elif bg is not None:
-            p.drawPixmap(0, 0, bg)
-            p.fillRect(self.rect(), self.DIM)
-        else:
-            p.fillRect(self.rect(), NAVY)       # 選曲と同じ黒
         p.drawPixmap(0, 0, self._still[1])
+        # 効いている演奏オプション(ジャケットの下の端にそろえる)。
+        k, jr = self._k(), self.jacket_rect()
+        side = 60 * k
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        paint_option_icons(p, jr.right() + 64 * k, jr.bottom() - side / 2,
+                           self._badges(), side, k)
         p.end()
 
     def _badges(self):
@@ -1901,10 +1922,7 @@ class DifficultyPage(QWidget):
             p.setPen(QColor(150, 150, 151))
             p.drawText(jr, Qt.AlignCenter, "No\nImage")
         x = jr.right() + 64 * k
-        badges = self._badges()     # 効いている演奏オプション(ジャケットの下の端にそろえる)
-        side = 60 * k
-        foot = side + 14 * k        # 印が無いときも空けておく(曲名が動かないように)
-        paint_option_icons(p, x, jr.bottom() - side / 2, badges, side, k)
+        foot = (60 + 14) * k        # 印の段。印が無いときも空けておく(曲名が動かないように)
         high = jr.height() - foot
         look.draw_song(p, x, jr.top() + high / 2, left + 1810 * k - x, high,
                        self.title, self.subtitle, 120 * k, 38 * k, k)

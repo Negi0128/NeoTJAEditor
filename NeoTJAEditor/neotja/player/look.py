@@ -50,6 +50,48 @@ def text_mid(p, cx, cy, text, px, color, width=None, font=ui_font):
     p.drawText(QPointF(cx - w / 2, cy + (fm.ascent() - fm.descent()) / 2), text)
 
 
+def own_all(w):
+    """この部品は自分の四角を全部塗る、と Qt に言う(paintEvent の頭で呼ぶ)。
+
+    言わないと、塗るたびに後ろの画面の背景まで塗り直される(1080p で 1.4ms)。
+    __init__ で言うだけでは、窓の QSS が当たるときに消される。"""
+    if not w.testAttribute(Qt.WA_OpaquePaintEvent):
+        w.setAttribute(Qt.WA_OpaquePaintEvent)
+
+
+def tick_ms(w):
+    """動きを描き直す間隔。画面の書き換えより細かく描いても見えないので、
+    60Hz の画面(ノートPC の多く)では間を空ける。"""
+    screen = w.screen()
+    hz = screen.refreshRate() if screen is not None else 60.0
+    return 6 if hz > 90 else 10
+
+
+@lru_cache(maxsize=64)
+def _outline(text, family):
+    """100px で組んだ字の輪郭と、幅・上下。"""
+    f = ui_font(100)
+    fm = QFontMetricsF(f)
+    path = QPainterPath()
+    path.addText(QPointF(0, 0), f, text)
+    return path, fm.horizontalAdvance(text), fm.ascent(), fm.descent()
+
+
+def text_mid_moving(p, cx, cy, text, px, color, width=None):
+    """text_mid と同じ1行を輪郭で描く。大きさが毎コマ変わる字に使う
+    (字の絵は大きさごとに作り直しになって重い)。"""
+    from neotja.player.difficulty import ui_family
+    path, w, up, down = _outline(text, ui_family())
+    k = px / 100.0
+    if width and w * k > width:
+        k = width / w
+    p.save()
+    p.translate(cx - w * k / 2, cy + (up - down) * k / 2)
+    p.scale(k, k)
+    p.fillPath(path, color)
+    p.restore()
+
+
 def slanted(x, y, w, h, k=SLANT):
     """左右の辺が斜めの札。(x, y, w, h) は真ん中の高さでの位置。"""
     d = h * k / 2

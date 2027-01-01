@@ -7,9 +7,9 @@
 import math
 import time
 
-from PySide6.QtCore import (QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect, Qt,
+from PySide6.QtCore import (QEasingCurve, QEvent, QPoint, QPointF, QPropertyAnimation, QRect, Qt,
                             QTimer, Signal)
-from PySide6.QtGui import QPainter
+from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtWidgets import QWidget
 
 from neotja.player import look
@@ -74,6 +74,8 @@ class HomePage(QWidget):
         self._anim.finished.connect(self._on_anim_done)
         self._closing = False
         self._style_s = 0.0
+        #: 動かない絵(選んでいない札・説明)の作り置き。大きさが変わったら捨てる。
+        self._baked, self._baked_for = {}, None
 
     def reset(self):
         """いちばん初めの項目へ(Player に入ったとき)。"""
@@ -94,7 +96,7 @@ class HomePage(QWidget):
         self.index = self._goal % len(ITEMS)
         if not self._move.isActive():
             self._last = time.perf_counter()
-            self._move.start()
+            self._move.start(look.tick_ms(self))
 
     def _on_move(self):
         now = time.perf_counter()
@@ -231,6 +233,7 @@ class HomePage(QWidget):
     def changeEvent(self, ev):
         super().changeEvent(ev)
         if ev.type() == QEvent.FontChange:
+            self._baked_for = None
             self.update()
 
     # --- 描く ------------------------------------------------------------
@@ -262,27 +265,64 @@ class HomePage(QWidget):
             out.append((off, look.slanted(x, y, w, h)))
         return out
 
+    def _bake(self, key, w, h, draw):
+        """key の絵(w x h)。無ければ draw(p) で1回だけ描く。"""
+        pm = self._baked.get(key)
+        if pm is None:
+            r = self.devicePixelRatioF()
+            pm = QPixmap(math.ceil(w * r), math.ceil(h * r))
+            pm.setDevicePixelRatio(r)
+            pm.fill(Qt.transparent)
+            q = QPainter(pm)
+            q.setRenderHint(QPainter.Antialiasing)
+            draw(q)
+            q.end()
+            self._baked[key] = pm
+        return pm
+
+    def _draw_card(self, p, i, x, y, w, h, t, moving=False):
+        s, (kind, name, _desc) = self._s(), ITEMS[i]
+        p.fillPath(look.slanted(x, y, w, h), look.mix(look.CARD, look.SELECT, t))
+        ink = look.mix(look.TEXT, look.TEXT_ON, t)
+        look.draw_icon(p, kind, x + w / 2, y + h * .40, (68 + 44 * t) * s, ink)
+        (look.text_mid_moving if moving else look.text_mid)(
+            p, x + w / 2 - 8 * s, y + h * .77, name, (36 + 20 * t) * s, ink, w - 70 * s)
+
     def paintEvent(self, ev):
+        look.own_all(self)
+        dpr = self.devicePixelRatioF()
+        if self._baked_for != (self.size(), dpr):
+            self._baked, self._baked_for = {}, (self.size(), dpr)
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.fillRect(self.rect(), look.BASE)
         s, n = self._s(), len(ITEMS)
-        for i, (kind, name, _desc) in enumerate(ITEMS):
+        for i in range(n):
             off = (i - self._pos + n / 2.0) % n - n / 2.0
             x, y, w, h, t = self._geometry(off)
             if x > self.width() or x + w < -40 * s:
                 continue
-            p.fillPath(look.slanted(x, y, w, h), look.mix(look.CARD, look.SELECT, t))
-            ink = look.mix(look.TEXT, look.TEXT_ON, t)
-            look.draw_icon(p, kind, x + w / 2, y + h * .40, (68 + 44 * t) * s, ink)
-            look.text_mid(p, x + w / 2 - 8 * s, y + h * .77, name, (36 + 20 * t) * s,
-                          ink, w - 70 * s)
+            if t > 0:
+                self._draw_card(p, i, x, y, w, h, t, self._move.isActive())
+                continue
+            # 選んでいない札は、どこにあっても同じ絵。画素にそろえて貼る。
+            m = math.ceil(h * look.SLANT / 2) + 2
+            px, py = (math.floor(v * dpr) / dpr for v in (x, y))
+            fy = y - py
+            pm = self._bake(("card", i), w + 2 * m, h + 4,
+                            lambda q: self._draw_card(q, i, m, 2 + fy, w, h, 0.0))
+            p.drawPixmap(QPointF(round(x * dpr) / dpr - m, py - 2), pm)
         # 説明は、いちばん真ん中に近い札のもの。離れるほど薄くして入れ替える。
         near = int(round(self._pos))
         lines = ITEMS[near % n][2]
         p.setOpacity(max(0.0, 1.0 - 2.0 * abs(self._pos - near)))
         mid = self.height() / 2 + (880 - look.BAND_H - (1080 - look.BAND_H) / 2) * s
-        for j, line in enumerate(lines):
-            look.text_mid(p, self.width() / 2, mid + (j - (len(lines) - 1) / 2) * 66 * s,
+        dh = 66 * s * len(lines)
+        top = math.floor((mid - dh / 2) * dpr) / dpr
+        pm = self._bake(("text", near % n), self.width(), dh + 2, lambda q: [
+            look.text_mid(q, self.width() / 2,
+                          mid - top + (j - (len(lines) - 1) / 2) * 66 * s,
                           line, 42 * s, look.SELECT, self.width() - 120 * s)
+            for j, line in enumerate(lines)])
+        p.drawPixmap(QPointF(0, top), pm)
         p.end()

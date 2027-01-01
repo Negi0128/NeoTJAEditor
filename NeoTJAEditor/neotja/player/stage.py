@@ -243,7 +243,7 @@ class SongStage(QWidget):
     def _run(self):
         if not self._timer.isActive():
             self._last = time.perf_counter()
-            self._timer.start()
+            self._timer.start(look.tick_ms(self))
 
     def _tick(self):
         now = time.perf_counter()
@@ -616,6 +616,7 @@ class SongStage(QWidget):
             self.update()
 
     def paintEvent(self, ev):
+        look.own_all(self)
         s = self._s()
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)

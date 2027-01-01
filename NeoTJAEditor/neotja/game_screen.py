@@ -2119,6 +2119,40 @@ class _GameScreenBase:
     def _load_skin(self):
         """skin/ から使う絵を読む。無ければ None のままで、描画側が黙って飛ばす
         (スキンは同梱しない外部パックなので、無くても動くのが前提)。"""
+        from neotja import skin_share
+        src = skin_share.donor("screen")
+        if src is not None and src is not self:
+            # もう読んだ画面(Editor など)があれば、絵はそこから写す。
+            self._skin = dict(src._skin)
+            for k in ("_combo_text_bands", "_gauge_rainbow", "_dancer", "_mob", "_gauge_pulse"):
+                setattr(self, k, getattr(src, k))
+            sprites = src._chara.sprites
+        else:
+            self._load_skin_parts()
+            skin_share.loaded("screen", self)
+            sprites = None
+        self._dancer_cum = None
+        # どんちゃん。連番はここで**全部**先読みする(裏スレッドで復号 ->
+        # GUI スレッドで QPixmap 化)。コマ単位の遅延読みだと、BPM120 で
+        # 毎秒 60枚の新しいコマが再生中に読まれることになり、1枚 7.5ms が
+        # そのまま締切落ちになって実効 fps が半分に落ちる
+        # (CharaSprites.preload の説明を参照)。
+        self._chara = chara_mod.CharaAnimator(
+            sprites if sprites is not None and sprites._preloaded else None)
+        self._chara.beats_per_loop = CHARA_BEATS_PER_LOOP
+        self._chara.sprites.preload()
+        end_effect.preload(settings_mod.skin_dir())
+        # **曲名はここで消さない。** 曲名は譜面の情報であって素材ではない。
+        # ここで空にしていたせいで、素材の読み込みが set_chart より後になる
+        # 経路(NeoTJAPlayer は初回の描画で素材を読む)では曲名が消えていた。
+        # Editor は起動時に先読みするので、たまたま表に出ていなかっただけ。
+        self._title_family = load_title_font()
+        # ネームプレートの文字は毎フレーム描くので、字形(パス)だけは1回
+        # 作って使い回す。字形が差し替わるここで捨てて、次の描画で組み直させる。
+        self._np_renderer.invalidate()
+        self._np_baked = None      # 字形が変わったので焼き直す
+
+    def _load_skin_parts(self):
         base = str(settings_mod.skin_dir())
         for key, rel in (
             ("bg_top", "Background.png"),
@@ -2166,29 +2200,9 @@ class _GameScreenBase:
         # 下背景の踊り子。16コマを中身の大きさまで刈り込んで持つ。
         self._dancer = self._load_dancer()
         self._mob = self._load_mob()
-        # スキンを読み直したら引き当て表も作り直す。
-        self._dancer_cum = None
         # クリア後の脈打ちに使う「金色に染めたゲージ」。素材が読めたここで
         # 1枚だけ焼いておく(毎コマ作ると当然重い)。
         self._gauge_pulse = self._build_gauge_pulse()
-        # どんちゃん。連番はここで**全部**先読みする(裏スレッドで復号 ->
-        # GUI スレッドで QPixmap 化)。コマ単位の遅延読みだと、BPM120 で
-        # 毎秒 60枚の新しいコマが再生中に読まれることになり、1枚 7.5ms が
-        # そのまま締切落ちになって実効 fps が半分に落ちる
-        # (CharaSprites.preload の説明を参照)。
-        self._chara = chara_mod.CharaAnimator()
-        self._chara.beats_per_loop = CHARA_BEATS_PER_LOOP
-        self._chara.sprites.preload()
-        end_effect.preload(settings_mod.skin_dir())
-        # **曲名はここで消さない。** 曲名は譜面の情報であって素材ではない。
-        # ここで空にしていたせいで、素材の読み込みが set_chart より後になる
-        # 経路(NeoTJAPlayer は初回の描画で素材を読む)では曲名が消えていた。
-        # Editor は起動時に先読みするので、たまたま表に出ていなかっただけ。
-        self._title_family = load_title_font()
-        # ネームプレートの文字は毎フレーム描くので、字形(パス)だけは1回
-        # 作って使い回す。字形が差し替わるここで捨てて、次の描画で組み直させる。
-        self._np_renderer.invalidate()
-        self._np_baked = None      # 字形が変わったので焼き直す
 
     def draw_chara_front(self, p, ox=0, oy=0):
         """風船中のどんちゃんだけを、レーンより手前に描く。

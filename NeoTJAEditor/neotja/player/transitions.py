@@ -144,6 +144,15 @@ def cancel_slide():
             shiboken6.delete(ov)
 
 
+def snap(widget):
+    """いま見えている絵。重ねた画面(QStackedWidget)は、出している1枚だけを撮る
+    (全体を撮ると、隠れている画面の部品まで支度が走って 0.5 秒かかった)。"""
+    if not widget.isVisible():
+        return None
+    cur = widget.currentWidget() if isinstance(widget, QStackedWidget) else None
+    return (cur if cur is not None and cur.size() == widget.size() else widget).grab()
+
+
 def slide_over(parent, old, step, ms=SLIDE_MS):
     """parent の上で、前の絵 old から今の中身へ滑らせる(1回きり)。
 
@@ -152,7 +161,7 @@ def slide_over(parent, old, step, ms=SLIDE_MS):
     cancel_slide()
     if old is None or old.isNull() or not parent.isVisible():
         return
-    _slide = _SlideOver(parent, old, parent.grab(), step, ms)
+    _slide = _SlideOver(parent, old, snap(parent), step, ms)
 
 
 class FadeStack(QStackedWidget):
@@ -223,11 +232,6 @@ class FadeStack(QStackedWidget):
         lay = widget.layout()
         if lay is not None:
             lay.activate()
-
-    def addWidget(self, widget):
-        idx = super().addWidget(widget)
-        self.presize(widget)
-        return idx
 
     def setCurrentWidget(self, widget):
         self.presize(widget)

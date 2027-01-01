@@ -806,6 +806,28 @@ class ChartPreviewWidget(QWidget):
         if self._skin_ready:
             return
         self._skin_ready = True
+        # もう読んだ画面があれば、絵はそこから写す(skin_share)。
+        from neotja import skin_share
+        src = skin_share.donor("lane")
+        if src is not None:
+            for k in self._SKIN_PARTS:
+                if hasattr(src, k):
+                    setattr(self, k, getattr(src, k))
+        else:
+            self._load_skin_parts()
+            skin_share.loaded("lane", self)
+        # 風船/くす玉の破裂音 (skin/balloon.wav)。打数を叩ききって割れた瞬間に
+        # 1回だけ鳴らす。無ければ無音(演出だけ)。
+        self._pop_sound = self._load_pop_sound()
+
+    #: _load_skin_parts が読むもの(どれも読んだあとは変わらない)。
+    _SKIN_PARTS = (
+        "_skin_lane_main", "_skin_lane_gogo", "_skin_lane_sub", "_skin_se", "_se_ink", "_se_row_h",
+        "_skin_hit_seq", "_skin_explosion", "_skin_judge_ring", "_skin_balloon_seq",
+        "_skin_gogo_fire", "_gogo_fire_org", "_sprites_small", "_sprites_big",
+        "_skin_judge_bands", "_skin_judge_good", "_skin_balloon", "_skin_roll")
+
+    def _load_skin_parts(self):
         # レーンの地と打音表記帯の素材(あれば自前の塗りより優先して使う)。
         self._skin_lane_main = self._load_skin_pixmap("Lane_Main.png")
         self._skin_lane_gogo = self._load_skin_pixmap("Lane_GoGo.png")
@@ -836,9 +858,6 @@ class ChartPreviewWidget(QWidget):
         self._skin_balloon = self._load_skin_balloon()
         # Optional 黄色連打 sprite. None -> procedural bar.
         self._skin_roll = self._load_skin_roll()
-        # 風船/くす玉の破裂音 (skin/balloon.wav)。打数を叩ききって割れた瞬間に
-        # 1回だけ鳴らす。無ければ無音(演出だけ)。
-        self._pop_sound = self._load_pop_sound()
 
     def _apply_timer_interval(self):
         # Match the redraw cadence to the display's refresh rate: 60 fps on a
