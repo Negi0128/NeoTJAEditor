@@ -868,7 +868,8 @@ class SongStage(QWidget):
         return pm
 
     def _paint_song(self, p, s, row, plane):
-        from neotja.player.difficulty import course_mark, draw_outlined
+        from neotja.player.canvas import paint_mark
+        from neotja.player.difficulty import draw_outlined
         from neotja.player.library_view import genre_color
         dy = look.BAND_H
         x = 84 * s
@@ -898,10 +899,7 @@ class SongStage(QWidget):
             self._jacket_rect = r
         c = row.course_cell
         if c.course and not row.missing:
-            mark = course_mark(c.course)
-            if mark is not None:
-                p.drawPixmap(QRectF(74 * s, (806 - dy) * s, 112 * s, 112 * s), mark,
-                             QRectF(mark.rect()))
+            paint_mark(p, c.course, QRectF(74 * s, (806 - dy) * s, 112 * s, 112 * s))
             if c.level is not None:
                 draw_outlined(p, "★%d" % c.level, look.song_font(76 * s),
                               206 * s, (890 - dy) * s, 76 * look.EDGE_LEVEL * s)

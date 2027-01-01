@@ -43,6 +43,7 @@ except ImportError:  # 同上。native な窓の版が作れないだけ。
 from neotja import chara as chara_mod
 from neotja import end_effect
 from neotja import gauge as gauge_mod
+from neotja import plain_skin
 from neotja import settings as settings_mod
 from neotja import theme
 from neotja.score import RANK_PERCENTS, rank_of, rank_score
@@ -1752,6 +1753,7 @@ class _GameScreenBase:
         # 左右も一切動かさないので、音符の横位置も流れる速さも通常再生と同一。
         self._lite = False
         self._skin = {}
+        self._plain_judges = {}         # 素材が無いときの判定文字
         self._score_timeline = None
         self._last_gauge_ratio = 0.0
         self._gauge = None
@@ -2157,6 +2159,8 @@ class _GameScreenBase:
                 pm = QPixmap(path)
                 if not pm.isNull():
                     self._skin[key] = pm
+        # 素材を指定していない人にも、叩くのに要るものは自前の絵で出す。
+        plain_skin.fill_missing(self._skin)
         self._combo_text_bands = self._measure_combo_text_bands()
         self._gauge_rainbow = self._load_gauge_rainbow()
         # 下背景の踊り子。16コマを中身の大きさまで刈り込んで持つ。
@@ -2287,7 +2291,12 @@ class _GameScreenBase:
         if not (0.0 <= elapsed < JUDGE_POP_SEC):
             return
         # 演奏モードでは 良／可／不可 を出し分ける。
-        spr = self.chart_preview.judge_sprite(self.chart_preview.current_judge())
+        kind = self.chart_preview.current_judge()
+        spr = self.chart_preview.judge_sprite(kind)
+        if spr is None:
+            spr = self._plain_judges.get(kind)
+            if spr is None:
+                spr = self._plain_judges[kind] = plain_skin.judge(kind)
         # 上から落ちてくる。落ちきったら 0 で、あとは動かない。
         rise = JUDGE_POP_DROP * max(0.0, 1.0 - elapsed / JUDGE_POP_DROP_SEC)
         over = elapsed - JUDGE_POP_HOLD_SEC
@@ -2297,17 +2306,9 @@ class _GameScreenBase:
             p.setOpacity(max(0.0, 1.0 - over / JUDGE_POP_FADE_SEC))
         cx = LANE_X + JUDGE_X_IN_LANE - ox
         bottom = JUDGE_BOTTOM - oy - rise
-        if spr is not None:
-            w = int(spr.width() * JUDGE_SCALE)
-            h = int(spr.height() * JUDGE_SCALE)
-            p.drawPixmap(QRect(int(cx - w / 2), int(bottom - h), w, h), spr)
-        else:
-            p.setPen(QColor("#f5c518"))
-            f = p.font()
-            f.setPointSize(int(20 * JUDGE_SCALE))
-            f.setBold(True)
-            p.setFont(f)
-            p.drawText(int(cx - 40), int(bottom - 26), 80, 26, Qt.AlignCenter, "良")
+        w = int(spr.width() * JUDGE_SCALE)
+        h = int(spr.height() * JUDGE_SCALE)
+        p.drawPixmap(QRect(int(cx - w / 2), int(bottom - h), w, h), spr)
         p.setOpacity(1.0)
 
     def draw_balloon_front(self, p, ox=0, oy=0):
@@ -3099,6 +3100,8 @@ class _GameScreenBase:
                     self._course_sym = pm if not pm.isNull() else None
                     if self._course_sym is not None:
                         self._course_sym_pos = course_sym_pos(path)
+                if self._course_sym is None:
+                    self._course_sym = plain_skin.course_symbol(name)
         # 曲名は静的キャッシュに焼いてある。ここで捨てないと、譜面を切り替えても
         # 前の曲名が出たままになる(update() だけではキャッシュを貼り直すだけ)。
         self._static_layer = None
