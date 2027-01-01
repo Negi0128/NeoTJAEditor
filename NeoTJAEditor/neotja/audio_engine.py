@@ -7,6 +7,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import wave
 
 import numpy as np
@@ -102,7 +103,65 @@ def _as_wav(path: str) -> str:
         return ""
 
 
-def decode_stereo_ffmpeg(path: str, timeout_sec: float = 120.0):
+#: PCM を受け取るひと口の大きさ。
+_PCM_CHUNK = 1 << 20
+
+
+def _run_pcm(cmd, timeout_sec, stop=None):
+    """ffmpeg を回して (戻り値, PCM の float32, stderr) を返す。始められない・
+    時間切れ・途中で stop() が真になったなら None。
+
+    subprocess.run の capture_output は、3分の曲で約 65MB になる出力を1つの
+    bytes へ伸ばしながら集め、そのあいだ GIL を持ったままになる。裏のスレッドで
+    読んでいても画面の動きが 50〜100ms 止まっていたので、numpy の配列へ少しずつ
+    直に受け取る(読むのも移すのも GIL を放す)。"""
+    try:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             bufsize=0, **_no_window())
+    except OSError:
+        return None
+    err = []
+    reader = threading.Thread(target=lambda: err.append(p.stderr.read()), daemon=True)
+    reader.start()
+    late = []
+
+    def give_up():
+        late.append(True)
+        p.kill()
+    timer = threading.Timer(timeout_sec, give_up)
+    timer.daemon = True
+    timer.start()
+    buf, n = np.empty(32 * _PCM_CHUNK, dtype=np.uint8), 0
+    try:
+        while True:
+            if n == buf.size:
+                bigger = np.empty(buf.size * 2, dtype=np.uint8)
+                bigger[:n] = buf
+                buf = bigger
+            got = p.stdout.readinto(memoryview(buf)[n:n + _PCM_CHUNK])
+            if not got:
+                break
+            n += got
+            if stop is not None and stop():
+                late.append(True)
+                p.kill()
+                break
+        code = p.wait()
+    except (OSError, ValueError, MemoryError):
+        p.kill()
+        p.wait()
+        return None
+    finally:
+        timer.cancel()
+        reader.join(5.0)
+        p.stdout.close()
+        p.stderr.close()
+    if late:
+        return None
+    return code, buf[:n - n % 4].view(np.float32), b"".join(err)
+
+
+def decode_stereo_ffmpeg(path: str, timeout_sec: float = 120.0, stop=None):
     """曲を (frames, 2) float32 + サンプリングレートへデコードする。
     読めない/ffmpeg が居ない場合は None を返し、呼び出し側は QAudioDecoder へ
     退避する。
@@ -137,19 +196,15 @@ def decode_stereo_ffmpeg(path: str, timeout_sec: float = 120.0):
     tail = ["-f", "f32le", "-acodec", "pcm_f32le"]
 
     def run(chan_args):
-        try:
-            return subprocess.run(base + tail + chan_args + ["-"], capture_output=True,
-                                  timeout=timeout_sec, **_no_window())
-        except (OSError, subprocess.SubprocessError):
-            return None
+        return _run_pcm(base + tail + chan_args + ["-"], timeout_sec, stop)
 
     # ほぼすべての曲はモノラルかステレオなので、まず -ac 2 で一発で獲りにいく。
     # モノラルに対する -ac 2 は同じ標本を左右へ複製するだけで、
     # _to_float_stereo の np.repeat とまったく同じ結果になる。
-    p = run(["-ac", "2"])
-    if p is None or p.returncode != 0 or not p.stdout:
+    got = run(["-ac", "2"])
+    if got is None or got[0] != 0 or not got[1].size:
         return None
-    info = (p.stderr or b"").decode("utf-8", "replace")
+    info = got[2].decode("utf-8", "replace")
     m = _FF_AUDIO_STREAM_RE.search(info)
     if not m:
         return None            # 形式を読み取れないなら無理をせず Qt 側へ譲る
@@ -161,16 +216,15 @@ def decode_stereo_ffmpeg(path: str, timeout_sec: float = 120.0):
         # 3ch 以上だった(5.1 など)。-ac 2 では ffmpeg がダウンミックスして
         # しまい、_to_float_stereo の「先頭2ch をそのまま採る」と結果が
         # 変わってしまうので、pan フィルタで採り直す。滅多に通らない道。
-        p = run(["-af", "pan=stereo|c0=c0|c1=c1"])
-        if p is None or p.returncode != 0 or not p.stdout:
+        got = run(["-af", "pan=stereo|c0=c0|c1=c1"])
+        if got is None or got[0] != 0 or not got[1].size:
             return None
 
-    pcm = np.frombuffer(p.stdout, dtype=np.float32)
+    pcm = got[1]
     frames = pcm.size // 2
     if frames <= 0:
         return None
-    # frombuffer は読み取り専用ビューなので copy して書き込み可能にする
-    # (ミキサー側がそのまま持ち回るため)。
+    # 受け取り用の配列は余分に大きいので、ぴったりの大きさへ移す。
     return pcm[: frames * 2].reshape(frames, 2).copy(), sr
 
 
@@ -551,6 +605,11 @@ class SongDecodeWorker(QThread):
         self.target_columns = target_columns
         #: DecodeCache(Player だけ)。あれば読み直さずにそれを渡し、読んだら入れる。
         self.cache = cache
+        self._cancelled = False
+
+    def cancel(self):
+        """もう要らない(次の曲へ移った)。読みかけの ffmpeg を止め、何も流さない。"""
+        self._cancelled = True
 
     def run(self):
         cache = self.cache
@@ -562,7 +621,9 @@ class SongDecodeWorker(QThread):
         # まず ffmpeg 直叩きで一括デコードを試す(下の QAudioDecoder 経路の
         # 6倍速く、出てくる標本は同一)。ffmpeg が無い/読めない形式のときだけ
         # 従来どおり QAudioDecoder へ落ちる。
-        fast = decode_stereo_ffmpeg(self.path)
+        fast = decode_stereo_ffmpeg(self.path, stop=lambda: self._cancelled)
+        if self._cancelled:
+            return
         if fast is not None:
             stereo, sr = fast
             self._emit_result(stereo, sr)
