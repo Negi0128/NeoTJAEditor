@@ -1,0 +1,95 @@
+"""段位道場の読み込み(TNDE の段位TJA と Anasoko の dani.json)。"""
+import json
+import os
+import tempfile
+import unittest
+
+from neotja.player import dan
+
+TJA = """TITLE:十段
+COURSE:Dan
+LEVEL:10
+BPM:150
+WAVE:
+BALLOON:5,7,9
+EXAM1:g,98,100,m
+EXAM2:jb,7,4,l
+#START
+#NEXTSONG 曲1,--だれか,アニメ,1.ogg,0,0
+EXAM3:r,25,35,m
+#DELAY 0.5
+#BPMCHANGE 200
+1070000080000000,
+#NEXTSONG A\\, B,,ゲーム,2.ogg,0,0,Edit,9,true
+EXAM3:r,30,40,m
+7008,
+9008,
+#END
+"""
+SONG = "TITLE:%s\nSUBTITLE:--S\nBPM:120\nWAVE:a.ogg\nCOURSE:Edit\nLEVEL:9\n#START\n2,\n#END\n" \
+       "COURSE:Oni\nLEVEL:8\n#START\n1,\n#END\n"
+
+
+def put(folder, name, text, enc="utf-8"):
+    path = os.path.join(folder, *name.split("/"))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding=enc) as f:
+        f.write(text)
+    return path
+
+
+class DanLoad(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = self.tmp.name
+
+    def test_tnde(self):
+        d = dan.load(put(self.dir, "x/十段.tja", TJA, "cp932"))
+        self.assertEqual((d.title, d.gauge), ("十段", (98, 100)))
+        self.assertEqual([(s.title, s.subtitle, s.course, s.level, s.hidden) for s in d.songs],
+                         [("曲1", "だれか", "Oni", 10, False), ("A, B", "", "Edit", 9, True)])
+        self.assertEqual(d.exams, [dan.Exam("Miss", ((7, 4),)),
+                                   dan.Exam("Roll", ((25, 35), (30, 40)))])
+        # 風船の数は曲ごとに分け、BPM は前の曲から続く。
+        self.assertIn("BALLOON:5\n", d.songs[0].text)
+        self.assertIn("BALLOON:7,9\n", d.songs[1].text)
+        self.assertIn("BPM:200\n", d.songs[1].text)
+
+    def test_ordinary_tja_is_not_dan(self):
+        self.assertIsNone(dan.load(put(self.dir, "a.tja", SONG % "A")))
+
+    def test_grade(self):
+        miss, roll = dan.Exam("Miss", ((7, 4),)), dan.Exam("Roll", ((25, 35), (30, 40)))
+        self.assertEqual([miss.grade(v) for v in (3, 4, 6, 7)], [2, 1, 1, 0])
+        self.assertEqual([roll.grade(v, 1) for v in (29, 30, 39, 40)], [0, 1, 1, 2])
+
+    def _json(self, name, paths, **kw):
+        d = {"title": "", "tja_Path": paths, "tja_Diff": [3] * len(paths),
+             "tja_Genre": ["G"] * len(paths), "tja_Hidden": [False] * len(paths),
+             "theme_Genre": ["Good"], "theme_Gauge": {"red": 100.0, "gold": 100.0},
+             "theme_Borders": [{"values": [{"red": 20, "gold": 15}]}]}
+        d.update(kw)
+        return put(self.dir, name + "/dani.json", json.dumps(d), "utf-8-sig")
+
+    def test_json(self):
+        for n in ("2,三級", "14,十段"):
+            put(self.dir, "set/%s/fumen/a.tja" % n, SONG % "歌")
+            self._json("set/" + n, ["fumen\\a.tja"])
+        s, = dan.find_sets(self.dir)
+        self.assertEqual((s.name, [d.title for d in s.dans]), ("set", ["三級", "十段"]))
+        song = s.dans[0].songs[0]
+        self.assertEqual((song.title, song.course, song.level), ("歌", "Oni", 8))
+        self.assertNotIn("2,\n", song.text)
+
+    def test_json_problems_are_reported(self):
+        put(self.dir, "out.tja", SONG % "X")
+        self._json("set/1,a", ["..\\..\\out.tja"])     # 段位のフォルダの外
+        self._json("set/2,b", ["fumen\\none.tja"])
+        put(self.dir, "set/3,c/dani.json", "{")
+        s, = dan.find_sets(self.dir)
+        self.assertEqual((len(s.dans), len(s.failed)), (0, 3))
+
+
+if __name__ == "__main__":
+    unittest.main()
