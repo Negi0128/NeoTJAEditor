@@ -907,8 +907,6 @@ class SettingsPanel(QFrame):
     #: 既定が OFF の項目(ほかは ON)。
     DEFAULT_OFF = ("player_show_fps", "player_wasapi_exclusive", "player_window_mode",
                    "player_dan_to_end")
-    #: プレイ設定のいちばん上の切り替え。
-    PLAY_ROWS = (("player_dan_to_end", "不合格でも最後まで演奏"),)
     #: 音量の上に置く切り替え。
     AUDIO_ROWS = (("player_wasapi_exclusive", "WASAPI Exclusive"),)
 
@@ -955,18 +953,25 @@ class SettingsPanel(QFrame):
         self._reload_timer.setSingleShot(True)
         self._reload_timer.timeout.connect(lambda: self.set_reload_text(""))
         self.grid.addWidget(self.btn_reload, 0, 0, 1, 2)
-        # 段位設定。段位を選ぶ画面で開いたときだけ出す(set_dan)。
+        # 段位設定。段位の画面で開いたときだけ出す(set_dan)。
         self.dan_head = QLabel("段位設定")
         self.dan_head.setObjectName("setGroup")
+        self.lbl_dan_end = QLabel("不合格でも最後まで演奏")
+        self.lbl_dan_end.setObjectName("setLabel")
+        self.sw_dan_end = self.switches["player_dan_to_end"] = ToggleSwitch()
+        self.sw_dan_end.toggled.connect(lambda on: self.changed.emit("player_dan_to_end", on))
+        self.labels.append(self.lbl_dan_end)
         self.btn_plate = SettingsAction("")
         self.btn_plate.clicked.connect(self.plate_requested)
         self.btn_plate_off = SettingsAction("選んだ画像を外す")
         self.btn_plate_off.clicked.connect(self.plate_cleared)
         self.grid.addWidget(self.dan_head, 2, 0)
-        self.grid.addWidget(self.btn_plate, 3, 0, 1, 2)
-        self.grid.addWidget(self.btn_plate_off, 4, 0, 1, 2)
-        self.grid.apart_rows = (4,)
-        row = self._add_head(5)
+        self.grid.addWidget(self.lbl_dan_end, 3, 0)
+        self.grid.addWidget(self.sw_dan_end, 3, 1, Qt.AlignRight | Qt.AlignVCenter)
+        self.grid.addWidget(self.btn_plate, 4, 0, 1, 2)
+        self.grid.addWidget(self.btn_plate_off, 5, 0, 1, 2)
+        self.grid.apart_rows = (5,)
+        row = self._add_head(6)
         for i, (key, text) in enumerate(self.ROWS, start=row):
             lbl = QLabel(text)
             lbl.setObjectName("setLabel")
@@ -984,16 +989,6 @@ class SettingsPanel(QFrame):
         self.steppers = {}
         self._number_defaults = {}
         row = self._add_head(self._art_row + 1)
-        for i, (key, text) in enumerate(self.PLAY_ROWS, start=row):
-            lbl = QLabel(text)
-            lbl.setObjectName("setLabel")
-            sw = ToggleSwitch()
-            sw.toggled.connect(lambda on, k=key: self.changed.emit(k, on))
-            self.grid.addWidget(lbl, i, 0)
-            self.grid.addWidget(sw, i, 1, Qt.AlignRight | Qt.AlignVCenter)
-            self.labels.append(lbl)
-            self.switches[key] = sw
-        row += len(self.PLAY_ROWS)
         for i, (key, text, lo, hi, default, unit) in enumerate(self.NUMBERS, start=row):
             lbl = QLabel(text)
             lbl.setObjectName("setLabel")
@@ -1037,15 +1032,19 @@ class SettingsPanel(QFrame):
                           self.sound_requested.emit, first=lambda: self.rows()[0])
         self.set_dan("")
 
-    def set_dan(self, name, picked=False):
-        """段位設定の対象(段位の名前)。"" なら出さない。"""
+    def set_dan(self, name, picked=False, shown=None):
+        """段位設定の対象(段位の名前)。"" ならパネル画像の行は出さない。
+
+        shown は段位設定のかたまりを出すか(省くと、名前があるときだけ)。"""
+        shown = bool(name) if shown is None else shown
         if not picked and self.btn_plate_off.hasFocus():
             self.btn_plate.setFocus(Qt.OtherFocusReason)
         self.btn_plate.setText("「%s」のパネル画像を選ぶ" % name)
-        for w in (self.dan_head, self.btn_plate):
-            w.setVisible(bool(name))
+        for w in (self.dan_head, self.lbl_dan_end, self.sw_dan_end):
+            w.setVisible(shown)
+        self.btn_plate.setVisible(bool(name))
         self.btn_plate_off.setVisible(bool(name) and picked)
-        self.grid.gap_rows = tuple(([1] if name else []) + self._gap_rows)
+        self.grid.gap_rows = tuple(([1] if shown else []) + self._gap_rows)
         self.grid.invalidate()
         self.btn_plate.update()
         self.body.update()
@@ -1062,10 +1061,9 @@ class SettingsPanel(QFrame):
 
     def _all_rows(self):
         audio = list(self.audio_switches.values())
-        play = [self.switches[key] for key, _text in self.PLAY_ROWS]
-        return ([self.btn_reload, self.btn_plate, self.btn_plate_off]
-                + [w for w in self.switches.values() if w not in audio + play]
-                + [self.btn_art] + play + list(self.steppers.values()) + [self.btn_calib] + audio
+        return ([self.btn_reload, self.sw_dan_end, self.btn_plate, self.btn_plate_off]
+                + [w for w in self.switches.values() if w not in audio + [self.sw_dan_end]]
+                + [self.btn_art] + list(self.steppers.values()) + [self.btn_calib] + audio
                 + list(self.volume_sliders.values()))
 
     def rows(self):

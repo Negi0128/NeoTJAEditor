@@ -261,6 +261,7 @@ class DanFlow(unittest.TestCase):
         page = self._open()
         self.host.toggle_settings()
         self.assertIn("十段", panel.btn_plate.text())
+        self.assertIn(panel.sw_dan_end, panel.rows())
         self.assertEqual((panel.btn_plate.isHidden(), panel.btn_plate_off.isHidden()),
                          (False, True))
         self._ask(self._png())
@@ -274,6 +275,8 @@ class DanFlow(unittest.TestCase):
         self._wait()
         self.host.toggle_settings()
         self.assertTrue(panel.btn_plate.isHidden())
+        self.assertTrue(panel.sw_dan_end.isHidden())     # 段位のとき以外は出さない
+        self.assertTrue(self.host.home.settings.sw_dan_end.isHidden())
 
     def test_colours_follow_rank(self):
         kinds = [dan_view.tab_kind(n) for n in

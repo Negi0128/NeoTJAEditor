@@ -796,10 +796,11 @@ class PlayerHost(QWidget):
     def _sync_plate_setting(self):
         """設定の板の「段位設定」を、いま選んでいる段位に合わせる。"""
         from neotja.player import dan_plate
-        dan = (self.dan_page.current()
-               if self.body.currentWidget() is self.dan_page else None)
+        page = self.body.currentWidget()
+        dan = self.dan_page.current() if page is self.dan_page else None
         self.drawer.panel.set_dan(dan_plate.name_of(dan) if dan else "",
-                                  bool(dan and dan_plate.chosen(self.cfg, dan)))
+                                  bool(dan and dan_plate.chosen(self.cfg, dan)),
+                                  shown=page in (self.dan_page, self.dan_result))
 
     def _on_plate_setting(self):
         self.sounds.play("don")
