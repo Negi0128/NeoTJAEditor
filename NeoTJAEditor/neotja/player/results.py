@@ -1,46 +1,39 @@
-"""結果画面(v15-design/PLAYER_IMPLEMENTATION_PLAN.md「結果」、配置の参考は
-v15-design/player-approved/results-layout.png — 数字と王冠は仮の絵)。
-
-左上にジャケットと曲名・副題、その下に半透明の小さな結果の板、右下に
-「もう一度プレイする」「選曲画面に戻る」。背景・ジャケットの扱いは難易度選択と
-同じ(背景なし・OFF は濃紺、ジャケットなし・OFF は No Image の枠)。
+"""成績画面。上の帯に曲名と副題、左に AC の成績を簡単にした板、右に
+Analysis(叩いたずれ)と Ranking(自分の上位3つ)。左の板の下に2つのボタン。
 
 値は**再生画面の HUD と同じ計算**から譜面の終わりの時刻で引いたもの
-(game_screen.result_values)。ここでは数えない。
+(game_screen.result_values)。順位は score_store。ここでは数えない。
 
 王冠: 未クリアは無し / 銀 = クリア / 金 = フルコンボ / 虹 = 全良。絵は利用者の
-TNDE の 6_Result/Crown.png(skin キャッシュの Result_Crown.png)の一番左の列。
-無ければ色の丸(銀・金・虹色)を描く。
+TNDE の 6_Result(skin キャッシュの Result_*)。無ければ自前で描く。
+
+画面は 1920x1080 の数で決めて、倍率 s を掛ける(look と同じ)。
 """
 
+import math
 import os
-from types import SimpleNamespace
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QFont, QFontMetricsF,
+from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QFontMetricsF, QImage,
                            QLinearGradient, QPainter, QPainterPath, QPen, QPixmap)
 from PySide6.QtWidgets import QWidget
 
 from neotja import settings as settings_mod
-from neotja.player import song_lists
-from neotja.player.difficulty import (BASE_H, BASE_W, BTN_RADIUS, FALLBACK_MARK, GLOW,
-                                      NAVY, SLOT_NAMES, _GlassButton,
-                                      course_mark, draw_outlined, paint_glass,
-                                      thin_font, title_font)
+from neotja.player import look, song_lists
+from neotja.player.difficulty import (FALLBACK_MARK, NAVY, SLOT_NAMES, FlatButton,
+                                      course_mark, draw_outlined, option_icon, title_font)
 
 #: 王冠の素材(skin キャッシュの中の名前)と、使う左の列の切り出し(x, y, w, h)。
 CROWN_FILE = "Result_Crown.png"
 CROWN_RECTS = {"silver": (0, 0, 101, 92), "gold": (0, 92, 101, 92),
                "rainbow": (0, 184, 101, 92)}
-CROWN_LABELS = {"silver": "クリア", "gold": "フルコンボ", "rainbow": "全良"}
-#: クリアできなかったときの札(王冠の場所に灰色の枠と一緒に)。
-FAILED_LABEL = "失敗"
-#: 小さな字の色・細い区切り線(選曲の表と同じ)。
 SMALL_TEXT = QColor("#c4c4c4")
-#: 成績パネルの地(上の帯・まん中・下の表)と縁。利用者の選択(C案) 2027-01-01。
-PANEL_TOP, PANEL_MID, PANEL_LOW = QColor(82, 82, 83), QColor(44, 44, 45), QColor(32, 32, 33)
-PANEL_EDGE = QColor(120, 120, 121)
-HAIRLINE = QColor(255, 255, 255, 26)
+FAST, LATE = QColor("#5cc8ff"), QColor("#ff5a5a")
+#: 見出しの字(Result_Labels.png の上からの順)と、素材が無いときの色。
+LABELS = (("good", "良", "#ff9b3c"), ("ok", "可", "#f0f0f0"), ("bad", "不可", "#78aaff"),
+          ("rolls", "連打数", "#ffd23c"), ("max_combo", "最大コンボ数", "#ff8a3c"))
+#: 判定の幅(ms)。Analysis の明るい帯と、数える範囲。
+GOOD_MS, OK_MS, BIN_MS = 25.0, 75.0, 5.0
 
 _crown_cache = {}
 
@@ -82,48 +75,6 @@ def crown_pixmap(kind, sheet=None):
                 pm = full.copy(x, y, w, h)
     _crown_cache[key] = pm
     return pm
-
-
-def skin_gauge_strip(ratio):
-    """魂ゲージの絵を、再生画面と同じ素材(Gauge.png / Gauge_Base.png / GaugeRainbow)と
-    同じ描き方(_GameScreenBase._draw_gauge)で作る。素材が無ければ None(平らな帯で描く)。
-    再生画面から絵をもらえなかったときに使う。"""
-    try:
-        from neotja.game_screen import GAUGE_BAR_H, GAUGE_POS
-        from neotja.game_screen import _GameScreenBase as GameScreen
-        base_dir = str(settings_mod.skin_dir())
-        key = base_dir
-        if _gauge_cache.get("key") != key:
-            skin = {}
-            for name, fn in (("gauge", "Gauge.png"), ("gauge_base", "Gauge_Base.png")):
-                pth = os.path.join(base_dir, fn)
-                pm = QPixmap(pth) if os.path.exists(pth) else QPixmap()
-                skin[name] = None if pm.isNull() else pm
-            _gauge_cache.clear()
-            _gauge_cache.update(key=key, skin=skin,
-                                rainbow=GameScreen._load_gauge_rainbow(None))
-        skin = _gauge_cache["skin"]
-        base = skin.get("gauge_base")
-        if base is None:
-            return None
-        shim = SimpleNamespace(_skin=skin, _gauge_pulse=None, _dpr=1.0,
-                               _gauge_rainbow=_gauge_cache.get("rainbow"))
-        pm = QPixmap(base.width(), GAUGE_BAR_H)
-        pm.fill(Qt.transparent)
-        p = QPainter(pm)
-        p.setRenderHint(QPainter.SmoothPixmapTransform)
-        gx, gy = GAUGE_POS
-        p.translate(-gx, -gy)
-        try:
-            GameScreen._draw_gauge(shim, p, float(ratio or 0.0), 0.0)
-        finally:
-            p.end()
-        return pm
-    except Exception:  # noqa: BLE001
-        return None
-
-
-_gauge_cache = {}
 
 
 def draw_crown_outline(p, rect, s=1.0):
@@ -174,52 +125,124 @@ def draw_crown_fallback(p, rect, kind):
     p.restore()
 
 
-def draw_kantei(p, text, px, rect, align, s, fill="#ffffff"):
-    """勘亭流(曲名と同じ)の白抜き文字を rect の中へ。align は左/右/中の Qt.Align*。"""
-    f = title_font(px)
-    fm = QFontMetricsF(f)
-    w = fm.horizontalAdvance(text)
-    if align & Qt.AlignRight:
-        x = rect.right() - w
-    elif align & Qt.AlignHCenter:
-        x = rect.center().x() - w / 2
-    else:
-        x = rect.left()
-    base = rect.center().y() + (fm.ascent() - fm.descent()) / 2
-    draw_outlined(p, text, f, x, base, max(3.0, px * 0.14), fill=fill)
-    return w
+_art = {}
+
+
+def _skin_pm(name):
+    """skin キャッシュの絵。無ければ None。"""
+    path = os.path.join(str(settings_mod.skin_dir()), name)
+    if path not in _art:
+        pm = QPixmap(path) if os.path.exists(path) else QPixmap()
+        _art[path] = None if pm.isNull() else pm
+    return _art[path]
+
+
+def _label_pm(i):
+    """見出しの字の絵。地の灰色を外側から抜き、余白を落とす。無ければ None。"""
+    key = (str(settings_mod.skin_dir()), "label", i)
+    if key in _art:
+        return _art[key]
+    _art[key] = None
+    sheet = _skin_pm("Result_Labels.png")
+    if sheet is not None and sheet.width() >= 150 and sheet.height() >= 199:
+        im = sheet.copy(0, int(i * 41.5), 150, 33 if i else 32).toImage().convertToFormat(
+            QImage.Format_ARGB32)
+        _art[key] = QPixmap.fromImage(_cut_ground(im))
+    return _art[key]
+
+
+def _cut_ground(im):
+    w, h = im.width(), im.height()
+    ground = max(1.0, sum(im.pixelColor(w - 1, h // 2).getRgb()[:3]) / 3)
+    todo = [(x, y) for x in range(w) for y in (0, h - 1)] + [
+        (x, y) for y in range(h) for x in (0, w - 1)]
+    seen = set(todo)
+    while todo:
+        x, y = todo.pop()
+        rgb = im.pixelColor(x, y).getRgb()[:3]
+        v = sum(rgb) / 3
+        if max(rgb) - min(rgb) > 24:
+            continue
+        a = 255 if v < 30 else max(0, min(255, int(255 * (1 - v / ground))))
+        im.setPixelColor(x, y, QColor(0, 0, 0, a))
+        if v < 60:          # 字の黒い縁。この先へは進まない
+            continue
+        for q in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+            if 0 <= q[0] < w and 0 <= q[1] < h and q not in seen:
+                seen.add(q)
+                todo.append(q)
+    return _trim(im)
+
+
+def _trim(im):
+    """見えている所だけにする。"""
+    import numpy as np
+    im = im.convertToFormat(QImage.Format_ARGB32)
+    a = np.frombuffer(im.constBits(), np.uint8).reshape(im.height(), im.bytesPerLine())
+    ys, xs = np.nonzero(a[:, 3:im.width() * 4:4] > 50)
+    if not len(ys):
+        return im
+    return im.copy(int(xs.min()), int(ys.min()), int(xs.max() - xs.min()) + 1,
+                   int(ys.max() - ys.min()) + 1)
+
+
+def nameplate_pixmap(cfg):
+    """自分の名札(2倍の大きさ)。素材が無ければ None。"""
+    try:
+        from neotja import game_screen as gs
+        from neotja.player.difficulty import kantei_family
+        sheet = gs.nameplate_sheet()
+        if sheet is None or sheet.isNull():
+            return None
+        r = gs.NameplateRenderer()
+        r.sheet, r.data, r.family = sheet, gs.nameplate_data_from(cfg), kantei_family()
+        im = QImage(1400, 1000, QImage.Format_ARGB32_Premultiplied)
+        im.fill(Qt.transparent)
+        p = QPainter(im)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        p.scale(2, 2)
+        r.draw(p)
+        p.end()
+        return QPixmap.fromImage(_trim(im))
+    except Exception:  # noqa: BLE001 — 名札が無いだけで成績は出す
+        return None
+
+
+def timing(offsets):
+    """叩いたずれ(ms) → {"bins": 5ms ごとの数, fast, late, mean}。無ければ None。"""
+    v = [float(o) for o in offsets or () if abs(float(o)) <= OK_MS]
+    if not v:
+        return None
+    n = int(OK_MS / BIN_MS)
+    bins = [0] * (n * 2)
+    for o in v:
+        bins[max(0, min(n * 2 - 1, int(math.floor(o / BIN_MS)) + n))] += 1
+    return {"bins": bins, "fast": sum(1 for o in v if o < 0),
+            "late": sum(1 for o in v if o > 0), "mean": sum(v) / len(v)}
 
 
 def _fmt(n):
     return "{:,}".format(int(n or 0))
 
 
-class ResultButton(_GlassButton):
-    """カードの真下の2つ。文字だけの平らな板(主ボタンは Play と同じ薄いシアンの塗り、
-    フォーカスは 2px の縁)。"""
+def _ordinal(n):
+    if n % 100 not in (11, 12, 13):
+        return "%d%s" % (n, {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th"))
+    return "%dth" % n
 
-    def __init__(self, text, primary=False, parent=None):
-        super().__init__(parent)
-        self.setText(text)
-        self.primary = bool(primary)
 
-    def lit(self):
-        return self.isEnabled() and (self._hover or self.hasFocus())
-
-    def paintEvent(self, ev):
-        s = self.scale
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        r = paint_glass(p, self.inner(), BTN_RADIUS * s, s, lit=self._hover or self.hasFocus(),
-                        down=self.isDown(), focus=self.hasFocus(),
-                        primary=self.primary, base_alpha=235,
-                        edge=QColor(227, 227, 227, 150))
-        f = thin_font(27 * s, QFont.Bold if self.primary else QFont.DemiBold)
-        f.setLetterSpacing(QFont.AbsoluteSpacing, 4 * s)
+def _kantei(p, x, cy, text, px, edge=0.0, color="#ffffff", align=0):
+    """勘亭流を1行。align は 0 = 左、0.5 = 真ん中、1 = 右。"""
+    f = title_font(px)
+    fm = QFontMetricsF(f)
+    x -= fm.horizontalAdvance(text) * align
+    base = cy + (fm.ascent() - fm.descent()) / 2
+    if edge:
+        draw_outlined(p, text, f, x, base, edge, fill=color, outline="#000000")
+    else:
         p.setFont(f)
-        p.setPen(QColor(255, 255, 255))
-        p.drawText(r, Qt.AlignCenter, self.text())
-        p.end()
+        p.setPen(QColor(color))
+        p.drawText(QPointF(x, base), text)
 
 
 class ResultsPage(QWidget):
@@ -228,30 +251,37 @@ class ResultsPage(QWidget):
     #: 操作音("don" 決定 / "ka" 選ぶ)。
     sound_requested = Signal(str)
 
+    #: 左の板・右の2枚(1920x1080 のとき)。
+    PANEL = QRectF(50, 190, 960, 760)
+    CHART = QRectF(1050, 190, 820, 486)
+    TABLE = QRectF(1050, 692, 820, 359)
+    BTN_Y, BTN_H, BTN_GAP = 975, 76, 16
+    #: 動くもの(虹のゲージと魂の炎)を描き直す間隔。
+    ANIM_MS = 50
+
     def __init__(self, config_data, parent=None):
         super().__init__(parent)
         self.setObjectName("resultsPage")
         self.cfg = config_data
-        self.path = ""
-        self.title = ""
-        self.subtitle = ""
-        self.course = "Oni"
-        self.level = None
+        self.path = self.title = self.subtitle = ""
+        self.course, self.level = "Oni", None
         self.values = {}
-        self.crown = None
-        self.gauge_pm = None
-        self.judges = {}
-        self._jacket = None
-        self._bg = None
-        self._video_bg = None
-        self._bg_scaled = None
+        self.crown = self.rank = self.timing = self.best = self.mine = None
+        self.table, self.icons = [], []
+        self._plate = None
+        self._bg = self._video_bg = self._bg_scaled = None
+        self._still, self._still_key = None, None
+        self._frame = 0
         #: 王冠の素材の場所(試験で差し替える)。None なら skin キャッシュ。
         self.crown_sheet = None
         self._reveal_timer = QTimer(self)
         self._reveal_timer.timeout.connect(self._reveal_next)
+        self._anim = QTimer(self)
+        self._anim.setInterval(self.ANIM_MS)
+        self._anim.timeout.connect(self._animate)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.btn_retry = ResultButton("もう一度プレイする", primary=True, parent=self)
-        self.btn_back = ResultButton("選曲画面に戻る", parent=self)
+        self.btn_retry = FlatButton("もう一度", parent=self)
+        self.btn_back = FlatButton("選曲へ", parent=self)
         self.btn_retry.clicked.connect(lambda: self.sound_requested.emit("don"))
         self.btn_retry.clicked.connect(self.retry_requested)
         self.btn_back.clicked.connect(lambda: self.sound_requested.emit("back"))
@@ -260,43 +290,39 @@ class ResultsPage(QWidget):
             b.installEventFilter(self)
 
     # ------------------------------------------------------------------
-    #: オートの結果か(「オート演奏」の札)。自分で叩いたら PlayerHost が False に。
-    auto = True
-
-    def set_result(self, path, course, level, values, gauge=None, judges=None):
-        """結果を流し込む。values は game_screen.result_values() の形。
-        gauge は魂ゲージの絵(game_screen.gauge_strip)、judges は 良/可/不可 の
-        絵 {"good","ok","bad"}。どちらも無ければ自前で描く。"""
+    def set_result(self, path, course, level, values, table=(), best=None, mine=None, icons=()):
+        """結果を流し込む。values は game_screen.result_values() の形。table は
+        score_store.table の3行、mine は今回の順位(オートなら None)、best は
+        今回より前の自己ベスト、icons は演奏オプションの印の名前。"""
+        from neotja.score import rank_of
         info = song_lists.song_info(path)
         self.path = path
         self.title = info.get("title", "")
         self.subtitle = info.get("subtitle", "")
-        self.course = course
-        self.level = level
+        self.course, self.level = course, level
         self.values = dict(values or {})
         self.crown = crown_kind(self.values)
+        self.rank = rank_of(int(self.values.get("score") or 0),
+                            int(self.values.get("full_score") or 0))
+        self.timing = timing(self.values.get("offsets"))
+        self.table, self.best, self.mine, self.icons = list(table), best, mine, list(icons)
         self._reveal_timer.stop()
         self._step = len(self.REVEAL) + 1
-        if gauge is None or gauge.isNull():
-            # 再生画面から絵が来なかった: 同じ素材・同じ描き方で作る。
-            gauge = skin_gauge_strip(self.values.get("gauge_ratio"))
-        self.gauge_pm = gauge if (gauge is not None and not gauge.isNull()) else None
-        self.judges = {k: v for k, v in (judges or {}).items()
-                       if v is not None and not v.isNull()}
+        self._plate = nameplate_pixmap(self.cfg)
 
-        def load(kind):
-            from neotja.player.demo_video import is_video_path
-            pth = song_lists.existing_art(self.cfg, path, kind)
-            if not pth or is_video_path(pth):
-                return None          # 動画は DemoVideo が1コマずつ渡す
-            pm = QPixmap(pth)
-            return None if pm.isNull() else pm
-        self._jacket = load("jacket")
-        self._bg = load("background")
-        self._video_bg = None
-        self._bg_scaled = None
+        from neotja.player.demo_video import is_video_path
+        art = song_lists.existing_art(self.cfg, path, "background")
+        # 動画は DemoVideo が1コマずつ渡す。
+        pm = QPixmap(art) if art and not is_video_path(art) else QPixmap()
+        self._bg = None if pm.isNull() else pm
+        self._video_bg = self._bg_scaled = self._still = None
         self.btn_retry.setFocus(Qt.OtherFocusReason)
         self.update()
+
+    def new_best(self):
+        """自己ベストを超えたか(初めての曲も)。"""
+        return self.mine == 1 and (self.best is None
+                                   or int(self.values.get("score") or 0) > self.best)
 
     # ------------------------------------------------------------------
     # 数字を1つずつ出す(出るたびに "pom"、最後に王冠と、その王冠の音)
@@ -404,33 +430,39 @@ class ResultsPage(QWidget):
         return False         # Tab は _key で2つのあいだを行き来する
 
     # ------------------------------------------------------------------
-    def _s(self):
-        return max(0.5, min(self.width() / BASE_W, self.height() / BASE_H))
+    def _place(self):
+        """(倍率, 左のずれ, 上のずれ)。16:9 でない窓では真ん中に置く。"""
+        s = max(0.3, min(self.width() / 1920.0, self.height() / 1080.0))
+        return s, (self.width() - 1920 * s) / 2, max(0.0, (self.height() - 1080 * s) / 2)
 
-    def jacket_rect(self):
-        s = self._s()
-        return QRectF(62 * s, 48 * s, 190 * s, 190 * s)
+    def _map(self, r):
+        s, ox, oy = self._place()
+        return QRectF(ox + r.left() * s, oy + r.top() * s, r.width() * s, r.height() * s)
 
     def panel_rect(self):
-        s = self._s()
-        return QRectF(48 * s, 276 * s, 720 * s, 494 * s)
-
-    #: カードの下のボタン(倍率 1 のとき): 高さ・カードとの間・2つの間。
-    BTN_H, BTN_TOP_GAP, BTN_GAP = 72, 18, 16
+        return self._map(self.PANEL)
 
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
-        self._bg_scaled = None
-        s = self._s()
-        # カードの真下に横並び。2つ合わせてカードと同じ幅(目と手の移動を短く)。
-        pr = self.panel_rect()
-        bh, gap = self.BTN_H * s, self.BTN_GAP * s
-        bw = (pr.width() - gap) / 2
-        y = pr.bottom() + self.BTN_TOP_GAP * s
-        g = GLOW * s
-        for b, x in ((self.btn_retry, pr.left()), (self.btn_back, pr.left() + bw + gap)):
-            b.scale = s
-            b.setGeometry(int(x - g), int(y - g), int(bw + 2 * g), int(bh + 2 * g))
+        self._bg_scaled = self._still = None
+        w = (self.PANEL.width() - self.BTN_GAP) / 2
+        for i, b in enumerate((self.btn_retry, self.btn_back)):
+            b.scale = self._place()[0]
+            b.setGeometry(self._map(QRectF(self.PANEL.left() + i * (w + self.BTN_GAP),
+                                           self.BTN_Y, w, self.BTN_H)).toRect())
+
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        self._anim.start()
+
+    def hideEvent(self, ev):
+        super().hideEvent(ev)
+        self._anim.stop()
+
+    def _animate(self):
+        if float(self.values.get("gauge_ratio") or 0.0) >= 1.0:
+            self._frame += 1
+            self.update(self._map(self.GAUGE_AREA).toAlignedRect())
 
     def _bg_pixmap(self):
         source = self._video_bg if self._video_bg is not None else self._bg
@@ -445,232 +477,229 @@ class ResultsPage(QWidget):
         return self._bg_scaled
 
     def paintEvent(self, ev):
-        s = self._s()
-        w, h = self.width(), self.height()
+        s, ox, oy = self._place()
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         bg = self._bg_pixmap() if self.cfg.get("player_show_bg", True) else None
+        p.fillRect(self.rect(), NAVY)
         if bg is not None:
             p.drawPixmap(0, 0, bg)
-        else:
-            p.fillRect(self.rect(), NAVY)       # 選曲と同じ黒
-        # 左側は文字が読めるよう少し暗く(難易度選択の上の暗がりと同じ考え方)。
-        if bg is not None:
-            side = QLinearGradient(0, 0, w * 0.6, 0)
-            side.setColorAt(0, QColor(0, 0, 0, 120))
-            side.setColorAt(1, QColor(0, 0, 0, 0))
-            p.fillRect(QRectF(0, 0, w * 0.6, h), QBrush(side))
-        self._paint_header(p, s)
-        self._paint_panel(p, s)
+            p.fillRect(self.rect(), QColor(18, 18, 19, 140))
+        p.drawPixmap(0, 0, self._still_pixmap(bg is not None))
+        p.translate(ox, oy)
+        p.scale(s, s)
+        self._paint_gauge(p)
         p.end()
 
-    def _paint_header(self, p, s):
-        jr = self.jacket_rect()
-        # 「ジャケット」OFF は再生画面の下のジャケットだけ(利用者の指定 2026-11-20)。
-        if self._jacket is not None:
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(0, 0, 0, 90))
-            p.drawRect(jr.translated(0, 6 * s))
-            p.drawPixmap(jr, self._jacket, QRectF(self._jacket.rect()))
-        else:
-            p.setPen(QPen(QColor(255, 255, 255, 150), 1.6 * s))
-            p.setBrush(QColor(28, 28, 28, 150))
-            p.drawRect(jr)
-            p.setFont(thin_font(30 * s, QFont.DemiBold))
-            p.setPen(QColor(239, 239, 239))
-            p.drawText(jr, Qt.AlignCenter, "No\nImage")
-        x = jr.right() + 36 * s
-        avail = self.width() - x - 60 * s
-        size = 64 * s
-        f = title_font(size)
-        while QFontMetricsF(f).horizontalAdvance(self.title) > avail and size > 30 * s:
-            size -= 2 * s
-            f = title_font(size)
-        text = QFontMetricsF(f).elidedText(self.title, Qt.ElideRight, avail)
-        base = jr.top() + 100 * s
-        draw_outlined(p, text, f, x, base, 9 * s)
-        if self.subtitle:
-            sf = title_font(30 * s)
-            sub = QFontMetricsF(sf).elidedText(self.subtitle, Qt.ElideRight, avail)
-            draw_outlined(p, sub, sf, x, base + 52 * s, 6 * s)
+    def _still_pixmap(self, over):
+        """動かない所をまとめて描いた絵(背景の動画の1コマごとに描き直さない)。"""
+        dpr = self.devicePixelRatioF()
+        key = (self.width(), self.height(), dpr, over, self._step)
+        if self._still is not None and self._still_key == key:
+            return self._still
+        s, ox, oy = self._place()
+        pm = QPixmap(max(1, int(self.width() * dpr)), max(1, int(self.height() * dpr)))
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        p.fillRect(QRectF(0, 0, self.width(), oy + 130 * s), QColor(28, 28, 29, 225 if over else 255))
+        p.fillRect(QRectF(0, oy + 130 * s, self.width(), 3 * s), QColor(120, 120, 121))
+        p.translate(ox, oy)
+        p.scale(s, s)
+        self._paint_head(p)
+        self._paint_panel(p)
+        self._paint_chart(p)
+        self._paint_table(p)
+        p.end()
+        self._still, self._still_key = pm, key
+        return pm
 
-    def _paint_panel(self, p, s):
-        r = self.panel_rect()
-        rad = BTN_RADIUS * s
-        shape = QPainterPath()
-        shape.addRoundedRect(r, rad, rad)
-        p.save()
-        p.setClipPath(shape)
-        p.fillRect(r, PANEL_MID)
-        p.fillRect(QRectF(r.left(), r.top(), r.width(), 118 * s), PANEL_TOP)
-        p.fillRect(QRectF(r.left(), r.top() + 330 * s, r.width(), r.height()), PANEL_LOW)
-        p.restore()
-        p.setPen(QPen(PANEL_EDGE, 1.2 * s))
-        p.setBrush(Qt.NoBrush)
-        p.drawRoundedRect(r, rad, rad)
-        pad = 40 * s
-        x0, x1 = r.left() + pad, r.right() - pad
-        v = self.values
+    def _paint_head(self, p):
+        """曲名と副題。どちらも省略しない(縮め、足りなければ折る)。"""
+        for text, px, edge, high, cy in (
+                (self.title, 60, .15, 82, 48 if self.subtitle else 65),
+                (self.subtitle, 28, .24, 40, 103)):
+            if not text:
+                continue
+            size, lines = look.fit_text(text, title_font, px, 1800, high)
+            top = cy - (len(lines) - 1) * size * look.LINE / 2
+            for i, v in enumerate(lines):
+                _kantei(p, 960, top + i * size * look.LINE, v, size, size * edge, align=.5)
 
-        # 1行目: マーク・難易度名・★・オート演奏
-        cy = r.top() + 62 * s
-        mark_d = 70 * s
-        mr = QRectF(x0, cy - mark_d / 2, mark_d, mark_d)
-        pm = course_mark(self.course)
-        if pm is not None:
-            if pm.width() == pm.height():
-                p.drawPixmap(mr.adjusted(-6 * s, -6 * s, 6 * s, 6 * s), pm, QRectF(pm.rect()))
-            else:
-                p.drawPixmap(mr, pm, QRectF(pm.rect()))
+    def _paint_panel(self, p):
+        r, v = self.PANEL, self.values
+        x, y = r.left(), r.top()
+        p.fillRect(r, QColor(44, 44, 45))
+        p.fillRect(QRectF(x, y, r.width(), 176), QColor(82, 82, 83))
+        mark = course_mark(self.course)
+        mr = QRectF(x + 18, y + 10, 72, 72)
+        if mark is not None:
+            p.drawPixmap(mr, mark, QRectF(mark.rect()))
         else:
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(FALLBACK_MARK.get(self.course, "#e6248c")))
             p.drawEllipse(mr)
-        x = mr.right() + 22 * s
-        nf = title_font(36 * s)
         name = SLOT_NAMES.get(self.course, self.course)
-        fm = QFontMetricsF(nf)
-        draw_outlined(p, name, nf, x, cy + (fm.ascent() - fm.descent()) / 2, 5 * s)
-        x += fm.horizontalAdvance(name) + 22 * s
-        star = "★%d" % self.level if self.level is not None else "★—"
-        sfnt = thin_font(34 * s, QFont.Bold)
-        p.setFont(sfnt)
-        p.setPen(QColor(255, 255, 255))
-        sw = QFontMetricsF(sfnt).horizontalAdvance(star)
-        p.drawText(QRectF(x, cy - 28 * s, sw + 4, 56 * s), Qt.AlignLeft | Qt.AlignVCenter, star)
-        x += sw + 24 * s
-        # 「オート演奏」は難易度選択と同じ細枠の札。
-        bfnt = thin_font(16 * s, QFont.Bold)
-        badge = "オート演奏"
-        if not self.auto:          # 自分で叩いた結果には札を出さない
-            badge = ""
-        bw = QFontMetricsF(bfnt).horizontalAdvance(badge) + 26 * s
-        br = QRectF(x, cy - 16 * s, bw, 32 * s)
-        if badge:
-            edge = QColor(SMALL_TEXT)
-            edge.setAlpha(130)
-            p.setPen(QPen(edge, 1.0))
-            p.setBrush(QColor(31, 31, 31, 200))
-            p.drawRoundedRect(br, 3 * s, 3 * s)
-            p.setFont(bfnt)
-            p.setPen(SMALL_TEXT)
-            p.drawText(br, Qt.AlignCenter, badge)
+        _kantei(p, x + 104, y + 46, name, 42, 7)
+        tx = x + 104 + QFontMetricsF(title_font(42)).horizontalAdvance(name) + 32
+        if self.level is not None:
+            star = "★%d" % self.level
+            _kantei(p, tx, y + 46, star, 42, 7)
+            tx += QFontMetricsF(title_font(42)).horizontalAdvance(star) + 32
+        ix = tx             # 演奏オプション
+        for n in self.icons:
+            pm = option_icon(n)
+            if pm is not None:
+                p.drawPixmap(QRectF(ix, y + 18, 52, 52), pm, QRectF(pm.rect()))
+            ix += 58
 
-        # 2行目: 魂ゲージ
-        gy = cy + 58 * s
-        self._paint_gauge(p, QRectF(x0, gy, x1 - x0, 50 * s), s)
+        # スコア(自己ベストを超えたら上に帯)
+        sx, sw, sy = x + 24, 440, y + 204
+        done = not self.revealing()
+        p.fillRect(QRectF(sx, sy, sw, 170), QColor(24, 24, 25))
+        best = done and self.new_best()
+        if best:
+            p.fillRect(QRectF(sx, sy, sw, 44), look.SELECT)
+            _kantei(p, sx + 16, sy + 22, "ベストスコア更新！", 26, color="#121213")
+            if self.best is not None:
+                _kantei(p, sx + sw - 14, sy + 22, "+" + _fmt(int(v.get("score") or 0) - self.best),
+                        26, color="#121213", align=1)
+        _kantei(p, sx + sw / 2, sy + (107 if best else 85), self._num("score"), 74, 16, align=.5)
 
-        # 3行目: スコアと王冠
-        sy = gy + 80 * s
-        p.setFont(thin_font(20 * s, QFont.Bold))
-        p.setPen(SMALL_TEXT)
-        p.drawText(QRectF(x0, sy, 200 * s, 26 * s), Qt.AlignLeft | Qt.AlignVCenter, "スコア")
-        score_txt = self._num("score")
-        # 区切り線の位置は、出す前から出したあとの幅で決めておく。
-        score_w = QFontMetricsF(title_font(64 * s)).horizontalAdvance(_fmt(v.get("score")))
-        draw_kantei(p, score_txt, 64 * s, QRectF(x0, sy + 22 * s, 400 * s, 84 * s),
-                              Qt.AlignLeft, s)
-        div_x = max(x0 + 360 * s, x0 + score_w + 34 * s)
-        p.setPen(QPen(HAIRLINE, 1.0))
-        p.drawLine(QPointF(div_x, sy + 26 * s), QPointF(div_x, sy + 100 * s))
-        crown_shown = not self.revealing()
-        if crown_shown and not self.crown and self.values and not self.values.get("cleared"):
-            # クリアできなかった: 王冠の場所に灰色の枠と「失敗」(クリアの札と同じ書き方)。
-            cr = QRectF(div_x + 26 * s, sy + 18 * s, 101 * s * 0.9, 92 * s * 0.9)
-            draw_crown_outline(p, cr, s)
-            draw_kantei(p, FAILED_LABEL, 30 * s,
-                        QRectF(cr.right() + 14 * s, cr.top(), x1 - cr.right(), cr.height()),
-                        Qt.AlignLeft, s, fill=SMALL_TEXT.name())
-        if crown_shown and self.crown:
-            cr = QRectF(div_x + 26 * s, sy + 18 * s, 101 * s * 0.9, 92 * s * 0.9)
-            cpm = self.crown_pixmap()
-            if cpm is not None:
-                p.drawPixmap(cr, cpm, QRectF(cpm.rect()))
-            else:
+        # ランクと王冠
+        if done:
+            sheet = _skin_pm("ScoreRank.png")
+            if self.rank is not None and sheet is not None:
+                p.drawPixmap(QRectF(sx + 20, sy + 196, 190, 163), sheet,
+                             QRectF(0, self.rank * 120, 140, 120))
+            cr = QRectF(sx + 236, sy + 201, 178, 162)
+            pm = self.crown_pixmap()
+            if pm is not None:
+                p.drawPixmap(cr, pm, QRectF(pm.rect()))
+            elif self.crown:
                 draw_crown_fallback(p, cr, self.crown)
-            col = "#ffe28c" if self.crown != "silver" else "#e7e7e7"
-            draw_kantei(p, CROWN_LABELS[self.crown], 30 * s,
-                        QRectF(cr.right() + 14 * s, cr.top(), x1 - cr.right(), cr.height()),
-                        Qt.AlignLeft, s, fill=col)
+            elif v:
+                draw_crown_outline(p, cr, 1.6)
 
-        # 4・5行目: 良 / 可 / 不可、連打数 / 最大コンボ数
-        ry = sy + 130 * s
-        row_h = 66 * s
-        line = QPen(HAIRLINE, 1.0)
+        # 良・可・不可・連打数・最大コンボ数
+        nx, nw, high = x + 490, r.width() - 490 - 24, 74
+        for i, (key, _text, _c) in enumerate(LABELS):
+            ny = sy + i * high
+            p.fillRect(QRectF(nx, ny, nw, high), QColor(62, 62, 63) if i % 2 == 0
+                       else QColor(50, 50, 51))
+            self._paint_label(p, i, nx + 16, ny + high / 2, 1.62, 0)
+            _kantei(p, nx + nw - 22, ny + high / 2, self._num(key), 46, 12, align=1)
+        if self._plate is not None:
+            k = min(.95, 440 / self._plate.width(), 150 / self._plate.height())
+            h = self._plate.height() * k
+            p.drawPixmap(QRectF(sx, r.bottom() - 22 - h, self._plate.width() * k, h), self._plate,
+                         QRectF(self._plate.rect()))
+
+    def _paint_label(self, p, i, x, cy, k, align):
+        pm = _label_pm(i)
+        if pm is None:
+            _kantei(p, x, cy, LABELS[i][1], 25 * k if k > 1 else 24, 5 * k, LABELS[i][2], align)
+            return
+        w, h = pm.width() * k, pm.height() * k
+        p.drawPixmap(QRectF(x - w * align, cy - h / 2, w, h), pm, QRectF(pm.rect()))
+
+    def _paint_chart(self, p):
+        """叩いたずれ。左が早い・右が遅い、明るい帯が良の幅。"""
+        r = self.CHART
+        p.fillRect(r, QColor(36, 36, 37, 238))
+        mid, u, top, base = r.center().x(), 5.0, r.top() + 34, r.top() + 366
+        edge = GOOD_MS * u
+        p.fillRect(QRectF(mid - edge, top, edge * 2, base - top), QColor(56, 56, 57))
+        t = self.timing if not self.revealing() else None
+        if t is not None:
+            most, n = max(t["bins"]), len(t["bins"]) // 2
+            for i, v in enumerate(t["bins"]):
+                ms = (i - n) * BIN_MS
+                col = QColor(FAST if ms < 0 else LATE)
+                if not -GOOD_MS <= ms < GOOD_MS:
+                    col = col.darker(200)
+                h = 310.0 * v / most if v else 0.0
+                p.fillRect(QRectF(mid + ms * u + 2, base - max(h, 3.0), BIN_MS * u - 4,
+                                  max(h, 3.0)), col)
+        p.setPen(QPen(QColor(235, 235, 236), 2))
+        p.drawLine(QPointF(mid, top), QPointF(mid, base))
+        p.setPen(QPen(QColor(150, 150, 151), 2, Qt.DashLine))
+        for d in (-edge, edge):
+            p.drawLine(QPointF(mid + d, top), QPointF(mid + d, base))
+        look.text_at(p, r.left() + 30, r.top() + 36, "Analysis", 30, QColor(235, 235, 236))
+        for x, right, name, key, col in ((r.left() + 30, False, "FAST", "fast", FAST),
+                                         (r.right() - 30, True, "LATE", "late", LATE)):
+            look.text_at(p, x, base + 38, name, 28, col, right=right)
+            if t is not None:
+                look.text_at(p, x, base + 82, str(t[key]), 42, col, right=right)
+        look.text_mid(p, mid, base + 38, "Average", 28, QColor(190, 190, 191))
+        if t is not None:
+            look.text_mid(p, mid, base + 82, "%+.1fms" % t["mean"], 42, QColor(235, 235, 236))
+
+    def _paint_table(self, p):
+        r = self.TABLE
+        x, head = r.left(), 64
+        p.fillRect(r, QColor(36, 36, 37, 238))
+        look.text_at(p, x + 30, r.top() + head / 2 + 2, "Ranking", 30, QColor(235, 235, 236))
+        cols = (x + 440, x + 548, x + 650, x + 762)
+        for i, cx in enumerate(cols):
+            self._paint_label(p, i, cx, r.top() + head / 2 + 2, 1.0, .5)
+        high = (r.height() - head) / 3
         for i in range(3):
-            p.setPen(line)
-            p.drawLine(QPointF(x0, ry + i * row_h), QPointF(x1, ry + i * row_h))
-        third = (x1 - x0) / 3.0
-        cells = (("good", "良"), ("ok", "可"), ("bad", "不可"))
-        for i, (key, text) in enumerate(cells):
-            cx = x0 + i * third
-            cell = QRectF(cx + 16 * s, ry, third - 32 * s, row_h)
-            self._paint_judge_label(p, key, text, QRectF(cell.left(), ry, 80 * s, row_h), s)
-            draw_kantei(p, self._num(key), 36 * s, cell, Qt.AlignRight, s)
-            if i:
-                p.setPen(line)
-                p.drawLine(QPointF(cx, ry + 14 * s), QPointF(cx, ry + row_h - 14 * s))
-        ry2 = ry + row_h
-        half = (x1 - x0) / 2.0
-        lf2 = thin_font(24 * s, QFont.DemiBold)
-        for i, (text, key) in enumerate((("連打数", "rolls"),
-                                         ("最大コンボ数", "max_combo"))):
-            cx = x0 + i * half
-            cell = QRectF(cx + 16 * s, ry2, half - 32 * s, row_h)
-            p.setFont(lf2)
-            p.setPen(SMALL_TEXT)
-            p.drawText(cell, Qt.AlignLeft | Qt.AlignVCenter, text)
-            draw_kantei(p, self._num(key), 36 * s, cell, Qt.AlignRight, s)
-            if i:
-                p.setPen(line)
-                p.drawLine(QPointF(cx, ry2 + 14 * s), QPointF(cx, ry2 + row_h - 14 * s))
+            y = r.top() + head + i * high
+            row = self.table[i] if i < len(self.table) and not self.revealing() else None
+            me = row is not None and row[2]
+            p.fillRect(QRectF(x, y, r.width(), high - 4 if i < 2 else high),
+                       look.SELECT if me else QColor(50, 50, 51))
+            if row is None:
+                continue
+            cy, ink = y + high / 2, look.TEXT_ON if me else QColor(230, 230, 231)
+            look.text_at(p, x + 30, cy, _ordinal(row[0]), 34, ink)
+            p.fillRect(QRectF(x + 116, y + 20, 2, high - 44),
+                       QColor(150, 150, 151) if me else QColor(100, 100, 101))
+            _kantei(p, x + 140, cy, _fmt(row[1]["score"]), 46, color=ink.name())
+            for (key, _t, _c), cx in zip(LABELS, cols):
+                look.text_mid(p, cx, cy, str(row[1].get(key, 0)), 36, ink, width=100)
 
-    def _paint_judge_label(self, p, key, text, rect, s):
-        pm = self.judges.get(key)
-        if pm is not None:
-            hh = 40 * s
-            ww = pm.width() * hh / max(1, pm.height())
-            p.drawPixmap(QRectF(rect.left(), rect.center().y() - hh / 2, ww, hh), pm,
-                         QRectF(pm.rect()))
-            return
-        col = {"good": QColor(255, 196, 64), "ok": QColor(240, 240, 240),
-               "bad": QColor(120, 170, 255)}[key]
-        f = title_font(30 * s)
-        fm = QFontMetricsF(f)
-        draw_outlined(p, text, f, rect.left(),
-                      rect.center().y() + (fm.ascent() - fm.descent()) / 2,
-                      5 * s, fill=col.name())
+    # 魂ゲージ。素材の原点は虹のコマ(487x31)に合わせてある。
+    GAUGE_K = (960 - 150) / 487.0
+    GAUGE_AREA = QRectF(60, 190, 950, 180)
 
-    def _paint_gauge(self, p, rect, s):
+    def _paint_gauge(self, p):
+        k = self.GAUGE_K
+        gx, gy, bd = self.PANEL.left() + 28, self.PANEL.top() + 98, 8
         ratio = max(0.0, min(1.0, float(self.values.get("gauge_ratio") or 0.0)))
-        pm = self.gauge_pm
-        if pm is not None:
-            hh = rect.height()
-            ww = pm.width() * hh / max(1, pm.height())
-            if ww > rect.width():
-                ww = rect.width()
-                hh = pm.height() * ww / max(1, pm.width())
-            p.drawPixmap(QRectF(rect.left(), rect.center().y() - hh / 2, ww, hh), pm,
-                         QRectF(pm.rect()))
-            return
-        # 素材が無いとき: 平らな帯。クリア圏(80%)から先を明るく。
-        bar = QRectF(rect.left(), rect.center().y() - 13 * s, rect.width(), 26 * s)
-        path = QPainterPath()
-        path.addRoundedRect(bar, 13 * s, 13 * s)
-        p.save()
-        p.setClipPath(path)
-        p.fillRect(bar, QColor(41, 41, 41, 230))
-        fill = QRectF(bar.left(), bar.top(), bar.width() * ratio, bar.height())
-        g = QLinearGradient(bar.topLeft(), bar.topRight())
-        g.setColorAt(0, QColor("#ff6a5a"))
-        g.setColorAt(0.79, QColor("#ffb43c"))
-        g.setColorAt(0.8, QColor("#ffe24a"))
-        g.setColorAt(1, QColor("#fff27a"))
-        p.fillRect(fill, QBrush(g))
-        p.restore()
-        p.setPen(QPen(QColor(255, 255, 255, 160), 1.4 * s))
-        cx = bar.left() + bar.width() * 0.8
-        p.drawLine(QPointF(cx, bar.top() - 4 * s), QPointF(cx, bar.bottom() + 4 * s))
-        p.setBrush(Qt.NoBrush)
-        p.drawPath(path)
+        cleared = bool(self.values.get("cleared"))
+        cut, low, w, h = 381 * k, 13 * k, 487 * k, 31 * k
+        edge = QPainterPath()
+        edge.setFillRule(Qt.WindingFill)
+        edge.addRoundedRect(QRectF(gx - bd, gy + low - bd, w + bd * 2 + 60, h - low + bd * 2), 8, 8)
+        edge.addRoundedRect(QRectF(gx + cut - bd, gy - bd, w - cut + bd * 2 + 60, h + bd * 2),
+                            10, 10)
+        p.fillPath(edge.simplified(), QColor(0, 0, 0))
+        full = ratio >= 1.0
+        rainbow = _skin_pm("Result_Rainbow/%d.png" % (self._frame % 41)) if full else None
+        base, bar = _skin_pm("Result_Gauge_Base.png"), _skin_pm("Result_Gauge.png")
+        filled = math.floor(ratio * 50 + 1e-6) / 50 * 487
+        if rainbow is not None:
+            p.drawPixmap(QRectF(gx, gy, w, h), rainbow, QRectF(rainbow.rect()))
+        elif base is not None and bar is not None:
+            p.drawPixmap(QRectF(gx, gy, w, h), base, QRectF(1, 3, 487, 31))
+            p.drawPixmap(QRectF(gx, gy, filled * k, h), bar, QRectF(2, 4, filled, 31))
+            p.drawPixmap(QRectF(gx + 384 * k, gy + 1.5 * k, 33 * k, 16 * k), bar,
+                         QRectF(2 if cleared else 45, 39, 33, 16))
+        else:
+            p.fillRect(QRectF(gx, gy + low, filled * k, h - low), QColor("#ff5a3c"))
+            if filled * k > cut:
+                p.fillRect(QRectF(gx + cut, gy, filled * k - cut, h), QColor("#ffe24a"))
+        sx, sy = gx + w + 46, gy + h / 2 + 2
+        fire, soul = _skin_pm("Result_Soul_Fire.png"), _skin_pm("Result_Soul_Text.png")
+        if full and fire is not None:
+            p.drawPixmap(QRectF(sx - 111, sy - 97.5, 225, 196.5), fire,
+                         QRectF(self._frame % 8 * 150, 0, 150, 131))
+        if soul is not None:
+            p.drawPixmap(QRectF(sx - 36, sy - 36, 72, 72), soul,
+                         QRectF(37 if cleared else 0, 0, 37, 37))
+        else:
+            _kantei(p, sx, sy, "魂", 52, 8, "#ffffff" if cleared else "#8c8c8c", .5)

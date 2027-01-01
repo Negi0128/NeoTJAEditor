@@ -925,6 +925,18 @@ SKIN_MAP = {
     # (上から 銀=クリア / 金=フルコンボ / 虹=全良。neotja/player/results.py)。
     "Result_Crown.png":
         {"kind": KIND_COPY, "source": "TNDE-R/Graphics/6_Result/Crown.png", "rect": None, "exact": True, "note": None},
+    # --- 結果画面のゲージ・魂・見出しの字(Player)。
+    "Result_Gauge.png":
+        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/6_Result/Gauge.png", "rect": None, "exact": False, "note": None},
+    "Result_Gauge_Base.png":
+        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/6_Result/Gauge_Base.png", "rect": None, "exact": False, "note": None},
+    "Result_Soul_Fire.png":
+        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/6_Result/Result_Soul_Fire.png", "rect": None, "exact": False, "note": None},
+    "Result_Soul_Text.png":
+        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/6_Result/Soul_Text.png", "rect": None, "exact": False, "note": None},
+    "Result_Labels.png":
+        {"kind": KIND_CROP, "source": "TNDE-R/Graphics/6_Result/Panel_1P/5.png", "rect": (349, 193, 150, 200), "exact": False,
+        "note": "良・可・不可・連打数・最大コンボ数が縦に5つ(41.5px おき)。地の灰色は読む側で抜く"},
     # 後ろの大きな角丸パネル。12色あるのはジャンル別だが、Player は
     # ジャンルを持たないので実機の見た目に合う teal(10番)を1枚だけ使う。
     "Select_Panel.png":
@@ -1196,6 +1208,12 @@ SKIN_MAP["ScoreRank.png"] = {
     "rect": None, "exact": True,
     "note": "スコアランク。140x120 が縦に7つ(粋 粋 粋 雅 雅 雅 極)。",
 }
+
+#: 結果画面の、満タンのときの虹のゲージ(41コマ)。
+for _i in range(41):
+    SKIN_MAP["Result_Rainbow/%d.png" % _i] = {
+        "kind": KIND_COPY, "source": "TNDE-R/Graphics/6_Result/Rainbow/%d.png" % _i,
+        "rect": None, "exact": False, "note": None}
 
 
 #: 種別ごとの件数(生成時点の実測値)。合計は skin/ の全ファイル数と一致する。

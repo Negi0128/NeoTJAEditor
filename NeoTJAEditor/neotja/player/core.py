@@ -716,6 +716,8 @@ class PlayerCore:
 
     #: 次の load() だけに効く演奏オプション(play_options.chosen の形)。
     play_options = None
+    #: いま読んでいる譜面の見分け(自己ベスト用)。
+    score_sig = ""
 
     def load(self, path, course_key=None, play_mode=PLAY_MODE_WATCH):
         """TJA を1つ読み込んで再生ウィンドウへ流す。成功したら True。
@@ -734,6 +736,8 @@ class PlayerCore:
             self.course_override = course_key
         preview = self.build_preview(content)
         opts, self.play_options = self.play_options, None
+        from neotja.player import score_store
+        self.score_sig = score_store.signature(preview, course_key)   # 入れ替える前の並びで
         if opts:
             from neotja.player import play_options
             preview = play_options.apply(preview, opts)

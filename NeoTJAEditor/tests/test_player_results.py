@@ -120,23 +120,6 @@ class CrownTests(unittest.TestCase):
 
 
 class LayoutTests(unittest.TestCase):
-    def test_labels(self):
-        from neotja.player.results import CROWN_LABELS
-        self.assertEqual(CROWN_LABELS['rainbow'], '全良')
-
-    @real_qt_test
-    def test_skin_gauge_strip_missing_skin_is_none(self):
-        from neotja.player import results
-        with tempfile.TemporaryDirectory() as d:
-            orig = results.settings_mod.skin_dir
-            results.settings_mod.skin_dir = lambda: Path(d)
-            results._gauge_cache.clear()
-            try:
-                self.assertIsNone(results.skin_gauge_strip(0.5))   # 素材が無ければ平らな帯へ
-            finally:
-                results.settings_mod.skin_dir = orig
-                results._gauge_cache.clear()
-
     @real_qt_test
     def test_buttons_under_card_and_failed_label(self):
         from PySide6.QtCore import QRectF
@@ -159,8 +142,8 @@ class LayoutTests(unittest.TestCase):
             self.assertIsNone(page.crown)
             self.assertEqual(len(drawn), 1)            # 失敗: 灰色の王冠の枠
             pr = page.panel_rect()
-            a = QRectF(page.btn_retry.geometry()).adjusted(*(v * page._s() for v in (10, 10, -10, -10)))
-            b = QRectF(page.btn_back.geometry()).adjusted(*(v * page._s() for v in (10, 10, -10, -10)))
+            a = QRectF(page.btn_retry.geometry())
+            b = QRectF(page.btn_back.geometry())
             # カードの真下に横並び、2つ合わせてカードと同じ幅。
             self.assertGreater(a.top(), pr.bottom())
             self.assertAlmostEqual(a.top(), b.top(), delta=1)
@@ -177,6 +160,55 @@ class LayoutTests(unittest.TestCase):
                 results.draw_crown_outline = orig
             self.assertEqual(drawn, [])
             page.deleteLater()
+
+
+class TimingTests(unittest.TestCase):
+    def test_bins_and_mean(self):
+        from neotja.player.results import timing
+        t = timing([-3.0, -3.0, 2.0, 12.0, 100.0])      # 100ms は不可なので数えない
+        self.assertEqual((t["fast"], t["late"], sum(t["bins"])), (2, 2, 4))
+        self.assertAlmostEqual(t["mean"], 2.0)
+        self.assertEqual((t["bins"][14], t["bins"][15], t["bins"][17]), (2, 1, 1))
+        self.assertIsNone(timing([]))
+
+
+class ScoreStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.file = os.path.join(self.tmp.name, "s.json")
+
+    def test_rank_best_and_reload(self):
+        from neotja.player.score_store import ScoreStore, table
+        st = ScoreStore(self.file)
+        v = lambda n: {"score": n, "good": 1}
+        self.assertEqual(st.add("x", "a.tja", "Oni", v(500)), (1, None))
+        self.assertEqual(st.add("x", "a.tja", "Oni", v(700)), (1, 500))
+        self.assertEqual(st.add("x", "a.tja", "Oni", v(600)), (2, 700))
+        self.assertEqual(st.add("x", "a.tja", "Oni", v(700)), (2, 700))     # 同点は後が下
+        mine, _best = st.add("x", "a.tja", "Oni", v(100))
+        self.assertEqual([(r, e["score"], me) for r, e, me in table(st.plays("x"), mine)],
+                         [(1, 700, False), (2, 700, False), (5, 100, True)])
+        again = ScoreStore(self.file)
+        self.assertEqual(again.best("a.tja", "Oni")["score"], 700)
+        self.assertIsNone(again.best("a.tja", "Edit"))
+
+    def test_broken_file_is_kept_aside(self):
+        from neotja.player.score_store import ScoreStore
+        Path(self.file).write_text("{こわれ", encoding="utf-8")
+        st = ScoreStore(self.file)
+        self.assertEqual(st.plays("x"), [])
+        self.assertTrue(os.path.exists(self.file + ".broken"))
+
+    def test_signature_follows_notes_only(self):
+        from neotja.player.score_store import signature
+        a = {"notes": [(1.0, "1", 120, 1, 0), (1.5, "2", 120, 1, 0)]}
+        b = {"notes": [(3.0, "1", 120, 2, 0), (3.5, "2", 120, 2, 0)]}
+        c = {"notes": [(1.0, "1", 120, 1, 0), (1.5, "1", 120, 1, 0)]}
+        self.assertEqual(signature(a, "Oni"), signature(b, "Oni"))
+        self.assertNotEqual(signature(a, "Oni"), signature(c, "Oni"))
+        self.assertNotEqual(signature(a, "Oni"), signature(a, "Edit"))
+        self.assertEqual(signature({"notes": []}), "")
 
 
 # ----------------------------------------------------------------------

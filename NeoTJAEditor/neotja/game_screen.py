@@ -3541,6 +3541,8 @@ class _GameScreenBase:
                 "note_count": int(notes),
                 "gauge_ratio": gauge.ratio(hits) if gauge is not None else 0.0,
                 "cleared": bool(gauge.cleared(hits)) if gauge is not None else False,
+                "full_score": int(tl.full_score) if tl is not None else 0,
+                "offsets": [o * 1000.0 for o in play.hit_offsets],
             }
         combo = cp.combo_at(t)
         return {
@@ -3550,6 +3552,7 @@ class _GameScreenBase:
             "max_combo": int(combo), "combo": int(combo), "note_count": int(notes),
             "gauge_ratio": gauge.ratio(combo) if gauge is not None else 0.0,
             "cleared": bool(gauge.cleared(combo)) if gauge is not None else False,
+            "full_score": int(tl.full_score) if tl is not None else 0,
         }
 
     def gauge_strip(self, ratio, now=0.0):

@@ -26,6 +26,7 @@ from neotja.player.difficulty import DifficultyPage
 from neotja.player.intro import IntroPage, IntroSequence
 from neotja.player.opened import OpenedPage
 from neotja.player.play_page import PlayPage
+from neotja.player import score_store
 from neotja.player.results import ResultsPage
 from neotja.player.transitions import SLIDE_MS, FadeStack, cancel_slide
 from neotja.player.library_view import LibraryView, library_qss
@@ -193,6 +194,9 @@ class PlayerHost(QWidget):
         self.play_page.menu.chosen.connect(self._on_menu)
         self.play_page.menu.sound_requested.connect(self.sounds.play)
         # 結果画面(通常プレイで譜面が終わったとき)。
+        #: 自分で叩いた成績の控えと、いまの演奏に効いているオプションの印。
+        self.scores = score_store.ScoreStore()
+        self._play_icons = []
         self.results = ResultsPage(config_data)
         self.body.addWidget(self.results)
         self.results.sound_requested.connect(self.sounds.play)
@@ -902,6 +906,7 @@ class PlayerHost(QWidget):
         from neotja.player import play_options
         core.play_options = (play_options.chosen(self.cfg)
                              if self._pl_session is None and self._calib is None else None)
+        self._play_icons = (core.play_options or {}).get("icons") or []
         try:
             return bool(core.load(path, course_key=course, play_mode=mode))
         except Exception:  # noqa: BLE001
@@ -1212,15 +1217,20 @@ class PlayerHost(QWidget):
             self.play_finished.emit(path, course)
             self._playlist_advance()
             return
-        values, gauge, judges = self._collect_results()
+        values = self._collect_results()
         self._end_play()
         if self._core is not None:
             self._core.stop_audio()
         self.play_finished.emit(path, course)
         self._result_ctx = (path, course)
-        self.results.auto = self.play_page.pad_cb is None
-        self.results.set_result(path, course, self.difficulty.levels.get(course),
-                                values, gauge, judges)
+        auto = self.play_page.pad_cb is None
+        icons, mine, best = self._play_icons, None, None
+        sig = getattr(self._core, "score_sig", "")
+        if sig and not auto:        # オートの結果は残さない
+            mine, best = self.scores.add(sig, path, course, values, icons)
+        self.results.set_result(path, course, self.difficulty.levels.get(course), values,
+                                score_store.table(self.scores.plays(sig), mine),
+                                best=best, mine=mine, icons=icons)
         # 背景が動画なら、結果画面でも無音・ループで流す(離れるときに止める)。
         self._video_handoff(path, self.results.set_video_frame,
                             self.results.clear_video_frame)
@@ -1232,26 +1242,12 @@ class PlayerHost(QWidget):
         self._set_page(self.results, fade="black", done=shown)
 
     def _collect_results(self):
-        """結果の値・魂ゲージの絵・良/可/不可の絵を再生画面からもらう。"""
-        values, gauge, judges = {}, None, {}
-        core = self._core
-        dock = getattr(core, "dock", None)
-        gs = getattr(dock, "game_screen", None)
+        """結果の値を再生画面からもらう。"""
+        gs = getattr(getattr(self._core, "dock", None), "game_screen", None)
         try:
-            values = dict(gs.result_values())
+            return dict(gs.result_values())
         except Exception:  # noqa: BLE001
-            values = {}
-        try:
-            gauge = gs.gauge_strip(float(values.get("gauge_ratio") or 0.0))
-        except Exception:  # noqa: BLE001
-            gauge = None
-        cp = getattr(dock, "chart_preview", None)
-        for k in ("good", "ok", "bad"):
-            try:
-                judges[k] = cp.judge_sprite(k)
-            except Exception:  # noqa: BLE001
-                pass
-        return values, gauge, judges
+            return {}
 
     def _on_results_retry(self):
         """もう一度プレイする: 同じコースで 5 秒の曲名表示から(全部初めから)。"""
