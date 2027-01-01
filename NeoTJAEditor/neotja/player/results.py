@@ -14,14 +14,14 @@ import math
 import os
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QFontMetricsF, QImage,
+from PySide6.QtGui import (QBrush, QColor, QFontMetricsF, QImage,
                            QLinearGradient, QPainter, QPainterPath, QPen, QPixmap)
 from PySide6.QtWidgets import QWidget
 
 from neotja import settings as settings_mod
 from neotja.player import look, song_lists
 from neotja.player.difficulty import (FALLBACK_MARK, NAVY, SLOT_NAMES, FlatButton,
-                                      course_mark, draw_outlined, option_icon, title_font)
+                                      course_mark, draw_outlined, paint_option_icons, title_font)
 
 #: 王冠の素材(skin キャッシュの中の名前)と、使う左の列の切り出し(x, y, w, h)。
 CROWN_FILE = "Result_Crown.png"
@@ -36,6 +36,9 @@ LABELS = (("good", "良", "#ff9b3c"), ("ok", "可", "#f0f0f0"), ("bad", "不可"
 GOOD_MS, OK_MS, BIN_MS = 25.0, 75.0, 5.0
 
 _crown_cache = {}
+#: ランクの字と色(素材が無いとき)。score.rank_of の番号の順。
+RANKS = (("粋", "#e8e8e8"), ("粋", "#d99a5b"), ("粋", "#ffd23c"), ("雅", "#ff8ac0"),
+         ("雅", "#c98aff"), ("雅", "#8a5cff"), ("極", "#7fe3ff"))
 #: 王冠の良い順(右ほど良い)。
 CROWNS = (None, "silver", "gold", "rainbow")
 
@@ -79,8 +82,7 @@ def crown_pixmap(kind, sheet=None):
     return pm
 
 
-def draw_crown_outline(p, rect, s=1.0):
-    """クリアできなかったとき: 王冠の形の灰色の線だけ。"""
+def _crown_path(rect):
     r = QRectF(rect)
     w, h = r.width() * 0.82, r.height() * 0.72
     x0, y0 = r.center().x() - w / 2, r.center().y() - h / 2
@@ -94,6 +96,12 @@ def draw_crown_outline(p, rect, s=1.0):
     path.lineTo(x0 + w * 0.1, y0 + h * 0.78)
     path.closeSubpath()
     path.addRect(QRectF(x0 + w * 0.1, y0 + h * 0.86, w * 0.8, h * 0.14))
+    return path
+
+
+def draw_crown_outline(p, rect, s=1.0):
+    """クリアできなかったとき: 王冠の形の灰色の線だけ。"""
+    path = _crown_path(rect)
     p.save()
     p.setRenderHint(QPainter.Antialiasing)
     p.setPen(QPen(SMALL_TEXT, 2.4 * s, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
@@ -103,27 +111,28 @@ def draw_crown_outline(p, rect, s=1.0):
 
 
 def draw_crown_fallback(p, rect, kind):
-    """素材が無いときの王冠の代わり: 銀・金・虹色の丸。"""
+    """素材が無いときの王冠の代わり: 銀・金・虹色に塗った王冠の形。"""
     r = QRectF(rect)
-    d = min(r.width(), r.height()) * 0.78
-    c = QRectF(r.center().x() - d / 2, r.center().y() - d / 2, d, d)
+    d = min(r.width(), r.height())
     p.save()
     p.setRenderHint(QPainter.Antialiasing)
     if kind == "rainbow":
-        g = QConicalGradient(c.center(), 90)
+        g = QLinearGradient(r.topLeft(), r.topRight())
         for i, col in enumerate(("#ff5a5a", "#ffb43c", "#ffe95a", "#5ae67a",
                                  "#4ac8ff", "#8a6cff", "#ff5ad2", "#ff5a5a")):
             g.setColorAt(i / 7.0, QColor(col))
         brush = QBrush(g)
     else:
         top, bot = (("#f9f9f9", "#a3a3a3") if kind == "silver" else ("#ffe58a", "#c98a12"))
-        g = QLinearGradient(c.topLeft(), c.bottomLeft())
+        g = QLinearGradient(r.topLeft(), r.bottomLeft())
         g.setColorAt(0, QColor(top))
         g.setColorAt(1, QColor(bot))
         brush = QBrush(g)
-    p.setPen(QPen(QColor(255, 255, 255, 200), max(1.0, d * 0.05)))
-    p.setBrush(brush)
-    p.drawEllipse(c)
+    path = _crown_path(r)
+    p.setPen(QPen(QColor(20, 20, 20), max(1.0, d * 0.07), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.setBrush(Qt.NoBrush)
+    p.drawPath(path)
+    p.fillPath(path, brush)
     p.restore()
 
 
@@ -575,12 +584,7 @@ class ResultsPage(QWidget):
             star = "★%d" % self.level
             _kantei(p, tx, y + 46, star, 42, 7)
             tx += QFontMetricsF(title_font(42)).horizontalAdvance(star) + 32
-        ix = tx             # 演奏オプション
-        for n in self.icons:
-            pm = option_icon(n)
-            if pm is not None:
-                p.drawPixmap(QRectF(ix, y + 18, 52, 52), pm, QRectF(pm.rect()))
-            ix += 58
+        paint_option_icons(p, tx, y + 44, self.icons, 52)
 
         # スコア(自己ベストを超えたら上に帯)
         sx, sw, sy = x + 24, 440, y + 204
@@ -601,6 +605,9 @@ class ResultsPage(QWidget):
             if self.rank is not None and sheet is not None:
                 p.drawPixmap(QRectF(sx + 20, sy + 196, 190, 163), sheet,
                              QRectF(0, self.rank * 120, 140, 120))
+            elif self.rank is not None:
+                _kantei(p, sx + 115, sy + 278, RANKS[self.rank][0], 110, 16,
+                        RANKS[self.rank][1], .5)
             cr = QRectF(sx + 236, sy + 201, 178, 162)
             pm = self.crown_pixmap()
             if pm is not None:

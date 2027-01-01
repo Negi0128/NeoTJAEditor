@@ -66,6 +66,14 @@ def icons(cfg):
     return out
 
 
+def icon_text(name):
+    """印の名前を字に(素材が無いとき)。"""
+    if name.startswith("Speed/"):
+        return "はやさ %.1f" % (int(name[6:]) / 10.0)
+    return {"Doron": "ドロン", "Mirror": "あべこべ", "Random": RANDOMS[1][0],
+            "Hyper_Random": RANDOMS[2][0], "Auto": "オート"}.get(name, name)
+
+
 def chosen(cfg):
     """譜面に効くオプションだけを抜き出したもの(PlayerCore.play_options へ)。"""
     return {"speed": value(cfg, "player_opt_speed"),

@@ -16,7 +16,7 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 
 from neotja.player import look
 from neotja.player.canvas import Canvas, SongColumn, paint_course, paint_jacket
-from neotja.player.difficulty import COURSE_COLOR, FlatButton, StageCard, option_icon
+from neotja.player.difficulty import COURSE_COLOR, FlatButton, StageCard, paint_option_icons
 
 #: 曲名表示の長さ(秒)。飛ばせない。
 INTRO_SEC = 5.0
@@ -485,11 +485,7 @@ class IntroPage(Canvas):
         paint_jacket(p, self._jacket, self.jacket_box(), 60)
         look.draw_song(p, 760, 460, 1060, 250, self.title, self.subtitle, 130, 42, 1)
         x = paint_course(p, 756, 690, self.course, self.level) + 6
-        for name in self.icons:
-            pm = option_icon(name)
-            if pm is not None:
-                p.drawPixmap(QRectF(x, 660, 60, 60), pm, QRectF(pm.rect()))
-                x += 66
+        paint_option_icons(p, x, 690, self.icons, 60)
         if self.counter:
             look.text_at(p, 1810, 250, "%d / %d" % tuple(self.counter), 54,
                          QColor(240, 240, 241), right=True)

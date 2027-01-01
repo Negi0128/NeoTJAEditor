@@ -1198,6 +1198,22 @@ def option_icon(name):
     return None if pm.isNull() else pm
 
 
+def paint_option_icons(p, x, cy, names, side, k=1.0):
+    """演奏オプションの印を横に並べる。素材が無いものは字の札。"""
+    from neotja.player import look, play_options
+    for name in names:
+        pm = option_icon(name)
+        if pm is not None:
+            p.drawPixmap(QRectF(x, cy - side / 2, side, side), pm, QRectF(pm.rect()))
+            x += side + 6 * k
+            continue
+        text = play_options.icon_text(name)
+        w = QFontMetricsF(look.ui_font(24 * k)).horizontalAdvance(text) + 40 * k
+        p.fillRect(QRectF(x, cy - 21 * k, w, 42 * k), QColor(232, 232, 233))
+        look.text_mid(p, x + w / 2, cy, text, 24 * k, look.TEXT_ON)
+        x += w + 12 * k
+
+
 class DifficultyPage(QWidget):
     """難易度選択。set_song で曲を流し込む。"""
 
@@ -1732,9 +1748,9 @@ class DifficultyPage(QWidget):
         p.end()
 
     def _badges(self):
-        """効いている演奏オプション [(演奏画面と同じ印の名前, 字)]。"""
+        """効いている演奏オプション(演奏画面と同じ印の名前)。"""
         from neotja.player import play_options
-        return list(zip(play_options.icons(self.cfg), play_options.badges(self.cfg)))
+        return play_options.icons(self.cfg)
 
     def _paint_front(self, p):
         from neotja.player import look
@@ -1763,17 +1779,7 @@ class DifficultyPage(QWidget):
         badges = self._badges()     # 効いている演奏オプション(ジャケットの下の端にそろえる)
         side = 60 * k
         foot = side + 14 * k if badges else 0
-        bx, by = x, jr.bottom() - side
-        for name, text in badges:
-            pm = option_icon(name)
-            if pm is not None:
-                p.drawPixmap(QRectF(bx, by, side, side), pm, QRectF(pm.rect()))
-                bx += side + 6 * k
-                continue
-            bw = QFontMetricsF(look.ui_font(24 * k)).horizontalAdvance(text) + 40 * k
-            p.fillRect(QRectF(bx, by + 9 * k, bw, 42 * k), QColor(232, 232, 233))
-            look.text_mid(p, bx + bw / 2, by + side / 2, text, 24 * k, look.TEXT_ON)
-            bx += bw + 12 * k
+        paint_option_icons(p, x, jr.bottom() - side / 2, badges, side, k)
         high = jr.height() - foot
         look.draw_song(p, x, jr.top() + high / 2, left + 1810 * k - x, high,
                        self.title, self.subtitle, 120 * k, 38 * k, k)
