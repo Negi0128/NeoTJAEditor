@@ -323,7 +323,8 @@ def main():
         # 同じ「Qt が回っている最中」で確かめたいため。
         from PySide6.QtCore import QTimer
         QTimer.singleShot(3000, _selftest_crash)
-    sys.exit(app.exec())
+    from neotja.worker_util import exit_app
+    exit_app(app.exec())
 
 
 if __name__ == "__main__":
