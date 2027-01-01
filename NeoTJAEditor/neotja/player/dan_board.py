@@ -1,0 +1,279 @@
+"""段位の演奏画面の絵。ゲーム画面(1280x720)へ、段位のぶんだけを描き足す。
+
+置き場所と大きさは TNDE の段位に合わせる。絵は利用者の TNDE の System から
+読み(同梱しない)、無いものは同じ役目の面と字で描く。段位の札は System に無いので、
+段位のフォルダの Dan_Plate.png(TNDE と同じ決まり)か、自前の札を出す。
+"""
+from dataclasses import dataclass, field
+
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QFontMetricsF, QImage, QLinearGradient, QPen, QPixmap
+
+from neotja.player import look
+
+#: ExamType.png の並び。
+TYPES = ("Gauge", "Great", "Good", "Miss", "Score", "Roll", "HitCount", "MaxCombo")
+FAIL, RED, GOLD = range(3)
+#: 魂ゲージの左の端・上の端・満タンの幅・高さ(1280x720)。
+GAUGE = (490.0, 166.0, 1772 / 1.5 - 490, 22.0)
+#: 条件の板の上の端と間隔(2つまで / 3つ)。
+ROW_Y, ROW_STEP, ROW_STEP3 = 387, 101, 106
+#: 札の置き場所。自前の札と、Dan_Plate.png の見えている所。
+PLATE, PLATE_PM = QRectF(1046, 366, 145, 331), QRectF(1042, 372, 153, 325)
+
+
+@dataclass
+class Row:
+    """条件1つの今のようす。"""
+    kind: str
+    red: int
+    less: bool = False
+    per_song: bool = False
+    value: int = 0
+    grade: int = FAIL
+    #: もう数が変わらない(曲または段位のぶんを叩き終えた)。
+    done: bool = False
+    #: 前の曲の (値, 合格の条件, 判定)。曲ごとの条件だけ。
+    past: list = field(default_factory=list)
+
+    def shown(self):
+        """(出す数, 棒の割合, 色)。「未満」は失敗までの残りを出す。"""
+        if self.less:
+            left = max(0, self.red - self.value)
+            return (left, left / self.red if self.red else 0.0,
+                    self.grade if self.done else min(self.grade, RED))
+        return self.value, min(1.0, self.value / self.red) if self.red else 1.0, self.grade
+
+
+def _pic(p, pm, x, y, w, h, sx=0, sy=0, sw=None, sh=None):
+    if w > 0 and h > 0:
+        p.drawPixmap(QRectF(x, y, w, h), pm,
+                     QRectF(sx, sy, pm.width() if sw is None else sw, pm.height() if sh is None else sh))
+
+
+def _box(p, x, y, w, h, color, radius=6, edge=None):
+    p.setPen(QPen(QColor(edge), 1.5) if edge else Qt.NoPen)
+    p.setBrush(QColor(color))
+    p.drawRoundedRect(QRectF(x, y, w, h), radius, radius)
+
+
+def _text(p, x, cy, text, px, edge=0.0, color="#ffffff", align=0):
+    from neotja.player.results import _kantei
+    _kantei(p, x, cy, text, px, edge, color, align)
+
+
+class DanBoard:
+    """art は名前 → QPixmap(System の絵)。無い名前は自前で描く。"""
+
+    def __init__(self, art):
+        self.art = art
+        self.rainbow = art.get("rainbow") or []
+        self._title, self._plate_pm = "", None
+
+    def set_dan(self, dan):
+        """出す段位。札の絵はここで1回だけ読む。"""
+        from neotja.player.results import _trim
+        self._title, self._plate_pm = dan.title, None
+        im = QImage(dan.plate) if dan.plate else QImage()
+        if not im.isNull():
+            # 大きさも余白も作った人しだいなので、見えている所だけを使う。
+            self._plate_pm = QPixmap.fromImage(_trim(im))
+
+    # --- 上 -----------------------------------------------------------
+    def paint_top(self, p, now):
+        """上の背景。6段を、段ごとの速さで左へ流す。"""
+        pm = self.art.get("Up")
+        if pm is None:
+            p.fillRect(QRectF(0, 0, 1280, 189), QColor("#1d2f5c"))
+            return
+        p.fillRect(QRectF(0, 182, 1280, 8), QColor(0, 0, 0))
+        for i, ms in enumerate((0, 16.2, 17.1, 18.0, 19.5, 24.0)):
+            dx = round(now * 1000 / ms) % 1280 if ms else 0
+            _pic(p, pm, -dx, 0, 1280, 184, 0, 184 * i, 1280, 184)
+            if dx:
+                _pic(p, pm, 1280 - dx, 0, 1280, 184, 0, 184 * i, 1280, 184)
+
+    def paint_gauge(self, p, percent, red, now):
+        """魂ゲージ。合格の線(red%)を境に、赤と黄を切り替える。"""
+        x, y, w, h = GAUGE
+        cut, full = w * red / 100, w * int(percent // 2) / 50
+        _box(p, x - 9, y - 7, w + 18, 34, "#060406", 7)
+        p.fillRect(QRectF(x - 9, y + 4, w + 18, 23), QColor("#060406"))
+        for a, b, name, empty, lit in ((0, cut, "1P_Dan", "#600904", "#fa3913"),
+                                       (cut, w, "1P_Dan_Clear", "#675014", "#ffec21")):
+            for suffix, end, color in (("_Base", b, empty), ("", min(b, full), lit)):
+                if end <= a:
+                    continue
+                pm = self.art.get(name + suffix)
+                if pm is None:
+                    p.fillRect(QRectF(x + a, y, end - a, h), QColor(color))
+                else:
+                    _pic(p, pm, x + a, y, end - a, h, a, h, end - a, h)
+        if percent >= 100:
+            self._fill(p, x, y, w, h, 1.0, GOLD, now)
+            for i in range(49):
+                p.fillRect(QRectF(x + 11 + 14 * i, y, 4, h), QColor(44, 14, 11, 104))
+        mark, base = x + cut, self.art.get("Gauge_Base")
+        if base is not None:
+            _pic(p, base, mark - 375, 116, 391, 78)
+            self._small(p, red, mark - 97, 123)
+        else:
+            _box(p, mark - 375, 120, 382, 36, "#fff5d5", 10, "#2b2230")
+            _text(p, mark - 360, 138, "魂ゲージ", 22, 0, "#2b2230")
+            _text(p, mark - 8, 138, "%d%%以上" % red, 22, 0, "#2b2230", 1)
+            p.fillRect(QRectF(mark - 3, y - 3, 6, h + 6), QColor("#ffffff"))
+
+    def paint_badge(self, p, part, total):
+        """右上の曲名の下の「n曲目」。"""
+        pm = self.art.get("Songs")
+        x, y, w, h = 1588 / 1.5, 104 / 1.5, 192, 32 / 1.5
+        if pm is not None:
+            _pic(p, pm, x, y, w, h, 46, 5, 203, 23)
+            _text(p, x + 38, y + h / 2, str(part + 1), 20, 0, "#141414", .5)
+            _text(p, x + 138, y + h / 2, str(total), 20, 0, "#141414", .5)
+        else:
+            _box(p, x, y, w, h, "#f8fafc", h / 2)
+            _text(p, x + w / 2, y + h / 2, "%d曲目 / %d曲" % (part + 1, total), 17, 0, "#141414", .5)
+
+    # --- 下 -----------------------------------------------------------
+    def paint(self, p, rows, part, now):
+        p.save()
+        p.setClipRect(QRectF(0, 360, 1280, 360), Qt.IntersectClip)
+        bg = self.art.get("Background")
+        if bg is not None:
+            _pic(p, bg, 0, 360, 1280, 360, 0, 360, 1280, 360)
+        else:
+            p.fillRect(QRectF(0, 360, 1280, 360), QColor("#efe0cf"))
+        step = ROW_STEP3 if len(rows) >= 3 else ROW_STEP
+        for i, row in enumerate(rows[:3]):
+            self._row(p, ROW_Y + step * i, row, part, now)
+        self._plate(p)
+        p.restore()
+
+    def _plate(self, p):
+        pm = self._plate_pm
+        if pm is not None:
+            r = PLATE_PM
+            k = min(r.width() / pm.width(), r.height() / pm.height())
+            w, h = pm.width() * k, pm.height() * k
+            _pic(p, pm, r.center().x() - w / 2, r.center().y() - h / 2, w, h)
+            return
+        # 無地に金の縁。まわりの金の線と色を合わせる。
+        from neotja.player.dan_view import FLAT, _vertical, short, tab_kind
+        r, color = PLATE, QColor(FLAT[tab_kind(self._title)])
+        gold = QLinearGradient(r.topLeft(), r.bottomRight())
+        for at, c in ((0, "#fff6a8"), (.35, "#d9b91c"), (.6, "#fff3a0"), (1, "#b8920f")):
+            gold.setColorAt(at, QColor(c))
+        fill = QLinearGradient(0, r.y(), 0, r.bottom())
+        for at, c in ((0, color.lighter(122)), (.5, color), (1, color.darker(135))):
+            fill.setColorAt(at, c)
+        p.setPen(Qt.NoPen)
+        for inset, brush, radius in ((0, QColor("#0c0c0d"), 13), (4, gold, 10),
+                                     (10, QColor("#0c0c0d"), 6), (12, fill, 4.5)):
+            p.setBrush(brush)
+            p.drawRoundedRect(r.adjusted(inset, inset, -inset, -inset), radius, radius)
+        _vertical(p, r.adjusted(0, 33, 0, -73), short(self._title), 77, 11)
+
+    def _row(self, p, y, row, part, now):
+        art = self.art
+        if "Base" in art:
+            _pic(p, art["Base"], 85, y, 1006, 92, 0, 92 * int(row.per_song), 1006, 92)
+        else:
+            _box(p, 85, y, 1006, 92, "#ebeaeb", 11)
+        if "ExamType" in art:
+            _pic(p, art["ExamType"], 82, y - 2, 247, 28, 0, 28 * TYPES.index(row.kind), 247, 28)
+        else:
+            from neotja.player.dan import KINDS
+            _box(p, 82, y - 2, 247, 28, "#f9d399", 13, "#906147")
+            _text(p, 205, y + 12, KINDS[row.kind], 20, 0, "#2b2230", .5)
+        if row.per_song:
+            if "ExamCymbol" in art:
+                _pic(p, art["ExamCymbol"], 92, y + 38, 197, 41, 0, 41 * min(part, 2), 197, 41)
+            else:
+                from neotja.player.dan_view import _order
+                _order(p, 112, y + 58, part, 20)
+        self._small(p, row.red, 252, y + 44)
+        if "ExamRange" in art:
+            _pic(p, art["ExamRange"], 253, y + 44, 54, 30, 0, 30 * int(row.less), 54, 30)
+        else:
+            _text(p, 256, y + 59, "未満" if row.less else "以上", 22, 4)
+        w = 428 if row.per_song else 645
+        gx, gy = 344, y + 20
+        if "Base" not in art:
+            _box(p, gx - 4, gy - 4, w + 8, 62, "#050405")
+            p.fillRect(QRectF(gx, gy, w, 54), QColor("#444444"))
+        value, ratio, grade = row.shown()
+        if grade == FAIL and (row.less or row.done):
+            self._failed(p, 340, y + 16, w + 8, 63, row.per_song)
+        else:
+            self._fill(p, gx, gy, w, 54, ratio, grade, now, reach=True)
+            self._count(p, value, gx + 5, gy - 9, w - 10, "Number", 48, 58, 37.5, grade == GOLD)
+        for i, (v, red, g) in enumerate(row.past[:2]):
+            self._past(p, y, i, Row(row.kind, red, row.less, True, v, g, True), now)
+
+    def _past(self, p, y, i, row, now):
+        """前の曲の結果(右の小さい棒)。"""
+        ty, gx, art = y + 18 + 33 * i, 833, self.art
+        if "Small_ExamCymbol" in art:
+            _pic(p, art["Small_ExamCymbol"], 800, ty - 3, 30, 28, 0, 28 * i, 30, 28)
+        else:
+            from neotja.player.dan_view import _order
+            _order(p, 815, ty + 11, i, 13)
+        if "SmallBase" in art:
+            _pic(p, art["SmallBase"], gx - 2, ty, 159, 23)
+        else:
+            _box(p, gx - 2, ty, 159, 23, "#342c32", 3)
+        value, ratio, grade = row.shown()
+        if grade == FAIL:
+            p.fillRect(QRectF(gx, ty + 2, 155, 19), QColor("#544f53"))
+            _text(p, gx + 77, ty + 11, "達成失敗", 15, 3, "#e02a1f", .5)
+            return
+        self._fill(p, gx, ty + 2, 155, 19, ratio, grade, now)
+        self._count(p, value, gx - 1, ty - 5, 156, "MiniNumber", 23, 28, 13.5, grade == GOLD)
+
+    # --- 部品 ---------------------------------------------------------
+    def _fill(self, p, x, y, w, h, ratio, grade, now, reach=False):
+        w *= max(0.0, min(1.0, ratio))
+        if w <= 0:
+            return
+        if grade == GOLD and self.rainbow:
+            pm = self.rainbow[int(now * 1000 / 32.5) % len(self.rainbow)]
+        else:
+            pm = self.art.get("Gauge_Clear" if grade else
+                              "Gauge_Reach" if reach and ratio >= .5 else "Gauge_Normal")
+        if pm is not None:
+            _pic(p, pm, x, y, w, h, 0, 0, pm.width() * ratio, pm.height())
+        else:
+            p.fillRect(QRectF(x, y, w, h), QColor(("#f8cb2c", "#fca1b5", "#8fd7ff")[grade]))
+
+    def _failed(self, p, x, y, w, h, per_song):
+        pm = self.art.get("Failed")
+        if pm is not None:
+            _pic(p, pm, x, y, w, h, 0, 63 * int(per_song), w, 63)
+        else:
+            p.fillRect(QRectF(x + 4, y + 4, w - 8, h - 9), QColor("#534e53"))
+            _text(p, x + w / 2, y + h / 2, "達成失敗", 30, 6, "#e02a1f", .5)
+
+    def _count(self, p, value, x, y, room, name, w, h, pitch, gold):
+        """棒の上の数。桁が多いときだけ横に詰める。"""
+        text, pm = str(value), self.art.get(name)
+        if pm is None:
+            _text(p, x + 4, y + h / 2, text, h * .8, h * .14, "#ffd84a" if gold else "#ffffff")
+            return
+        cw, ch = pm.width() / 10, pm.height() / 2
+        k = min(1.0, room / (w + pitch * (len(text) - 1)))
+        for i, c in enumerate(text):
+            _pic(p, pm, x + pitch * i * k, y, w * k, h, int(c) * cw, ch if gold else 0, cw, ch)
+
+    def _small(self, p, value, right, y):
+        """合格の条件の数(右ぞろえ)。"""
+        text, pm = str(value), self.art.get("Small_Number")
+        if pm is None:
+            f = look.song_font(26)
+            px = 26 * min(1.0, 120 / max(1.0, QFontMetricsF(f).horizontalAdvance(text)))
+            _text(p, right, y + 15, text, px, 5, "#ffffff", 1)
+            return
+        k = min(1.0, 120 / (24 + 19 * (len(text) - 1)))
+        for i, c in enumerate(reversed(text)):
+            _pic(p, pm, right - (24 + 19 * i) * k, y + 29 * (1 - k) / 2, 24 * k, 29 * k,
+                 24 * int(c), 0, 24, 29)

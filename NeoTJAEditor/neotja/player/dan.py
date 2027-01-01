@@ -84,6 +84,12 @@ class Dan:
     #: フォルダの名前に付いている並び順(無ければ None)。
     number: object = None
 
+    @property
+    def plate(self):
+        """段位のフォルダにある札の絵(TNDE と同じ Dan_Plate.png)。無ければ ""。"""
+        path = os.path.join(os.path.dirname(self.path), "Dan_Plate.png")
+        return path if os.path.isfile(path) else ""
+
     def order(self):
         """段位の低い順。番号があればその順、決まった名前でなければ後ろ。"""
         if self.number is not None:
