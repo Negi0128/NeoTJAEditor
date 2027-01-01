@@ -8,7 +8,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPen
 
 from neotja.player import look
-from neotja.player.dan import RANKS
+from neotja.player.dan import RANKS, rank_of
 from neotja.player.difficulty import FALLBACK_MARK, course_mark
 from neotja.player.results import _kantei
 
@@ -35,7 +35,7 @@ MAKE, EXPORT = "作る", "書き出し"
 
 def short(name):
     """札に書く名前。決まった段位が入っていればそれだけ。"""
-    return next((r for r in RANKS if r in name), name)
+    return rank_of(name) or name
 
 
 def tab_kind(name):

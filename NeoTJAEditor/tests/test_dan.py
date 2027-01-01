@@ -65,6 +65,12 @@ class DanLoad(unittest.TestCase):
         self.assertEqual(tja("06 外伝", "夏の陣"), ("外伝", "夏の陣"))
         self.assertEqual(tja("7", "挑戦！フルコンボ"), ("外伝", "挑戦！フルコンボ"))
         self.assertEqual(tja("x", "夏の陣"), ("外伝", "夏の陣"))
+        for name, want in (("CBK段位道場 十段", "十段"), ("十段 2026夏", "十段"), ("十段（表）", "十段"),
+                           ("挑戦！CBK段位十段 Part2（まる）", "外伝"), ("初段階の練習", "外伝")):
+            self.assertEqual(tja("7", name), (want, name))
+        put(self.dir, "s/20,挑戦！CBK段位十段 Part2/a.tja", SONG % "歌")
+        d = dan.load(self._json("s/20,挑戦！CBK段位十段 Part2", ["a.tja"]))
+        self.assertEqual((d.title, d.caption), ("外伝", "挑戦！CBK段位十段 Part2"))
         put(self.dir, "s/19, 外伝/a.tja", SONG % "歌")
         d = dan.load(self._json("s/19, 外伝", ["a.tja"], title="ランダム段位"))
         self.assertEqual((d.title, d.caption), ("外伝", "ランダム段位"))

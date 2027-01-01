@@ -26,7 +26,6 @@ FILES = {
     "error": "Error.ogg",                       # できない操作
     "pom": "Result_Pom.ogg",                    # 結果: 数字が出る
     "dan_door": "Dan/Section.ogg",              # 段位: ふすまが閉まって開く
-    "dan_miss": "Dan/Failed.ogg",               # 段位: 条件を1つ落とした
     "dan_red": "Dan/Result_Red.ogg",            # 段位の成績: 合格・金合格・不合格の印
     "dan_gold": "Dan/Result_Golden.ogg",
     "dan_fail": "Dan/Result_Failed.ogg",

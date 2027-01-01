@@ -99,8 +99,6 @@ class DanStage:
         self.carry = {"combo": 0, "max_combo": 0, "score": 0, "gauge": 0.0}
         #: 前の曲の条件の見た目 [rows, 何曲目, 薄くし始めた時刻]。消えたら None。
         self._old = None
-        #: もう落とした条件 {(番目, 曲ごとなら何曲目か)}。
-        self.lost = set()
         self._t0 = time.perf_counter()
 
     def clock(self):
@@ -196,14 +194,6 @@ class DanStage:
                     hits=total["good"] + total["ok"] + total["rolls"], seal=(grade, ring),
                     max_combo=play.max_combo if play is not None
                     else self.carry["combo"] + songs[-1]["combo"])
-
-    def newly_lost(self, screen, now):
-        """前に見たあとで、新しく「達成失敗」になった条件があるか。"""
-        lost = {(i, self.part if r.per_song else -1)
-                for i, r in enumerate(self.rows(screen, now)) if not r.grade and (r.less or r.done)}
-        new = lost - self.lost
-        self.lost |= new
-        return bool(new)
 
     def failed(self, screen):
         """もう合格できないと決まったか(曲ごとの条件を落とした・「未満」を超えた)。"""
@@ -390,7 +380,6 @@ class DanSession(QObject):
             return
         if self.playing:
             self.stage.elapsed = t
-            self._watch(core.dock.chart_preview._current_chart_time())
             if self._song_over():
                 self.song_over()
             return
@@ -409,11 +398,6 @@ class DanSession(QObject):
         if self.part + 1 < len(self.dan.songs):     # 次の音源を、鳴らしながら読んでおく
             core.dock.predecode_wave(self.dan.songs[self.part + 1].wave)
 
-    def _watch(self, now):
-        """条件を落とした瞬間に音を鳴らす。"""
-        if self.stage.newly_lost(self.host._core.dock.game_screen, now):
-            self.host.sounds.play("dan_miss")
-
     def _song_over(self):
         """譜面の終わりまで来たか(音源の余韻は待たない)。"""
         dock = self.host._core.dock
@@ -431,7 +415,6 @@ class DanSession(QObject):
         host, stage = self.host, self.stage
         screen = host._core.dock.game_screen
         stage.song_done, stage.all_done = True, stage.last
-        self._watch(None)
         if stage.end_kind(screen):
             self._ending = 0.0          # ふすまは出さず、終わりの演出(game_screen)を見せる
             return

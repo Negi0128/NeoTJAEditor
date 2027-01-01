@@ -15,7 +15,7 @@ import zipfile
 from dataclasses import dataclass, field, replace
 
 from neotja.player import dan as D
-from neotja.player.dan import GAIDEN, RANKS, Dan, DanError, DanSong, Exam, _plain
+from neotja.player.dan import GAIDEN, RANKS, Dan, DanError, DanSong, Exam, _plain, rank_of
 
 #: 条件を並べる順(選ぶときに回る順)。
 KIND_ORDER = ("Good", "Miss", "Great", "Roll", "HitCount", "MaxCombo", "Score")
@@ -95,7 +95,7 @@ class Draft:
 
 def draft_of(dan):
     """できている段位から下書きを作る。"""
-    rank = next((r for r in RANKS if r in dan.title), GAIDEN)
+    rank = rank_of(dan.title) or GAIDEN
     caption = dan.caption or (dan.title if rank != dan.title and dan.title not in RANKS else "")
     songs = [replace(s) for s in dan.songs[:SONGS]]
     if len(dan.songs) != SONGS:

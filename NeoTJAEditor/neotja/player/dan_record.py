@@ -142,8 +142,6 @@ class DanShow(QWidget):
             over = max(s.chart_preview._chart_end or 0.0, last + .5) - part.offset
             part.over = t = part.music + over
             st.song_done, st.all_done = True, st.last
-            if st.newly_lost(s, None):
-                plan.cues.append((part.over, "dan_miss"))
             if not st.last:
                 st.next_song(s)
         cue = s.end_effect_cue() if self.cfg.get("player_clear_voice", True) else None

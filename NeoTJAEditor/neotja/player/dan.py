@@ -26,6 +26,20 @@ _COURSES = {"0": "Easy", "1": "Normal", "2": "Hard", "3": "Oni", "4": "Edit", "e
             "normal": "Normal", "hard": "Hard", "oni": "Oni", "edit": "Edit", "ura": "Edit"}
 #: 決まった名前が無い段位の札の名前(題は caption に出す)。
 GAIDEN = "外伝"
+
+
+def rank_of(name):
+    """題やフォルダの名前に書かれた段位。無ければ ""。
+
+    名前の頭か終わりにあるものだけ(「夏の段位 十段」「十段 2026」)。「挑戦！CBK段位十段
+    Part2」のように、ほかの題の一部になっているものは外伝(利用者の指定 2027-01-02)。"""
+    name = name.strip()
+    if "挑戦" in name:
+        return ""
+    return next((r for r in RANKS if name.endswith(r)
+                 or re.match(re.escape(r) + r"(?=[\s\d(（【\[「]|$)", name)), "")
+
+
 #: 赤合格・金合格の点(grade)。
 FAIL, RED, GOLD = 0, 1, 2
 
@@ -212,7 +226,7 @@ def load_tja(path, text=None):
         names = title, os.path.basename(folder)
         m = re.fullmatch(r"\d+[\s_.-]+(\S+?)(?: \(\d+\))?", names[1])
         title = (m.group(1) if m and m.group(1) in RANKS
-                 else next((r for n in names for r in RANKS if r in n), GAIDEN))
+                 else next((r for r in map(rank_of, names) if r), GAIDEN))
     return Dan(path, title, songs, caption, gauge, exams)
 
 
@@ -294,7 +308,7 @@ def load_json(path):
     title = str(d.get("title") or "").strip()
     if not (m and name):
         title, name = "", title or name
-    if not any(r in name for r in RANKS):
+    if not rank_of(name):
         title, name = title or name, GAIDEN
     dan = Dan(path, name, songs, title if title != name else "", gauge, exams)
     dan.number = int(m.group(1)) if m else None

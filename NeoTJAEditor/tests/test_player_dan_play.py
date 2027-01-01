@@ -216,8 +216,6 @@ class DanPlayTests(unittest.TestCase):
         # 1曲目を終える: 曲ごとの条件(連打)は足りていて、コンボが続いている。
         play.combo = play.max_combo = play.song_max_combo = 5
         play.score, play._gauge, play.roll_hits, play.ok = 1000, 0.5, 26, 2
-        ses._watch(0)
-        self.assertNotIn("dan_miss", heard)         # 連打はまだ足りなくても、途中なので鳴らない
         host.on_play_finished()
         self.assertEqual((ses._closing, ses._ending, stage.song_done), (True, None, True))
         ses._last = time.perf_counter() - dan_play.SWITCH
@@ -235,9 +233,7 @@ class DanPlayTests(unittest.TestCase):
         self.assertEqual(stage.end_kind(screen), "failed")      # 連打が足りない
         self.assertTrue(screen._end_effect_on())
         ses.song_over()
-        self.assertEqual(heard.count("dan_miss"), 1)            # 落としたときに1回だけ
-        ses._watch(None)
-        self.assertEqual(heard.count("dan_miss"), 1)
+        self.assertLessEqual(set(heard), {"dan_door", "menu"})  # 条件を落としても音は鳴らさない
         self.assertEqual((ses._closing, stage.all_done, dan_play.door(stage.elapsed)),
                          (False, True, 0))
         ses._last = time.perf_counter() - dan_play.ENDING - .1
