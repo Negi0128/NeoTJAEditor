@@ -1357,6 +1357,9 @@ class RecordDialog(QDialog):
                 self.ed_path.text().strip()):
             note = ("元の動画が開かれていて上書きできなかったので、"
                     "別の名前で保存しました。\n")
+        done = getattr(self._mw, "record_done", None)       # Player からの録画
+        if done is not None:
+            done(path)
         if QMessageBox.question(
                 self, "動画を書き出す",
                 f"書き出しました。({el:.0f} 秒)\n{note}{path}\n\n"
