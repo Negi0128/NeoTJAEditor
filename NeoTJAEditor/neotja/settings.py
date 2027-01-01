@@ -36,6 +36,9 @@ _SETTINGS_KEYS = (
     "player_chart_art", "player_show_jacket", "player_show_bg", "player_show_lyric",
     "player_wasapi_exclusive", "player_clear_voice", "player_window_mode", "player_dan_to_end",
     "player_keys",
+    # オート演奏・FPS表示・インプットラグ・全体OFFSET。既定を変えるときは
+    # play_options.py と difficulty.py の既定もそろえる。
+    "player_auto", "player_show_fps", "player_input_lag", "player_global_offset",
     # 演奏オプション(player/play_options.py)。
     "player_opt_speed", "player_opt_doron", "player_opt_abekobe", "player_opt_random",
     # 連続再生の板(手動/自動・待ち・録画の仕方・画質)。default_settings() と
@@ -393,6 +396,10 @@ def default_settings() -> dict:
         "player_dan_to_end": False,
         # 太鼓の4か所(左カッ・左ドン・右ドン・右カッ)のキー。既定は D・F・J・K。
         "player_keys": [[68], [70], [74], [75]],
+        "player_auto": True,
+        "player_show_fps": False,
+        "player_input_lag": 0,
+        "player_global_offset": 0,
         # Player のクリアボイス。Editor の「クリアボイス」(clear_voice_enabled)とは別。
         "player_clear_voice": True,
         # 演奏オプション: はやさ(HS に掛ける)・ドロン・あべこべ・ランダム(0=なし)。
