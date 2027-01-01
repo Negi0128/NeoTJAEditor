@@ -10,6 +10,7 @@ import time
 
 from PySide6.QtCore import QObject, QRectF, Qt, QTimer
 
+from neotja.game_screen import SCREEN_W, TITLE_RECT, TITLE_WIDE_FRAC
 from neotja.gauge import GAUGE_MAX, GaugeModel
 from neotja.player.dan_board import DanBoard, Row, _ink, _pic, _text
 
@@ -29,6 +30,9 @@ GAP = (237, 150, 117, 93, 75, 59, 47, 37, 29, 26, 25, 24, 24, 23, 23, 22, 22, 21
        20, 19, 18, 18, 17, 14, 11, 8, 6, 4, 2, 0)
 #: レーンの中(ふすまの出る所)。
 LANE = QRectF(333, 196, 947, 130)
+#: 右上の曲名を焼く範囲。いちばん長い曲名の左端に、縁と字形の余白を足す。
+_LEFT = TITLE_RECT[0] + TITLE_RECT[2] - SCREEN_W * TITLE_WIDE_FRAC - 24
+TITLE_AREA = QRectF(_LEFT, 0, SCREEN_W - _LEFT, 110)
 ART = ("Background", "Base", "SmallBase", "ExamCymbol", "Small_ExamCymbol", "ExamRange",
        "ExamType", "Failed", "Gauge_Base", "Gauge_Clear", "Gauge_Normal", "Gauge_Reach",
        "Number", "MiniNumber", "Small_Number", "Screen", "1P_Dan", "1P_Dan_Base",
@@ -225,19 +229,20 @@ class DanStage:
         return max(0.0, min(1.0, (self.elapsed - MUSIC_AT) / INFO_IN))
 
     def paint_badge(self, screen, p):
-        """右上の曲名と、その下の帯。ジャンルと「n曲目」が 4 秒で入れ替わる。"""
+        """右上の曲名と、その下の帯。ジャンルと「n曲目」が 4 秒で入れ替わる。
+        ジャンルの無い曲は「n曲目」を出したままにする。"""
         show = self.info()
         if show <= 0.0:
             return
-        u, song = self.clock() % 4.0, self.dan.songs[self.part]
-        a = max(0.0, min(1.0, (u - 1.6) / .4, (3.8 - u) / .4))
+        u, genre = self.clock() % 4.0, screen._genre.strip()
+        a = max(0.0, min(1.0, (u - 1.6) / .4, (3.8 - u) / .4)) if genre else 1.0
         p.save()
         p.setOpacity(show)
-        _ink(p, ("title", self.dan.path, self.part, song.title), QRectF(560, 0, 720, 110),
-             screen._draw_title)
+        _ink(p, ("title", self.dan.path, self.part, screen._title, screen._title_family,
+                 screen._title_scale), TITLE_AREA, screen._draw_title)
         if a < 1.0:
             p.setOpacity(show * (1.0 - a))
-            _ink(p, ("genre", song.genre), QRectF(980, 62, 300, 46), screen._draw_genre)
+            _ink(p, ("genre", genre, screen._title_family), QRectF(980, 62, 300, 46), screen._draw_genre)
         if a > 0.0:
             p.setOpacity(show * a)
             self.board.paint_badge(p, self.part, len(self.dan.songs))

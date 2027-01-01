@@ -151,6 +151,30 @@ class DanPlayTests(unittest.TestCase):
         play.roll_hits = 35
         self.assertEqual(stage.rows(screen, t + 1)[1].grade, 2)
 
+    def test_long_title_is_whole_and_count_stays_without_genre(self):
+        """長い曲名の先頭が切れない。ジャンルが無い曲は「n曲目」が消えない。"""
+        screen, _pv = self._screen(False)
+        stage = dan_play.DanStage(self.dan, "", 100, art={})
+        stage.info = lambda: 1.0
+
+        def shot(title, genre, at):
+            screen._title, screen._genre, stage.clock = title, genre, lambda: at
+            im = QImage(1280, 120, QImage.Format_ARGB32_Premultiplied)
+            im.fill(0)
+            p = QPainter(im)
+            stage.paint_badge(screen, p)
+            p.end()
+            return im
+
+        def left(im):
+            return next(x for x in range(1280)
+                        if any(im.pixelColor(x, y).alpha() for y in range(70)))
+        # 範囲の端で切れていれば、絵は焼いた範囲の左端ちょうどから始まる。
+        self.assertTrue(dan_play.TITLE_AREA.x() + 2 < left(shot("長い曲名" * 12, "", 0)) < 500)
+        self.assertEqual(shot("あ", "", 0.5), shot("あ", "", 3.0))
+        self.assertEqual(shot("あ", "  ", 0.5), shot("あ", "", 3.0))
+        self.assertNotEqual(shot("あ", "アニメ", 0.5), shot("あ", "アニメ", 3.0))
+
     def test_screen_returns_to_normal(self):
         screen, _pv = self._screen(False)
         before = self._shot(screen, 1.0)
