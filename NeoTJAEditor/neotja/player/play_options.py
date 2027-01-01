@@ -35,10 +35,8 @@ def value(cfg, key):
 
 
 def badges(cfg):
-    """難易度選択の曲名の下に出す札の字。"""
+    """難易度選択に出す字(印の素材が無いとき)。icons() と同じ並び。"""
     out = []
-    if value(cfg, "player_auto"):
-        out.append("オート")
     if value(cfg, "player_opt_speed") != 1.0:
         out.append("はやさ %.1f" % value(cfg, "player_opt_speed"))
     if value(cfg, "player_opt_doron"):
@@ -47,6 +45,8 @@ def badges(cfg):
         out.append("あべこべ")
     if value(cfg, "player_opt_random"):
         out.append(RANDOMS[value(cfg, "player_opt_random")][0])
+    if value(cfg, "player_auto"):
+        out.append("オート")
     return out
 
 

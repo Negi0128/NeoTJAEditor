@@ -1179,6 +1179,13 @@ class FlatButton(_GlassButton):
         p.end()
 
 
+def option_icon(name):
+    """演奏オプションの印(スキンの ModeSymbol)。素材が無ければ None。"""
+    path = os.path.join(str(settings_mod.skin_dir()), "ModeSymbol", name + ".png")
+    pm = QPixmap(path)
+    return None if pm.isNull() else pm
+
+
 class DifficultyPage(QWidget):
     """難易度選択。set_song で曲を流し込む。"""
 
@@ -1705,8 +1712,9 @@ class DifficultyPage(QWidget):
         p.end()
 
     def _badges(self):
+        """効いている演奏オプション [(演奏画面と同じ印の名前, 字)]。"""
         from neotja.player import play_options
-        return play_options.badges(self.cfg)
+        return list(zip(play_options.icons(self.cfg), play_options.badges(self.cfg)))
 
     def _paint_front(self, p):
         from neotja.player import look
@@ -1733,12 +1741,18 @@ class DifficultyPage(QWidget):
             p.drawText(jr, Qt.AlignCenter, "No\nImage")
         x = jr.right() + 64 * k
         badges = self._badges()     # 効いている演奏オプション(ジャケットの下の端にそろえる)
-        foot = 56 * k if badges else 0
-        bx, by = x, jr.bottom() - 42 * k
-        for text in badges:
+        side = 60 * k
+        foot = side + 14 * k if badges else 0
+        bx, by = x, jr.bottom() - side
+        for name, text in badges:
+            pm = option_icon(name)
+            if pm is not None:
+                p.drawPixmap(QRectF(bx, by, side, side), pm, QRectF(pm.rect()))
+                bx += side + 6 * k
+                continue
             bw = QFontMetricsF(look.ui_font(24 * k)).horizontalAdvance(text) + 40 * k
-            p.fillRect(QRectF(bx, by, bw, 42 * k), QColor(232, 232, 233))
-            look.text_mid(p, bx + bw / 2, by + 21 * k, text, 24 * k, look.TEXT_ON)
+            p.fillRect(QRectF(bx, by + 9 * k, bw, 42 * k), QColor(232, 232, 233))
+            look.text_mid(p, bx + bw / 2, by + side / 2, text, 24 * k, look.TEXT_ON)
             bx += bw + 12 * k
         high = jr.height() - foot
         look.draw_song(p, x, jr.top() + high / 2, left + 1810 * k - x, high,
