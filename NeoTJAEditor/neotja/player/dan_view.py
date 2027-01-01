@@ -73,7 +73,7 @@ def paint_plate(p, r, name):
     """左の大きい板。TNDE の System に絵が無いので、色だけの長方形にする。"""
     _round(p, r, QColor("#0c0c0d"), 20)
     _round(p, r.adjusted(8, 8, -8, -8), QColor(FLAT[tab_kind(name)]), 13)
-    _vertical(p, QRectF(r.x(), r.y() + 30, r.width(), 262), short(name), 120, 11)
+    _vertical(p, QRectF(r.x(), r.y() + 52, r.width(), 262), short(name), 120, 11)
 
 
 def paint_seal(p, cx, cy, size, seal, sheet):
@@ -149,7 +149,7 @@ def _order(p, cx, cy, i, r):
     p.setPen(Qt.NoPen)
     p.setBrush(QColor(fill))
     p.drawEllipse(QPointF(cx, cy), r, r)
-    _order_text(p, cx, cy, name, r * .9, r * .19, edge)
+    _order_text(p, cx, cy, name, r * .72, r * .16, edge)
 
 
 def _whole(p, cx, cy, r):
@@ -259,6 +259,6 @@ def paint_body(p, dan, seal, best, art):
     r = PANEL
     _round(p, r, look.PLANE, 18)
     paint_plate(p, QRectF(107.5, 322, 225, 513), dan.title)
-    paint_seal(p, 220, 707, 252, seal, art.get("seals"))
+    paint_seal(p, 220, 722, 252, seal, art.get("seals"))
     _songs(p, dan, r.x() + 20, r.y() + 20, r.width() - 40)
     _conditions(p, dan, best, r.x() + 20, r.y() + 300, r.width() - 40, r.height() - 318)
