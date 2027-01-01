@@ -25,6 +25,15 @@ class LyricHighlightTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_command_numbers_are_not_notes(self):
+        """#SCROLL 1.8 の 8 は連打の終わりではない。5・6・7・9 も音符ではない。"""
+        text = ("TITLE:x\n#START\n5000,\n#SCROLL 1.8\n0000, // 8\n0080,\n"
+                "#BPMCHANGE 175\n1111,\n#END\n")
+        got = compute_highlight_data(text, []).color_band_spans
+        self.assertEqual({k: [s[2] for s in v] for k, v in got.items()},
+                         {3: ["roll"], 4: ["roll"], 5: ["roll"], 6: ["roll"]})
+        self.assertEqual(got[6], [(0, 3, "roll")])
+
     def _run(self, name):
         saved = dict(theme.COLORS)
         try:

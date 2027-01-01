@@ -33,8 +33,12 @@ class HighlightData:
 
 
 def _find_char_class(lines, start_line, start_col, end_line, chars):
+    """chars のどれかがある最初の (行, 桁)。命令の行と // の後ろは数えない
+    (#SCROLL 1.8 の 8 を、連打の終わりと取り違えないように)。"""
     for ln in range(start_line, end_line + 1):
-        row = lines[ln - 1]
+        row = lines[ln - 1].split("//", 1)[0]
+        if row.lstrip().startswith("#"):
+            continue
         col0 = start_col if ln == start_line else 0
         for col in range(col0, len(row)):
             if row[col] in chars:
@@ -200,11 +204,7 @@ def compute_highlight_data(content: str, courses_info: list) -> HighlightData:
             if pos is None:
                 break
             pline, pcol = pos
-            row_text = lines[pline - 1]
-            if row_text.strip().startswith("#"):
-                cur_line, cur_col = pline, pcol + 1
-                continue
-            ch = row_text[pcol]
+            ch = lines[pline - 1][pcol]
 
             end_pos = _find_char_class(lines, pline, pcol, el, "8")
 
