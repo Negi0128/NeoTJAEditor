@@ -2973,6 +2973,7 @@ class ChartPreviewWidget(QWidget):
     # ※アンカー(Q)は廃止。チェックポイントで代替。
     # ←/→ は画面の向きどおり(← が戻る、→ が進む)。d/s・k/l は太鼓の
     # 左打面/右打面の並びに合わせてあるので、そちらは入れ替えない。
+    editor_key_scope = "play"       # キーの割り当て(editor_keys)が効く所の印
     _KEY_PREV = frozenset((Qt.Key_D, Qt.Key_S, Qt.Key_PageDown, Qt.Key_Left))
     _KEY_NEXT = frozenset((Qt.Key_K, Qt.Key_L, Qt.Key_PageUp, Qt.Key_Right))
 

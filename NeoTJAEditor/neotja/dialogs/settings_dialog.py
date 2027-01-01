@@ -178,7 +178,7 @@ class SettingsDialog(QDialog):
     # 素材が見つからず、内蔵スキンで起動することになる — 初期化ボタンを
     # 押しただけで絵と音が変わるのは、利用者の意図とかけ離れているため。
     _RESET_KEYS = (
-        "run_config", "custom_shortcuts",
+        "run_config", "custom_shortcuts", "editor_keys",
         "font_family", "font_size",
         "resize_ext", "resize_wrap_16", "resize_wrap_12",
         "check_updates_on_startup", "auto_save_enabled",
@@ -245,6 +245,7 @@ class SettingsDialog(QDialog):
         for name, build in (
                 ("シミュレータ起動", self._build_run_tab),
                 ("ショートカット", self._build_shortcuts_tab),
+                ("キー設定", self._build_keys_tab),
                 ("エディタ", self._build_editor_tab),
                 ("音声", self._build_audio_tab),
                 ("表示", self._build_display_tab),
@@ -642,6 +643,14 @@ class SettingsDialog(QDialog):
             ent = QLineEdit(shortcuts.get(str(i), ""))
             (left if i < 5 else right).addRow("Alt + %d" % i, ent)
             self.sc_entries[str(i)] = ent
+        outer.addStretch()
+        return w
+
+    def _build_keys_tab(self):
+        from neotja.dialogs.key_settings import KeySettings
+        w, outer = self._tab_body()
+        self.key_settings = KeySettings(self.main_window.config_data)
+        outer.addWidget(self.key_settings)
         outer.addStretch()
         return w
 
@@ -1535,6 +1544,8 @@ class SettingsDialog(QDialog):
         for k, ent in self.sc_entries.items():
             cfg["custom_shortcuts"][k] = ent.text()
 
+        cfg["editor_keys"] = self.key_settings.keys
+
         cfg["font_family"] = self.font_family_combo.currentText()
         cfg["font_size"] = self.font_size_spin.value()
         cfg["resize_ext"] = self.resize_ext_check.isChecked()
@@ -1592,6 +1603,7 @@ class SettingsDialog(QDialog):
             "このダイアログで設定した項目を、すべて既定値に戻します。\n\n"
             "・シミュレータ起動 (F2・F3 の名前とexeパス)\n"
             "・カスタムショートカット (Alt+0〜9 の10個)\n"
+            "・キー設定\n"
             "・フォント / ノーツ間隔リサイズ / 編集 / 作譜モード / 譜面プレビュー\n"
             "・動画の保存先\n"
             "・音声 (出力デバイス、打音のWAVパス、ワイヤレス調整)\n"

@@ -4126,9 +4126,12 @@ class MainWindow(QMainWindow):
             return True
         if t in _ALT_EVENT_TYPES and event.key() == Qt.Key_Alt:
             return True
-        if t in _ALT_EVENT_TYPES and self.is_player_visible():
-            from neotja.player import key_config
-            if key_config.translate(self.config_data, obj, event):
+        if t in _ALT_EVENT_TYPES:
+            if self.is_player_visible():
+                from neotja.player import key_config as keys
+            else:
+                from neotja import editor_keys as keys
+            if keys.translate(self.config_data, obj, event):
                 return True
         if (t == QEvent.KeyPress and event.key() == Qt.Key_Space
                 and self._space_plays(obj, event)):

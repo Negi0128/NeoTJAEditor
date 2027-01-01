@@ -3398,6 +3398,7 @@ class PreviewDock(QDockWidget):
             # z / c の再生速度はレーンと同じ処理へ(演奏中は変えない・
             # いま何倍かをレーンに出す、も含めて)。
             step_speed_cb=lambda d: self.chart_preview.step_speed_key(d))
+        self.chart_edit.key_cfg = lambda: self.config_data or {}
         self._wire_waveform(self.chart_edit, sync_stereo=False)
         # 作譜モードの字は FOT-Seurat Pro(利用者の System から。無ければ今まで)。
         try:

@@ -22,7 +22,7 @@ class SettingsDialogNavTests(unittest.TestCase):
             dlg.show()
             try:
                 names = [n for n, _a, _w in dlg.pages]
-                self.assertEqual(names[:4], ["シミュレータ起動", "ショートカット", "エディタ", "書き出し・素材"])
+                self.assertEqual(names[:5], ["シミュレータ起動", "ショートカット", "キー設定", "エディタ", "書き出し・素材"])
                 for n in ("音声", "表示", "ネームプレート", "プレートの名前・段位",
                           "実験的機能"):
                     self.assertIn(n, names)

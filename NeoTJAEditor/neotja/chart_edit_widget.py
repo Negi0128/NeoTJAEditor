@@ -258,6 +258,9 @@ class ChartEditWaveform(WaveformWidget):
     # 凡例の表示を「ユーザーが」切り替えたときだけ飛ぶ。設定へ覚えさせるため。
     # set_legend_visible() では出さない(起動時の復元で保存を呼び返さないよう)。
     legendToggled = Signal(bool)
+    #: キーの割り当て(editor_keys)が効く所の印と、設定を返すもの。
+    editor_key_scope = "edit"
+    key_cfg = staticmethod(dict)
     #: 右クリックの「どんちゃんを表示」を切り替えた(利用者の指定 2026-12-02)。
     charaToggled = Signal(bool)
     #: いまどんちゃんを出しているか。窓(preview_dock)が設定から入れる。
@@ -3239,7 +3242,10 @@ class ChartEditWaveform(WaveformWidget):
         # 右に「L」を出す。キーでも同じ欄が出るという案内(2026-11-13)。
         # 名前に \t で足すと項目の文字が変わるので、ショートカットとして
         # 持たせる(メニューを開いている間に L を押しても同じ物が選ばれる)。
-        lyr.setShortcut(QKeySequence(Qt.Key_L))
+        from neotja import editor_keys
+        keys = editor_keys.load(self.key_cfg())["lyric"]
+        if keys:
+            lyr.setShortcut(QKeySequence(keys[0]))
         lyr.setShortcutVisibleInContextMenu(True)
         lyr.setData("lyric")
         lyr.triggered.connect(self.open_lyric_popup)
