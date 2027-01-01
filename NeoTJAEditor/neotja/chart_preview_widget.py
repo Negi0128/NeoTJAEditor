@@ -5193,7 +5193,10 @@ class ChartPreviewWidget(QWidget):
                     # まだ一度も叩いていない間は、顔つきの音符を判定枠に
                     # 留めておく(本家も、風船の絵が出るのは最初の1打から)。
                     sp = self._play_state.span_at_start(b_start)
-                    if self._skin_balloon_seq is not None:
+                    # 判定枠の絵に替わるのは**叩き始めたこの風船だけ**。後ろから
+                    # 流れてくる風船は、前のを叩いているあいだも顔のまま出す。
+                    if (self._skin_balloon_seq is not None and sp is not None
+                            and sp.begun):
                         view = self._play_balloon_view(now)
                         if view is not None:
                             if self._hide_balloon_sprite:
