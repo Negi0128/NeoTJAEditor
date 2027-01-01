@@ -441,8 +441,8 @@ class RecordDialog(QDialog):
             wave_color=cfg0.get("rec_bg_wave_color", "#ffb300"),
             wave_alpha=cfg0.get("rec_bg_wave_alpha", 70),
             motion=cfg0.get("rec_bg_motion", "keep"),
-            dancers=cfg0.get("rec_bg_dancers", True),
-            mob=cfg0.get("rec_bg_mob", True))
+            show_dancers=cfg0.get("rec_bg_show_dancers", False),
+            show_mob=cfg0.get("rec_bg_show_mob", False))
         # 「既定にする」で覚えた見た目があれば、そちらを上から当てる
         # (利用者の指定 2026-11-06)。絵の道はそのまま。
         self._bg = recorder.bg_with_defaults(
@@ -1144,8 +1144,8 @@ class RecordDialog(QDialog):
             cfg["rec_bg_wave_color"] = bg.wave_color
             cfg["rec_bg_wave_alpha"] = bg.wave_alpha
             cfg["rec_bg_motion"] = bg.motion
-            cfg["rec_bg_dancers"] = bg.dancers
-            cfg["rec_bg_mob"] = bg.mob
+            cfg["rec_bg_show_dancers"] = bg.show_dancers
+            cfg["rec_bg_show_mob"] = bg.show_mob
         settings_mod.save_settings(cfg)
         # 描画用ウィジェットは見積もりのときに作ってある(_begin_measure)。
         # 作り直さないのは、スキンの読み込みぶんだけ待ちが増えるのと、

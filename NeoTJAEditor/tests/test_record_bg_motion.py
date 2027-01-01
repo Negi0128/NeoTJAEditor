@@ -117,23 +117,32 @@ class MotionTests(unittest.TestCase):
     def test_crowd_switch(self):
         from neotja.dialogs.record_bg_dialog import RecordBackgroundDialog
         d0 = settings.default_settings()
-        self.assertTrue(d0["rec_bg_dancers"] and d0["rec_bg_mob"])
+        self.assertFalse(d0["rec_bg_show_dancers"] or d0["rec_bg_show_mob"])
         tja, cfg = str(self.dir / "b.tja"), {}
         set_record_background(cfg, tja, RecordBackground(
-            self.clips[30], dancers=False, mob=True))
+            self.clips[30], show_dancers=False, show_mob=True))
         bg = record_background(cfg, tja)
-        self.assertEqual((bg.dancers, bg.mob), (False, True))
+        self.assertEqual(bg.crowd, (False, True))
         host = QWidget()
         d = RecordBackgroundDialog(host, lambda: None, 2.0, bg)
         try:
             self.assertFalse(d.chk_dancers.isChecked())
             d.chk_mob.setChecked(False)
-            self.assertEqual((d.background().dancers, d.background().mob),
+            self.assertEqual(d.background().crowd,
                              (False, False))
             d.ed_path.setText("")
             self.assertFalse(d.chk_mob.isEnabled())
         finally:
             d.done(0)
+
+        # 何も無ければいつもどおり。ジャケットだけでも既定は出さない。
+        self.assertEqual(RecordBackground().crowd, (True, True))
+        self.assertEqual(RecordBackground(art=__file__).crowd, (False, False))
+        # 前の版の記録(既定が「出す」)は読まない。
+        old = {"player_chart_art": {k: {"record_background": {"dancers": True, "mob": True}}
+                                    for k in cfg["player_chart_art"]}}
+        self.assertEqual((record_background(old, tja).show_dancers,
+                          record_background(old, tja).show_mob), (False, False))
 
         class Screen:
             calls = []

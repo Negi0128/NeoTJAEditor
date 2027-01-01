@@ -354,6 +354,45 @@ class SettingsTests(unittest.TestCase):
         self.assertFalse(bd.active())
 
     @real_qt_test
+    def test_crowd_follows_the_song_record(self):
+        """背景・ジャケットがある曲は踊り子もモブも出さない。記録した曲だけ出す。"""
+        from neotja.chart_art import set_record_background
+        from neotja.player.backdrop import ChartBackdrop, player_background
+        from neotja.recorder import RecordBackground
+
+        class Screen:
+            crowd = None
+
+            def set_crowd_visible(self, *a):
+                self.crowd = a
+
+            def set_background_passthrough(self, *_a):
+                pass
+
+            def set_underlay(self, u):
+                self.u = u
+
+            def underlay(self):
+                return self.u
+
+            def update(self):
+                pass
+        with tempfile.TemporaryDirectory() as d:
+            chart, jk = os.path.join(d, "a.tja"), os.path.join(d, "j.png")
+            _image(jk, 32, 32, "#ff0000")
+            for kw, want in (({"art": jk}, (False, False)),
+                             ({"art": jk, "show_dancers": True}, (True, False)),
+                             ({}, (True, True))):
+                cfg, scr = {}, Screen()
+                set_record_background(cfg, chart, RecordBackground(**kw))
+                bd = ChartBackdrop(Clock())
+                bd.configure(player_background(cfg, chart))
+                bd.attach(scr)
+                self.assertEqual(scr.crowd, want)
+                bd.stop()
+                self.assertEqual(scr.crowd, (True, True))
+
+    @real_qt_test
     def test_attach_sets_passthrough_with_lane_and_detach_restores(self):
         from neotja.chart_preview_widget import ChartPreviewWidget
         from neotja.game_screen import GameScreenWidget

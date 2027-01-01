@@ -385,7 +385,7 @@ def compose_check_frame(widget, bg, song_sec, canvas=None, song="",
     # 画面は背景を描かずに透明のまま。重ねるのはこちらでやる。
     shot = QImage(sw, sh, QImage.Format_ARGB32_Premultiplied)
     shot.fill(0)
-    recorder.set_background_passthrough(widget, True, bg.lane, bg.dancers, bg.mob)
+    recorder.set_background_passthrough(widget, True, bg.lane, *bg.crowd)
     try:
         widget.begin_offline_render()
         widget.set_render_time(float(song_sec))
@@ -422,7 +422,7 @@ def _compose_plain_frame(widget, bg, song_sec, w, h):
     sw, sh = widget.width(), widget.height()
     shot = QImage(sw, sh, QImage.Format_RGB32)
     shot.fill(QColor("#0d1117"))
-    recorder.set_background_passthrough(widget, False)
+    recorder.set_background_passthrough(widget, False, 1.0, *recorder.as_background(bg).crowd)
     try:
         widget.begin_offline_render()
         widget.set_render_time(float(song_sec))
@@ -432,6 +432,7 @@ def _compose_plain_frame(widget, bg, song_sec, w, h):
             widget.end_offline_render()
         except RuntimeError:
             pass
+        recorder.set_background_passthrough(widget, False)
     base = QImage(w, h, QImage.Format_RGB32)
     base.fill(QColor("#0d1117"))
     p = QPainter(base)

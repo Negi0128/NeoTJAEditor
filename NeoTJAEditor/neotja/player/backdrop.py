@@ -441,6 +441,7 @@ class ChartBackdrop(QObject):
             if scr.underlay() is self:
                 scr.set_underlay(None)
             scr.set_background_passthrough(False)
+            scr.set_crowd_visible(True, True)
         except (RuntimeError, AttributeError):
             pass
 
@@ -465,6 +466,10 @@ class ChartBackdrop(QObject):
                 scr.set_background_passthrough(True, getattr(self.bg, "lane", 1.0))
             else:
                 scr.set_background_passthrough(False)
+            # 踊り子・モブは曲ごとの記録どおり(出すものが無ければ、いつもどおり)。
+            scr.set_crowd_visible(
+                *((bool(getattr(self.bg, "show_dancers", False)),
+                   bool(getattr(self.bg, "show_mob", False))) if self.active() else (True, True)))
         except (RuntimeError, AttributeError):
             pass
 
