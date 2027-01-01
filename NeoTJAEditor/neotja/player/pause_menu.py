@@ -171,6 +171,21 @@ class PauseMenu(QWidget):
         self._layout()
         self.update()
 
+    def set_dan_mode(self, on):
+        """段位のあいだ: 詳細モードは無く、最後は段位を選ぶ画面へ。"""
+        self.set_playlist_mode(False)
+        for it in self._all_items:
+            if it.key == "detail":
+                it.setVisible(not on)
+            elif it.key == "library":
+                it.setText("段位選択にもどる" if on else ITEMS[3][1])
+        if on:
+            self.items = [it for it in self.items if it.key != "detail"]
+            for i, it in enumerate(self.items):
+                it.number = i + 1
+            self.current = min(self.current, len(self.items) - 1)
+            self._layout()
+
     def item(self, key):
         for it in self.items:
             if it.key == key:

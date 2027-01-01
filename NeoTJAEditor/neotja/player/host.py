@@ -362,8 +362,39 @@ class PlayerHost(QWidget):
         self.start_dan(dan)
 
     def start_dan(self, dan):
-        """段位を始める。"""
+        """段位を始める。1曲目を読んで、黒を挟んで演奏画面へ。"""
+        from neotja.player import dan_plate
+        from neotja.player.dan_play import DanSession
+        self._abort_sequence()
+        core = self._ensure_core()
+        core.stop_audio()
         self.dan_started.emit(dan)
+        self._dan = DanSession(self, dan, dan_plate.find(self.cfg, dan))
+        try:
+            ok = self._dan.load()
+        except Exception:  # noqa: BLE001
+            import traceback
+            traceback.print_exc()
+            ok = False
+        if not ok:
+            self._dan.end()
+            self._dan = None
+            self.sounds.play("error")
+            return
+        self.play_page.menu.set_dan_mode(True)
+        self._enter_play(dan.path, dan.songs[0].course)
+
+    #: 遊んでいる段位(dan_play.DanSession)。無ければ None。
+    _dan = None
+
+    def _leave_dan(self):
+        """段位の演奏から、段位を選ぶ画面へ。"""
+        self._end_play()
+        if self._core is not None:
+            self._core.stop_audio()
+        self.dan_page.refresh()
+        self._set_page(self.dan_page, fade="black",
+                       done=lambda: self.dan_page.setFocus(Qt.OtherFocusReason))
 
     def _pick_plate(self, dan):
         """札の画像を選ばせて覚える。取り消しは None、読めない画像は False。"""
@@ -1183,7 +1214,8 @@ class PlayerHost(QWidget):
         self._apply_fps_overlay()
         # 曲の背景・ジャケットを録画と同じ見え方で画面の下へ敷く(フェードの
         # 黒が明けたときにはもう出ているよう、切り替える前に)。
-        self._start_backdrop(path)
+        if self._dan is None:
+            self._start_backdrop(path)
         # 通常の窓なら、ゲーム画面の部分が 16:9 になるよう窓を1回合わせる
         # (左右の黒い帯を出さない)。
         self.play_entering.emit()
@@ -1195,6 +1227,9 @@ class PlayerHost(QWidget):
             self.play_page.setFocus(Qt.OtherFocusReason)
             # 曲名表示で下げた音量を戻し、音の設定を当て直してから流す。
             self.apply_audio_settings()
+            if self._dan is not None:
+                self._dan.run()         # ふすまが開いてから流す
+                return
             core.play_chart(0.0)
             self._finish_timer.start()
         self._set_page(self.play_page, fade="black", done=go)
@@ -1228,7 +1263,9 @@ class PlayerHost(QWidget):
             return
         self._finish_timer.stop()
         core = self._core
-        if core is not None:
+        if self._dan is not None:
+            self._dan.pause()
+        if core is not None and (self._dan is None or self._dan.playing):
             core.pause_chart()
         self.sounds.play("menu")
         self._sync_volume_widgets()
@@ -1250,6 +1287,14 @@ class PlayerHost(QWidget):
             self.play_page.hide_menu()
             return
         path, course = ctx
+        if self._dan is not None and key in ("restart", "library"):
+            if key == "library":
+                self._leave_dan()
+            else:
+                dan = self._dan.dan
+                self._end_play()
+                self.start_dan(dan)
+            return
         if self._pl_session is not None and key in ("next", "restart", "library"):
             # 連続再生: 次の曲へ / この曲の曲名表示から / プレイリストごとやめる。
             self._end_play()
@@ -1271,6 +1316,8 @@ class PlayerHost(QWidget):
                     self.play_page.setFocus(Qt.OtherFocusReason)
             else:
                 self.play_page.setFocus(Qt.OtherFocusReason)
+            if self._dan is not None and self._dan.resume():
+                return
             if self._core is not None:
                 self._core.resume_chart()
             if self.play_mode == "normal":
@@ -1439,6 +1486,9 @@ class PlayerHost(QWidget):
         if ctx is None:
             return
         path, course = ctx
+        if self._dan is not None:
+            self._leave_dan()           # 曲間と合否はこれから
+            return
         if self._calib is not None:
             self._finish_calibration()
             return
@@ -1611,6 +1661,10 @@ class PlayerHost(QWidget):
         self._calib = None
         self._finish_timer.stop()
         self._stop_backdrop()
+        dan, self._dan = self._dan, None
+        if dan is not None:
+            dan.end()
+            self.play_page.menu.set_dan_mode(False)
         self._play_ctx = None
         self.play_page.hide_menu()
         self.play_page.unlock()

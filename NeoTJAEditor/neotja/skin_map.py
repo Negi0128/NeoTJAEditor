@@ -1220,6 +1220,22 @@ SKIN_MAP["Result_DanRank.png"] = {
     "note": "段位の合格の印。横に6つ(赤・金 × 銀・金・虹の輪)。",
 }
 
+#: 段位の演奏画面。キャッシュの名前は "Dan/<元の名前>"。
+for _dir, _names in (
+        ("5_Game/14_DanC", ("Background", "Base", "SmallBase", "ExamCymbol", "Small_ExamCymbol",
+                            "ExamRange", "ExamType", "Failed", "Gauge_Base", "Gauge_Clear",
+                            "Gauge_Normal", "Gauge_Reach", "Number", "MiniNumber", "Small_Number",
+                            "Screen") + tuple("Rainbow/%d" % _i for _i in range(21))),
+        ("5_Game/7_Gauge", ("1P_Dan", "1P_Dan_Base", "1P_Dan_Clear", "1P_Dan_Clear_Base", "Dan_Soul")),
+        ("5_Game/6_Taiko", ("Dan_Background", "Dan_Frame")),
+        ("5_Game/5_Background/Bg_up/Dan", ("Up",)),
+        ("5_Game/13_Genre", ("Songs",)),
+        ("5_Game/4_CourseSymbol", ("Dan",))):
+    for _n in _names:
+        SKIN_MAP["Dan/%s.png" % _n] = {
+            "kind": KIND_COPY, "source": "TNDE-R/Graphics/%s/%s.png" % (_dir, _n),
+            "rect": None, "exact": False, "note": None}
+
 #: 結果画面の、満タンのときの虹のゲージ(41コマ)。
 for _i in range(41):
     SKIN_MAP["Result_Rainbow/%d.png" % _i] = {

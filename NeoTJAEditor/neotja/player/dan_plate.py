@@ -124,7 +124,7 @@ class PlateWarning(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.fillRect(self.rect(), QColor(0, 0, 0, 150))
-        w, h = 1040 * s, 330 * s
+        w, h = 1040 * s, 372 * s
         r = QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
         p.fillRect(r, QColor(31, 31, 31))
         p.setPen(QPen(QColor(161, 161, 161, 150), 1.3))
@@ -137,6 +137,9 @@ class PlateWarning(QWidget):
         look.text_mid(p, cx, r.top() + 82 * s, head, px, QColor(245, 245, 245))
         look.text_mid(p, cx, r.top() + 144 * s, "このまま始めると、デフォルトのパネルで表示します",
                       25 * s, QColor(190, 190, 190))
+        look.text_mid(p, cx, r.top() + 186 * s,
+                      "（TaikoNijiiroDonderEXで使用する段位パネルの画像が使用できます）",
+                      22 * s, QColor(160, 160, 160))
         self._rects = []
         bw, gap = 296 * s, 20 * s
         x = cx - (bw * 3 + gap * 2) / 2

@@ -28,8 +28,9 @@ class Eng:
 
 def system(d, names):
     base = os.path.join(d, "TNDE-R", "Sounds")
-    os.makedirs(base)
+    os.makedirs(base, exist_ok=True)
     for n in names:                          # 中身は wav(読む側は中身で見る)
+        os.makedirs(os.path.dirname(os.path.join(base, n)), exist_ok=True)
         with wave.open(os.path.join(base, n), "wb") as f:
             f.setnchannels(1)
             f.setsampwidth(2)

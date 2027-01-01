@@ -161,7 +161,7 @@ class _Lane:
 def _screen(lane, need=1):
     s = types.SimpleNamespace(chart_preview=lane, _end_fx_prev=None, _end_sound_cb=None,
                               _gauge=_Gauge(need), _compact=False, _lite=False, _end_fx_compact=False,
-                              end_effect_anchor="bar")
+                              end_effect_anchor="bar", _dan=None)
     for name in ("_song_end_time", "_end_effect_kind", "_draw_end_effect", "set_end_sound_cb",
                  "end_effect_cue", "_end_effect_start", "_end_effect_time", "_end_effect_on"):
         setattr(s, name, types.MethodType(getattr(gs_mod._GameScreenBase, name), s))

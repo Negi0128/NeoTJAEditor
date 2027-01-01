@@ -719,15 +719,17 @@ class PlayerCore:
     #: いま読んでいる譜面の見分け(自己ベスト用)。
     score_sig = ""
 
-    def load(self, path, course_key=None, play_mode=PLAY_MODE_WATCH):
+    def load(self, path, course_key=None, play_mode=PLAY_MODE_WATCH, content=None):
         """TJA を1つ読み込んで再生ウィンドウへ流す。成功したら True。
 
         エディタの _apply_preview_payload と同じ手順(解析 → メトロノーム →
         preview_data → refresh_from_content)。違うのは、内容がエディタでは
-        なくファイルから来ることだけ。
+        なくファイルから来ることだけ。content を渡すと、その本文を path の
+        場所にあるものとして読む(段位の1曲)。
         """
+        one = content is not None
         try:
-            content = read_text(path)
+            content = read_text(path) if content is None else content
         except OSError:
             return False
         self.current_file = path
@@ -756,7 +758,8 @@ class PlayerCore:
             self.dock.set_play_state(PlayState(preview))
         else:
             self.dock.set_play_state(None)
-        self.cfg["player_last_file"] = path
+        if not one:
+            self.cfg["player_last_file"] = path
         return True
 
     def build_preview(self, content):

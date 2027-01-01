@@ -25,6 +25,7 @@ FILES = {
     "menu": "PauseMenu.ogg",                    # 一時停止のメニューを開く・決める
     "error": "Error.ogg",                       # できない操作
     "pom": "Result_Pom.ogg",                    # 結果: 数字が出る
+    "dan_first": "Dan/Section_First.ogg",       # 段位: 1曲目のふすま
     "crown_silver": "CrownIn_Clear.ogg",
     "crown_gold": "CrownIn_FullCombo.ogg",
     "crown_rainbow": "CrownIn_DondaFullCombo.ogg",

@@ -37,6 +37,8 @@ class DanFlow(unittest.TestCase):
         self.host.show()
         self.host.on_shown()
         self.lib = self.host.library
+        # ここで見るのは始まる手前まで(演奏は test_player_dan_play)。
+        self.host.start_dan = self.host.dan_started.emit
 
     def tearDown(self):
         self.host.shutdown()

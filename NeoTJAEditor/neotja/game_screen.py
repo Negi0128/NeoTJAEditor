@@ -2405,7 +2405,7 @@ class _GameScreenBase:
         以前は縮めずに左へ伸ばしていたので、長い曲名は左端で止まった
         まま右へはみ出して画面の外へ出ていた(利用者の意見 2026-11-05)。
         """
-        if not self._compact:
+        if not self._compact and self._dan is None:
             self._draw_genre(p)
         if not self._title:
             return
@@ -3102,6 +3102,8 @@ class _GameScreenBase:
                         self._course_sym_pos = course_sym_pos(path)
                 if self._course_sym is None:
                     self._course_sym = plain_skin.course_symbol(name)
+        if self._dan is not None and self._dan.course_sym is not None:
+            self._course_sym, self._course_sym_pos = self._dan.course_sym, COURSE_SYM_POS
         # 曲名は静的キャッシュに焼いてある。ここで捨てないと、譜面を切り替えても
         # 前の曲名が出たままになる(update() だけではキャッシュを貼り直すだけ)。
         self._static_layer = None
@@ -4053,6 +4055,27 @@ class _GameScreenBase:
     def underlay(self):
         return self._underlay
 
+    #: 段位の演奏画面(Player の dan_play.DanStage)。既定 None で何もしない —
+    #: Editor と録画は触らない。上背景・魂ゲージ・曲名の下の帯・画面の下半分を
+    #: これに描いてもらい、踊り子と曲ごとの終わりの演出は出さない。
+    _dan = None
+    _dan_kept = None
+
+    def set_dan(self, dan):
+        """段位の画面にする(None で元へ戻す)。左の板・レーンの枠・魂の絵も替える。"""
+        if dan is self._dan:
+            return
+        self._ensure_skin()
+        if self._dan_kept:
+            self._skin.update(self._dan_kept)
+        self._dan, self._dan_kept = dan, None
+        if dan is not None:
+            art = {k: pm for k, pm in dan.skin.items() if pm is not None}
+            self._dan_kept = {k: self._skin.get(k) for k in art}
+            self._skin.update(art)
+        self._static_layer = None
+        self.update()
+
     def _paint_underlay(self, p, over=False):
         ul = self._underlay
         if ul is None:
@@ -4134,6 +4157,8 @@ class _GameScreenBase:
 
     def _layered_top(self):
         """上背景を重ね式で描くか(素材が揃っているときだけ)。"""
+        if self._dan is not None:
+            return True
         # 軽量では重ね式を使わない。重ね式は毎フレーム「3層を帯へ焼く/位相が
         # 進んだら焼き直す + 画面幅ぶんの窓を切って貼る」が要るうえ、静的
         # キャッシュ側をアルファ付きにするので、貼り付けまで SourceOver 合成に
@@ -4623,6 +4648,8 @@ class _GameScreenBase:
     def _end_effect_on(self):
         """いま演出を出してよい画面か。作譜モードでは再生中だけ — 止めて
         最後の小節の後ろへ書き足すとき、レーンが隠れないように。"""
+        if self._dan is not None:
+            return False
         if not self._compact and not self._lite:
             return True
         return self._end_fx_compact and bool(
@@ -4748,7 +4775,7 @@ class _GameScreenBase:
 
         軽量では背景そのものを描かないので、ここで断って以降を全部止める
         (新しい演出も軽量には出さない、という決め事)。"""
-        if not SHOW_BACKGROUND_CLEAR or self._lite:
+        if not SHOW_BACKGROUND_CLEAR or self._lite or self._dan is not None:
             return None
         t0 = self._clear_t0(now)
         if t0 is None:
@@ -4934,7 +4961,9 @@ class _GameScreenBase:
             # 途中は2色を重ねたクロスフェード。変わりきったら金だけを貼る。
             ta = self._clear_fade(self._clear_elapsed(bg_now),
                                   BG_CLEAR_TOP_FADE_SEC)
-            if ta < 1.0:
+            if self._dan is not None:
+                self._dan.paint_top(p)
+            elif ta < 1.0:
                 self._draw_bg_top_layers(p, bg_now)
             if ta > 0.0:
                 if ta < 1.0:
@@ -4944,8 +4973,11 @@ class _GameScreenBase:
                     p.setOpacity(1.0)
             # 虹は上背景の上、レーン一式より奥。キャッシュを被せる前に描く
             # (1枚絵の上背景のときはキャッシュが不透明なので出ない)。
-            self._draw_rainbow(p, bg_now)
+            if self._dan is None:
+                self._draw_rainbow(p, bg_now)
         p.drawPixmap(0, 0, self._static_layer)
+        if self._dan is not None:
+            self._dan.paint_badge(self, p)
 
         # --- HUD(スコア・コンボ・太鼓・ゲージ) ---
         # ゲージは黒枠の上端に載るので、枠を描いたあとに描く。
@@ -4986,15 +5018,15 @@ class _GameScreenBase:
             # 背景を敷くときは提灯の光もクリア背景も描かない(下背景の
             # 仲間なので)。踊り子とどんちゃんは**人**なので今までどおり。
             if not self._bg_passthrough:
-                if self._clear_fade(el, BG_CLEAR_FADE_SEC) < 1.0:
+                if self._clear_fade(el, BG_CLEAR_FADE_SEC) < 1.0 and self._dan is None:
                     self._draw_bg_light(p, now)
                 self._draw_bg_clear(p, el)
             # 踊り子はクリア背景より**手前**。流れる背景に乗らず、その場で
             # 踊る(実機のキャプチャでもそう見える)。
-            if self._show_dancers:
+            if self._show_dancers and self._dan is None:
                 self._draw_dancers(p, now, ratio)
             # 入魂の観客は踊り子より手前、フッターの上にも重なる。
-            if self._show_mob:
+            if self._show_mob and self._dan is None:
                 self._draw_mob(p, now)
             self._draw_chara(p, now)
         elif self._chara_compact:
@@ -5022,7 +5054,10 @@ class _GameScreenBase:
             # 魂の弾けと「魂」の文字は _draw_lane_front が手前に描くので、
             # そちらが使う割合をここで渡しておく。
             self._last_gauge_ratio = ratio
-            self._draw_gauge(p, ratio, now)
+            if self._dan is None:
+                self._draw_gauge(p, ratio, now)
+            else:
+                self._last_gauge_ratio = self._dan.paint_gauge(self, p, now)
         self._draw_lane_readouts(p, now, recent)
         if GOGO_FIRE_ABOVE_HUD:
             self.draw_judge_effects_back(p, now)
@@ -5049,6 +5084,8 @@ class _GameScreenBase:
         finally:
             cp._bars_hidden_from = None
         p.restore()
+        if self._dan is not None:
+            self._dan.paint_lane(p)
 
         # --- レーンより手前に出すもの ---
         # 以前は半透明の子ウィジェット(_LaneOverlay)に描かせていた。
@@ -5066,7 +5103,7 @@ class _GameScreenBase:
         # --- 曲の終わりの演出(TNDE の 9_End)。レーンと HUD の上に被せる ---
         # 軽量では出さない(新しい演出は軽量に出さない決め事)。演出だけは
         # 作譜モードの再生中にも出す(下のペインにはみ出さないよう切る)。
-        if not self._compact and not self._lite:
+        if not self._compact and not self._lite and self._dan is None:
             self._draw_score_rank(p, now)
         if self._end_effect_on():
             p.save()
@@ -5080,6 +5117,8 @@ class _GameScreenBase:
         # 埋まっていて、そこへ描いても演出の下に沈む(実測: ×0.75 の知らせが
         # 判定枠の火花に隠れて1画素も見えなかった)。ここで**全部の上**に
         # 描けば、全画面でスライダーを隠していても今の倍率が分かる。
+        if self._dan is not None:
+            self._dan.paint_board(self, p, now)
         self._draw_toast(p)
 
         # --- 歌詞(#LYRIC) ---
