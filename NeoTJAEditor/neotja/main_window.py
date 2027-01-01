@@ -2497,6 +2497,7 @@ class MainWindow(QMainWindow):
         v15 では再生画面が右ペインに埋め込みで常にあるので、開く側の分岐は
         通らない。打音切替だけにする。"""
         if self.is_player_visible():
+            self.player_page.toggle_settings()
             return
         # 2026-11-20: F1 はオート ON/OFF(OFF で自分で叩く)。打音だけ消したいときは
         # 右下の〔打音〕で切り替える。

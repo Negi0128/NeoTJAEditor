@@ -123,6 +123,39 @@ class HostTest(unittest.TestCase):
         self.assertIs(self.host.body.currentWidget(), self.host.library)
         self.assertTrue(self.host.library._on_side)
 
+    def test_f1_settings_on_other_screens(self):
+        h = self.host
+        h.toggle_settings()                     # 入口: 入口の設定
+        self.assertTrue(h.home.settings_open())
+        h.toggle_settings()
+        self.assertFalse(h.home.settings_open())
+        QTest.qWait(200)
+        h.enter_section('recent')
+        h.toggle_settings()
+        QTest.qWait(200)
+        self.assertTrue(h.drawer.is_open())
+        pn = h.drawer.panel
+        self.assertEqual(h.drawer.geometry(), h.body.rect())
+        self.assertNotIn(pn.btn_art, pn.rows())
+        # 下の一覧へキーが届かない。
+        with mock.patch.object(h.library, 'pad_key') as under:
+            QTest.keyClick(pn, Qt.Key_K)
+            QTest.keyClick(pn, Qt.Key_Right)
+            under.assert_not_called()
+        pn.changed.emit('player_auto', False)
+        self.assertIs(self.cfg['player_auto'], False)
+        h.toggle_settings()
+        QTest.qWait(250)
+        self.assertFalse(h.drawer.isVisible())
+        # 画面が替わったら残さない。曲名表示と演奏中は開かない。
+        h.toggle_settings()
+        h._set_page(h.results)
+        self.assertFalse(h.drawer.isVisible())
+        for page in (h.intro, h.play_page):
+            h._set_page(page)
+            h.toggle_settings()
+            self.assertFalse(h.drawer.isVisible())
+
     def test_opened_song_returns_to_home(self):
         h = self.host
         with mock.patch("neotja.player.library_view.QFileDialog.getOpenFileName",

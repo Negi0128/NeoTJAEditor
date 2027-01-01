@@ -164,6 +164,16 @@ class PlayerHost(QWidget):
         hs.number_changed.connect(self.difficulty._on_number_setting)
         hs.calibrate_requested.connect(self._on_calibrate)
         hs.volume_changed.connect(self.set_audio_level)
+        # F1 の設定(入口・難易度選択・演奏中のほかの画面)。
+        from neotja.player.settings_drawer import SettingsDrawer
+        self.drawer = SettingsDrawer(config_data, self.body)
+        self.drawer.sound_requested.connect(self.sounds.play)
+        dp = self.drawer.panel
+        dp.changed.connect(self._on_home_setting)
+        dp.changed.connect(self._on_exclusive_setting)
+        dp.number_changed.connect(self.difficulty._on_number_setting)
+        dp.calibrate_requested.connect(self._on_calibrate)
+        dp.volume_changed.connect(self.set_audio_level)
         #: 試聴を鳴らす係(PlayerCore)。初めて難易度選択を開いたときに作る。
         #: PlayerCore は裏に PreviewDock(音声エンジン一式)を持つので、
         #: 選曲だけで終わる人にまで音声デバイスを開かせない。
@@ -279,6 +289,24 @@ class PlayerHost(QWidget):
         self._set_page(self.home, fade="cross",
                        done=lambda: self.home.setFocus(Qt.OtherFocusReason))
 
+    def toggle_settings(self):
+        """F1: 設定を開く・閉じる。難易度選択の F1 はオートの切り替えなので、
+        そちらの画面が先に受ける。曲名表示と演奏のあいだは開かない。"""
+        from PySide6.QtWidgets import QApplication
+        page = self.body.currentWidget()
+        if QApplication.activeModalWidget() is not None or self.body.is_fading():
+            return
+        if page is self.home:
+            if self.home.settings_open():
+                self.home.settings.closed.emit()
+            else:
+                self.sounds.play("don")
+                self.home.open_settings()
+        elif self.drawer.is_open():
+            self.drawer.close_panel()
+        elif page in (self.library, self.opened, self.results, self.playlist_overview):
+            self.drawer.open_panel()
+
     def _on_home_setting(self, key, value):
         self.cfg[key] = bool(value)
         try:
@@ -389,6 +417,7 @@ class PlayerHost(QWidget):
         self.play_page.menu.volume.set_values(self.cfg)
         self.difficulty.settings.set_volume_values(self.cfg)
         self.home.settings.set_volume_values(self.cfg)
+        self.drawer.panel.set_volume_values(self.cfg)
 
     def _flush_volume_save(self):
         self._volume_save.stop()
@@ -468,6 +497,7 @@ class PlayerHost(QWidget):
     def _set_page(self, page, fade=None, done=None, ms=None):
         """画面を替える。fade は None(すぐ)/ "cross"(進むと右から、戻ると
         左から滑ってくる)/ "black"。"""
+        self.drawer.drop()
         full = page in (self.intro, self.play_page, self.results,
                         self.opened, getattr(self, "playlist_overview", None))
 
@@ -1333,6 +1363,8 @@ class PlayerHost(QWidget):
             return
         if self.body.currentWidget() is self.home:
             back = (None, None)         # 入口の設定から: 入口へ戻る
+        elif self.body.currentWidget() is not self.difficulty:
+            back = (None, "library")    # F1 の設定から: 選曲へ戻る
         else:
             back = (self.difficulty.path, self.difficulty.current_course())
         self.start_intro(str(tja), "Oni")
@@ -1373,7 +1405,7 @@ class PlayerHost(QWidget):
                 pass
         if back and back[0]:
             self.show_difficulty(back[0], back[1], fade="black")
-        elif back:
+        elif back and not back[1]:
             self.show_home()
         else:
             self.show_library()
