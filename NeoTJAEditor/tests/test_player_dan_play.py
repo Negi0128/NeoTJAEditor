@@ -31,13 +31,18 @@ class DanPlayTests(unittest.TestCase):
         self.dan = dan.load(put(self.tmp.name, "a/十段.tja", TJA))
 
     def test_door_and_caption(self):
-        self.assertEqual([dan_play.door(t) for t in (0, 2.3, 2.55, 9)], [1, 1, 0, 0])
-        self.assertEqual([dan_play.caption(t) for t in (0, 2.3, 3.5, 5.2)], [0, 0, 1, 0])
+        self.assertEqual([round(dan_play.door(t), 2) for t in (0, 1, 3.3, 3.55, 9)], [0, 1, 1, 0, 0])
+        self.assertTrue(.7 < dan_play.door(.2) < 1)
+        self.assertEqual([dan_play.caption(t) for t in (0, 3.3, 4.5, 6.2)], [0, 0, 1, 0])
 
-    def test_door_between_songs(self):
-        self.assertEqual([round(dan_play.door(t, 1), 2) for t in (0, 1, 3.3, 3.55)], [0, 1, 1, 0])
-        self.assertTrue(.7 < dan_play.door(.2, 1) < 1)
-        self.assertEqual([dan_play.caption(t, 1) for t in (2.5, 4.5)], [0, 1])
+    def test_song_info_leaves_with_the_door_and_comes_with_the_music(self):
+        stage = dan_play.DanStage(self.dan, "", 100, art={})
+
+        def at(t, done=False):
+            stage.elapsed, stage.song_done = t, done
+            return round(stage.info(), 2)
+        self.assertEqual([at(t) for t in (0, 3.4, 7.2, 7.45, 30)], [0, 0, 0, .5, 1])
+        self.assertEqual([at(t, True) for t in (0, .5, 1, 30)], [1, .5, 0, 1])
 
     def test_going_over_a_limit_fails_the_whole_dan(self):
         screen, _pv = self._screen(True)
@@ -54,6 +59,9 @@ class DanPlayTests(unittest.TestCase):
         screen, pv = self._screen(True)
         stage = dan_play.DanStage(self.dan, "", 100, art={})
         play, n = screen.chart_preview.play_state(), len(pv["notes"])
+        self.assertEqual(stage.end_kind(screen), "failed")      # 1曲目: 連打を落とした
+        play.roll_hits = 99
+        self.assertIsNone(stage.end_kind(screen))               # 途中の曲は、通れば何も出さない
         stage.part, stage.past = 1, [dict(stage.song_values(screen), good=n, rolls=99)]
         play.good, play.roll_hits = n, 99
         self.assertEqual(stage.end_kind(screen), "failed")      # 魂ゲージが足りない
@@ -116,6 +124,7 @@ class DanPlayTests(unittest.TestCase):
         before = self._shot(screen, 1.0)
         stage = dan_play.DanStage(self.dan, "", 100, art={})
         screen.set_dan(stage)
+        stage.elapsed = 2.0
         shut = self._shot(screen, 1.0)
         stage.elapsed = 9.0
         opened = self._shot(screen, 1.0)
@@ -149,15 +158,15 @@ class DanPlayTests(unittest.TestCase):
         core.chart_ready = lambda: bool(calls)
         core.play_chart = lambda at=0.0: calls.append("play")
         host.dan_page.set_dans(dan.DanSet("x", self.tmp.name, [self.dan]))
+        heard = []
+        host.sounds.play = heard.append
         host.start_dan(self.dan)
         host.body._finish_now()
         ses = host._dan
+        ses.run()
         self.assertIs(host.body.currentWidget(), host.play_page)
-        heard = []
-        host.sounds.play = heard.append
         ses._last = time.perf_counter() - 5
         ses._tick()
-        self.assertEqual(heard, [])                 # 閉じたまま待つあいだは鳴らない
         self.assertEqual(dan_play.door(ses.stage.elapsed), 1)     # 音源を待っている
         calls.append("ready")
         host.open_pause_menu()
@@ -169,14 +178,14 @@ class DanPlayTests(unittest.TestCase):
             ses._tick()
             if ses.playing:
                 break
-        self.assertEqual((calls, heard), (["ready", "play"], ["menu", "dan_first"]))
+        self.assertEqual((calls, heard), (["ready", "play"], ["dan_door", "menu"]))
         screen, stage, play = core.dock.game_screen, ses.stage, core.dock.chart_preview.play_state()
         self.assertIs(screen._dan, stage)
         # 1曲目を終える: 曲ごとの条件(連打)は足りていて、コンボが続いている。
         play.combo = play.max_combo = play.song_max_combo = 5
         play.score, play._gauge, play.roll_hits, play.ok = 1000, 0.5, 26, 2
         host.on_play_finished()
-        self.assertEqual((ses._closing, ses._stop, stage.song_done), (True, False, True))
+        self.assertEqual((ses._closing, ses._ending, stage.song_done), (True, None, True))
         ses._last = time.perf_counter() - dan_play.SWITCH
         ses._tick()
         self.assertEqual((ses.part, stage.part, ses.playing), (1, 1, False))
@@ -192,7 +201,7 @@ class DanPlayTests(unittest.TestCase):
         self.assertEqual(stage.end_kind(screen), "failed")      # 連打が足りない
         self.assertTrue(screen._end_effect_on())
         ses.song_over()
-        self.assertEqual((ses._closing, stage.all_done, dan_play.door(stage.elapsed, stage.turn)),
+        self.assertEqual((ses._closing, stage.all_done, dan_play.door(stage.elapsed)),
                          (False, True, 0))
         ses._last = time.perf_counter() - dan_play.ENDING - .1
         ses._tick()

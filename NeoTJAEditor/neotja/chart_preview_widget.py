@@ -667,6 +667,8 @@ class ChartPreviewWidget(QWidget):
         self._toast_text = ""
         # 音源の読み込み中はレーンに幕を出す(この間は再生できない)。
         self._loading = False
+        #: 読み込み中の字を出さない(段位。ふすまが閉まって待つ)。
+        self.hide_loading = False
         self._toast_timer = QTimer(self)
         self._toast_timer.setSingleShot(True)
         self._toast_timer.timeout.connect(self._clear_toast)
@@ -5512,7 +5514,7 @@ class ChartPreviewWidget(QWidget):
         # 音源を読み込んでいるあいだは再生できないので、レーンにそう出す。
         # 譜面の上に暗幕を敷いてから字を置く(下に音符が透けていると、
         # 動いていないのか読み込み中なのか分からない)。
-        if self._loading:
+        if self._loading and not self.hide_loading:
             painter.setClipRect(0, band_top, lane_w, band_h)
             painter.fillRect(0, band_top, int(lane_w), band_h, QColor(0, 0, 0, 170))
             painter.setPen(QColor(0, 0, 0, 200))

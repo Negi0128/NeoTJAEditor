@@ -4212,7 +4212,8 @@ class _GameScreenBase:
         # 作譜・軽量の画面にも出す(利用者の指定 2026-10-17)。置き場は
         # レイアウトごとに変える(_draw_title)。ここは焼いた下地なので、
         # 毎コマの負担にはならない。
-        self._draw_title(p)
+        if self._dan is None:               # 段位の曲名は消えたり出たりする(DanStage)
+            self._draw_title(p)
 
         # --- 左パネル (0,188 - 333x176) ---
         panel = self._skin.get("panel")
@@ -4649,7 +4650,7 @@ class _GameScreenBase:
         """いま演出を出してよい画面か。作譜モードでは再生中だけ — 止めて
         最後の小節の後ろへ書き足すとき、レーンが隠れないように。"""
         if self._dan is not None:
-            return self._dan.last           # 段位は最後の曲だけ
+            return True                     # 出すかどうかは DanStage.end_kind が決める
         if not self._compact and not self._lite:
             return True
         return self._end_fx_compact and bool(
@@ -4753,7 +4754,7 @@ class _GameScreenBase:
             # (もう音符は流れていない)読み終えておく。裏で読んでいる途中なら
             # 待たない(待つと止まって見える)。
             if (now > end + 0.6 or el > -0.3) and not end_effect.loading(skin):
-                end_effect.load_cached(skin, self._end_effect_kind())
+                end_effect.load_cached(skin, self._end_effect_kind() or "failed")
             return
         kind = self._end_effect_kind()
         if kind is None:
