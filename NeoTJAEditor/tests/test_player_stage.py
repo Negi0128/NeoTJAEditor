@@ -87,6 +87,16 @@ class StageTests(unittest.TestCase):
         self.click(3)
         self.assertEqual(len(chosen), 1)
 
+    def test_neighbour_titles_are_made_ahead(self):
+        self.open_folder()
+        rows = [w for w in self.st.items if hasattr(w, "thumb")]
+        self.lib.stage_click(rows[1])
+        for _ in range(60):
+            wait(50)
+            if all(self.st._text_of(w)[0].pm is not None for w in rows[:5]):
+                break
+        self.assertTrue(all(self.st._text_of(w)[0].pm is not None for w in rows[:5]))
+
     def test_back_goes_up_one_level_each(self):
         self.open_folder()
         home = []

@@ -5,11 +5,12 @@
 (difficulty.ui_family。スキンに無ければ Yu Gothic UI)。利用者の指定 2027-01-01。
 """
 import math
+import time
 from functools import lru_cache
 
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QPainterPath, QPen, QPolygonF,
-                           QTextLayout, QTextOption)
+from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen,
+                           QPixmap, QPolygonF, QTextLayout, QTextOption)
 
 #: 地・面・札・選んだ札・上の帯。
 BASE, PLANE, CARD = QColor(28, 28, 29), QColor(44, 44, 45), QColor(46, 46, 47)
@@ -218,8 +219,8 @@ def draw_lines(p, x, top, lines, px, font, color=None, outline=0.0):
 EDGE_TITLE, EDGE_SUB, EDGE_LEVEL = 0.15, 0.28, 0.165
 
 
-def draw_song(p, x, cy, room, high, title, sub, px, sub_px, s):
-    """曲名と副題のひとかたまりを、高さの真ん中を cy にして描く。
+def song_block(room, high, title, sub, px, sub_px, s):
+    """曲名と副題の置き方。(全体の高さ, [(行, 左のずれ, 上の端, 字の大きさ, 縁の太さ)])。
 
     どちらも省略しない。長ければ縮め、それでも入らなければ折る。"""
     spx, subs = fit_text(sub, song_font, sub_px, room, min(high * .4, sub_px * 4),
@@ -227,7 +228,87 @@ def draw_song(p, x, cy, room, high, title, sub, px, sub_px, s):
     gap = 8 * s if subs else 0
     sub_h = len(subs) * spx * LINE + gap
     tpx, lines = fit_text(title, song_font, px, room, min(high - sub_h, px * 2.7))
-    top = cy - (len(lines) * tpx * LINE + sub_h) / 2
-    top = draw_lines(p, x - 2 * s, top, lines, tpx, song_font,
-                     outline=max(6 * s, tpx * EDGE_TITLE))
-    draw_lines(p, x, top + gap, subs, spx, song_font, outline=spx * EDGE_SUB)
+    out, top = [], 0.0
+    for v in lines:
+        out.append((v, -2 * s, top, tpx, max(6 * s, tpx * EDGE_TITLE)))
+        top += tpx * LINE
+    top += gap
+    for v in subs:
+        out.append((v, 0.0, top, spx, spx * EDGE_SUB))
+        top += spx * LINE
+    return len(lines) * tpx * LINE + sub_h, out
+
+
+def draw_song(p, x, cy, room, high, title, sub, px, sub_px, s):
+    """曲名と副題のひとかたまりを、高さの真ん中を cy にして描く。"""
+    from neotja.player.difficulty import draw_outlined
+    h, lines = song_block(room, high, title, sub, px, sub_px, s)
+    for v, dx, top, size, edge in lines:
+        draw_outlined(p, v, song_font(size), x + dx, cy - h / 2 + top + size * RISE, edge)
+
+
+class SongText:
+    """draw_song と同じものを1枚の絵にする。縁取りは重い(1曲 14〜45ms)ので、
+    work() で1文字ずつ、渡した時刻まで進められる。できたら pm に入る。"""
+
+    def __init__(self, args, dpr):
+        self.args, self.dpr, self.pm = args, dpr, None
+        self._steps = self._draw()
+
+    def work(self, until=None):
+        """until(perf_counter)まで進める。None なら最後まで。できていれば True。"""
+        while self.pm is None:
+            next(self._steps, None)
+            if until is not None and time.perf_counter() >= until:
+                break
+        return self.pm is not None
+
+    def paint(self, p, x, cy):
+        d = self.dpr
+        p.drawPixmap(QPointF(round((x - self._pad) * d) / d,
+                             round((cy - self._h / 2 - self._pad) * d) / d), self.pm)
+
+    def _draw(self):
+        room, s = self.args[0], self.args[-1]
+        self._h, lines = song_block(*self.args)
+        yield
+        pad = self._pad = math.ceil(max([e for *_v, e in lines] or [0]) / 2 + 4 * s + 2)
+        img = QImage(max(1, math.ceil((room + 2 * pad) * self.dpr)),
+                     max(1, math.ceil((self._h + 2 * pad) * self.dpr)),
+                     QImage.Format_ARGB32_Premultiplied)
+        img.setDevicePixelRatio(self.dpr)
+        img.fill(Qt.transparent)
+        for v, dx, top, size, edge in lines:
+            f, y = song_font(size), pad + top + size * RISE
+            # 縁を全部描いてから中を塗る(隣の字の縁が上に乗らないように)。
+            pen = QPen(QColor("#141414"), edge, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+            for run in _glyphs(v, f, pad + dx, y):
+                self._on(img, lambda p: p.strokePath(run, pen))
+                yield
+            path = QPainterPath()
+            path.addText(QPointF(pad + dx, y), f, v)
+            self._on(img, lambda p: p.fillPath(path, QColor("#ffffff")))
+            yield
+        self.pm = QPixmap.fromImage(img)
+
+    @staticmethod
+    def _on(img, draw):
+        p = QPainter(img)
+        p.setRenderHint(QPainter.Antialiasing)
+        draw(p)
+        p.end()
+
+
+def _glyphs(text, f, x, y):
+    """1行を、1文字ずつの形に分ける(字詰めは1行で描いたときのまま)。"""
+    lay = QTextLayout(text, f)
+    lay.beginLayout()
+    ln = lay.createLine()
+    ln.setLineWidth(1e6)
+    lay.endLayout()
+    for run in lay.glyphRuns():
+        raw = run.rawFont()
+        for g, at in zip(run.glyphIndexes(), run.positions()):
+            path = raw.pathForGlyph(g)
+            path.translate(x + at.x(), y + at.y() - ln.ascent())
+            yield path

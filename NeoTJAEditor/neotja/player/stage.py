@@ -38,6 +38,8 @@ SOFT = 20.0
 #: 選んでから大きな絵を読み始めるまで(ms)。続けて送るあいだは読まない。
 ART_DELAY_MS = 120
 ART_KEEP = 16
+#: 覚えておく曲名の絵の数。
+TEXT_KEEP = 24
 
 
 class _ArtWorker(QThread):
@@ -162,6 +164,12 @@ class SongStage(QWidget):
         self._counts = {}
         self._want_counts = set()
         self._count_worker = None
+        #: 左の大きな曲名の絵。止まっているあいだに、前後の曲のぶんも作っておく。
+        self._texts = OrderedDict()
+        self._text_timer = QTimer(self)
+        self._text_timer.setSingleShot(True)
+        self._text_timer.setInterval(4)
+        self._text_timer.timeout.connect(self._make_texts)
         self._left = None               # 左の面を描いた絵
         self._left_key = None
         #: 止まっている札の絵と、行の中身(どちらも描くたびに作り直さない)。
@@ -265,7 +273,45 @@ class SongStage(QWidget):
         if not busy:
             self._timer.stop()
             self._art_late = ""
+            self._text_timer.start()
         self.update()
+
+    def _text_of(self, row):
+        """曲の行 → (曲名の絵, 高さの真ん中)。絵はまだできていないことがある。"""
+        s, dpr = self._s(), self.devicePixelRatioF()
+        jacket = None if row.path == self._art_late else self._art.get(row.path, (None,))[0]
+        small = jacket is not None or row.thumb.pixmap is not None
+        args = (690 * s, (208 if small else 560) * s, row.info.get("title") or "",
+                row.info.get("subtitle") or "", 112 * s, 32 * s, s)
+        got = self._texts.get((args, dpr))
+        if got is None:
+            got = self._texts[args, dpr] = look.SongText(args, dpr)
+            while len(self._texts) > TEXT_KEEP:
+                self._texts.popitem(last=False)
+        else:
+            self._texts.move_to_end((args, dpr))
+        return got, ((700 if small else 500) - 10 - look.BAND_H) * s
+
+    def _make_texts(self):
+        """曲名の絵を少しずつ作る。動いているあいだは、いまの曲のぶんだけ。"""
+        cur = self._song_row()
+        if cur is None or not self.isVisible():
+            return
+        moving = self._timer.isActive()
+        until = time.perf_counter() + 0.003
+        for d in (0,) if moving else (0, 1, -1, 2, -2, 3, -3):
+            i = self.index + d
+            w = self.items[i] if 0 <= i < len(self.items) else None
+            if w is None or not hasattr(w, "thumb"):
+                continue
+            text = self._text_of(w)[0]
+            if text.pm is not None:
+                continue
+            if text.work(until) and d == 0:
+                self.update()
+            if time.perf_counter() >= until:
+                self._text_timer.start()
+                return
 
     def _song_path(self):
         w = self.items[self.index] if 0 <= self.index < len(self.items) else None
@@ -339,6 +385,7 @@ class SongStage(QWidget):
         self._timer.stop()
         self._sync_timer.stop()
         self._art_timer.stop()
+        self._text_timer.stop()
         if self._count_worker is not None:
             self._count_worker.finished.disconnect()
             self._count_worker.counted.disconnect()
@@ -534,6 +581,7 @@ class SongStage(QWidget):
         super().changeEvent(ev)
         if ev.type() == QEvent.FontChange:
             self._left_key = self._sprite_env = None
+            self._texts.clear()
             self.update()
 
     def paintEvent(self, ev):
@@ -554,6 +602,12 @@ class SongStage(QWidget):
             self._left_key = key
             self._last = time.perf_counter()    # 描いた時間のぶん、動きを飛ばさない
         p.drawPixmap(0, 0, self._left)
+        song = self._song_row()
+        if song is not None:
+            text, cy = self._text_of(song)
+            if text.pm is not None or not self._timer.isActive() and text.work():
+                text.paint(p, 84 * s, cy)
+            self._text_timer.start()
         if self.drop_hot:
             p.setPen(QPen(QColor(127, 227, 255), 8 * s))
             p.setBrush(Qt.NoBrush)
@@ -770,9 +824,7 @@ class SongStage(QWidget):
             p.restore()
         look.text_at(p, x, (136 - dy) * s, self.lib.stage_title(), 30 * s, QColor(250, 250, 250),
                      width=720 * s)
-        yt = 500
         if small is not None:
-            yt = 700
             r = QRectF(x, (178 - dy) * s, 390 * s, 390 * s)
             side = min(small.width(), small.height())
             p.drawPixmap(r, small, QRectF((small.width() - side) / 2, (small.height() - side) / 2,
@@ -781,8 +833,6 @@ class SongStage(QWidget):
             p.setBrush(Qt.NoBrush)
             p.drawRect(r)
             self._jacket_rect = r
-        look.draw_song(p, x, (yt - 10 - dy) * s, 690 * s, (208 if small is not None else 560) * s,
-                       row.info.get("title"), row.info.get("subtitle"), 112 * s, 32 * s, s)
         c = row.course_cell
         if c.course and not row.missing:
             mark = course_mark(c.course)
