@@ -576,21 +576,11 @@ class DifficultyPadTests(unittest.TestCase):
             _tap(page, Qt.Key_F)
             self.assertEqual(reloads, [1])
             _tap(page, Qt.Key_K)
-            self.assertTrue(pn.groups['view'].hasFocus())
-            _tap(page, Qt.Key_J)
             sw = pn.switches['player_show_jacket']
             self.assertTrue(sw.hasFocus())
-            self.assertNotIn(pn.steppers['roll_speed'], pn.rows())
             on = sw.isChecked()
             _tap(page, Qt.Key_J)
             self.assertEqual(cfg['player_show_jacket'], not on)
-            sw.setFocus()
-            _tap(page, Qt.Key_D)
-            _tap(page, Qt.Key_F)                      # 「戻る」で分類の一覧へ
-            self.assertTrue(pn.groups['view'].hasFocus())
-            self.assertEqual(sounds[-1], 'back')
-            _tap(page, Qt.Key_K)
-            _tap(page, Qt.Key_F)
             st = pn.steppers['roll_speed']
             for _ in range(20):
                 if st.hasFocus():
@@ -606,9 +596,6 @@ class DifficultyPadTests(unittest.TestCase):
             self.assertEqual(sounds[-1], 'ka')
             _tap(page, Qt.Key_F)
             self.assertFalse(st.pad_editing)
-            _tap(page, Qt.Key_Escape)
-            self.assertTrue(pn.isVisible())
-            self.assertTrue(pn.groups['play'].hasFocus())
             pn.btn_reload.setFocus()
             _tap(page, Qt.Key_D)
             self.assertTrue(pn.btn_close.hasFocus())

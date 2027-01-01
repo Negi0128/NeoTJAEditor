@@ -62,7 +62,6 @@ class StepperTests(unittest.TestCase):
         page.resize(1600, 900)
         page.show()
         page.open_settings()
-        page.settings.set_page('play')
         _wait(300)
         st = page.settings.steppers['roll_speed']
         self.assertIsInstance(st, Stepper)

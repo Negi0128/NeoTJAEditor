@@ -147,6 +147,11 @@ class DifficultyPageTests(unittest.TestCase):
             self.assertTrue(page.settings.switches['player_show_jacket'].isChecked())
             # 後ろの並びは縮めない。
             self.assertEqual(page.cards['Oni'].width(), oni_w)
+            # 見出しで3つに分け、ずらさなくても全部見える。
+            self.assertEqual([x.text() for x in page.settings.heads],
+                             ['画面表示設定', 'プレイ設定', '音声設定'])
+            self.assertIs(page.settings.rows()[0], page.settings.btn_reload)
+            self.assertEqual(page.settings.area.verticalScrollBar().maximum(), 0)
             page.settings.switches['player_show_jacket'].click()
             page.settings.switches['player_show_lyric'].click()
             self.assertIs(cfg['player_show_jacket'], False)
@@ -224,7 +229,6 @@ class DifficultyKeysTests(unittest.TestCase):
             QTest.keyClick(rows[0], Qt.Key_Down)
             self.assertTrue(rows[1].hasFocus())
             self.assertEqual(page.current_course(), 'Oni')
-            panel.set_page('view')
             sw = panel.switches['player_show_bg']
             self.assertTrue(sw.isChecked())
             QTest.keyClick(sw, Qt.Key_Left)
