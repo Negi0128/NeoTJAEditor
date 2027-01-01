@@ -16,3 +16,4 @@ NeoTJAEditor/neotja/_update_token.py
 # 利用者のデータ(録画・YouTube・プレイリスト・ジャケット)。ソースから動かしたときはここに作られる。
 NeoTJAEditor/ユーザーデータ/
 NeoTJAEditor/player_scores.json*
+NeoTJAEditor/player_dan_scores.json*
