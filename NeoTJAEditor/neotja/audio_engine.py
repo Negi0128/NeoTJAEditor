@@ -820,6 +820,15 @@ def _write_mono_wav(path: str, samples, sample_rate: int = 44100) -> str:
     return path
 
 
+def _bundled_hit_wav(name: str) -> str:
+    """同梱の打音(いわさん作、CC0。assets/hit/README.md)。無ければ ""。
+
+    スキンの音も自分で選んだ音も無いときの標準(利用者の指定 2026-12-31。
+    モバイル版と同じ音)。"""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "hit", name)
+    return path if os.path.exists(path) else ""
+
+
 def ensure_don_wav() -> str:
     """Taiko-style center hit (ドン) for the preview's don (1/3) notes.
 
@@ -828,6 +837,9 @@ def ensure_don_wav() -> str:
     models both - a ~190->85 Hz glide with a light 2nd harmonic for the
     body 'boom', a short noise 'thwack' at the very start, and a soft-clip
     for punch. The _v2 suffix forces a regenerate over any cached _v1 file."""
+    bundled = _bundled_hit_wav("don.wav")
+    if bundled:
+        return bundled
     path = os.path.join(tempfile.gettempdir(), "neotja_hit_don_v2.wav")
     if os.path.exists(path):
         return path
@@ -847,6 +859,9 @@ def ensure_ka_wav() -> str:
     A short, dry, high 'clack': mostly high-passed noise (first-difference
     filter) with a very fast decay, plus a faint ~950 Hz tonal ping so it
     still cuts through. _v2 suffix forces a regenerate over cached _v1."""
+    bundled = _bundled_hit_wav("ka.wav")
+    if bundled:
+        return bundled
     path = os.path.join(tempfile.gettempdir(), "neotja_hit_ka_v2.wav")
     if os.path.exists(path):
         return path

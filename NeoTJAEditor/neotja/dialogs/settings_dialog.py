@@ -914,7 +914,7 @@ class SettingsDialog(QDialog):
         form.addRow("カッ(WAV)", self._path_row(self.hit_ka_edit, browse_ka))
         form.addRow(self._hint(
             "オフのときは System（TNDE-R/Sounds/Taiko）の dong.ogg / ka.ogg が鳴ります。"
-            "System が見つからないときは内蔵の合成音です。"))
+            "System が見つからないときは内蔵の音です。"))
 
         # --- ワイヤレス調整 ---
         form = self._group(outer, "ワイヤレス調整（出力遅延の補正）")
