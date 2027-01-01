@@ -24,6 +24,7 @@ OT も CRDT も要らない — 本文の同期は「○文字目から○文字
 import hashlib
 import json
 import os
+import re
 import secrets
 import sys
 import time
@@ -31,7 +32,8 @@ import time
 from PySide6.QtCore import QObject, QTimer, QUrl, Signal
 from PySide6.QtNetwork import (QAbstractSocket, QHostAddress,
                                QNetworkInterface)
-from PySide6.QtWebSockets import QWebSocket, QWebSocketServer
+from PySide6.QtWebSockets import (QWebSocket, QWebSocketProtocol,
+                                  QWebSocketServer)
 
 from .collab_http import FrontDoor
 
@@ -53,8 +55,17 @@ JOIN_RETRY_SEC = 5.0
 #: トンネルの名前が載った直後は、引けたり引けなかったりする(実測 2026-12-23:
 #: 40 秒ほど)。3分ぶん試す。
 JOIN_TRIES_TUNNEL = 36
+#: 載った直後の最初の数回は間を詰める(秒)。すぐ入れることが多いため。
+JOIN_RETRY_FAST = (1.0, 2.0, 3.0)
 #: ルームの準備(トンネルの名前)をどれだけ待つか。
 JOIN_WAIT_SEC = 1800.0
+
+#: 途中で切れたとき、同じ部屋へ入り直すのを試す長さと間合い、1回の見切り(秒)。
+AWAY_SEC = 60.0
+AWAY_RETRY_SEC = 2.0
+AWAY_DIAL_SEC = 8.0
+#: 黙っていると途中の装置に切られるので、入っている側が合図を送る間合い(秒)。
+PING_SEC = 30.0
 
 #: 部屋に入れる人数(ホストを含む)。
 MAX_PEOPLE = 10
@@ -201,6 +212,53 @@ def parse_code(code: str):
     return "ws://" + s, s
 
 
+#: 文章の中の招待。インターネット用は頭(neotja1:)が無くてもよい。LAN 用は
+#: ただの番号と見分けが付かないので、頭のあるものだけ。
+#: 招待リンクの行き先(リポジトリ直下の room/index.html)。開くと PC では
+#: アプリ、スマホではモバイル版の入室画面が出る。トンネルの名前そのものは
+#: 開通まで数分「見つかりません」になるので、いつでも開けるこちらを渡す。
+ROOM_PAGE = "https://negi0128.github.io/NeoTJAEditor/room/#"
+_INVITE_RE = re.compile(
+    re.escape(ROOM_PAGE) + r"(?P<page>[a-z0-9][a-z0-9\-]*(?:/[0-9a-f]{12})?)"
+    r"(?![/\-]?[0-9a-z])|"
+    r"(?:neotja1:)?(?:https|wss)://"
+    r"(?P<web>[a-z0-9][a-z0-9\-]*\.trycloudflare\.com(?:/[0-9a-f]{12})?)"
+    r"(?!/?[0-9a-z.\-]*[0-9a-z])"
+    r"|neotja1:(?P<lan>[0-9]{1,3}(?:\.[0-9]{1,3}){3}:[0-9]{1,5}(?:/[0-9a-f]{12})?)"
+    r"(?![0-9a-z])", re.I)
+
+
+def invites_in(text):
+    """文章の中の招待コードを、重なりを除いて並べる。
+
+    チャットの案内文ごとコピーして貼れるようにするため。"""
+    out = []
+    for m in _INVITE_RE.finditer(str(text or "")[:32768]):
+        code = (web_code(m["page"].lower()) if m["page"] else
+                CODE_PREFIX + ("https://" + m["web"] if m["web"] else m["lan"]).lower())
+        if code not in out:
+            out.append(code)
+    return out
+
+
+_TUNNEL_TAIL = ".trycloudflare.com"
+
+
+def web_code(room):
+    """「部屋の名前/鍵」を招待コードにする。"""
+    name, slash, key = room.partition("/")
+    return "%shttps://%s%s%s%s" % (CODE_PREFIX, name, _TUNNEL_TAIL, slash, key)
+
+
+def invite_link(code):
+    """インターネット用のコードを、開けば入室画面が出るリンクにする。
+    LAN 用は空(家の中の番号は、公開ページから渡しても意味が無い)。"""
+    got = parse_code(code)
+    if got is None or not tunnel_host(got[0]):
+        return ""
+    return ROOM_PAGE + got[0][len("wss://"):].replace(_TUNNEL_TAIL, "", 1)
+
+
 def tunnel_host(url):
     """インターネット用のコードなら、開くのを待つ相手の名前。ほかは空。"""
     from .tunnel import host_of
@@ -252,6 +310,8 @@ class CollabSession(QObject):
     chatReceived = Signal(str, str)
     #: 待合室: 使う TJA の知らせ(room_info)が変わった。
     roomChanged = Signal()
+    #: ゲスト: 途中で切れて入り直している最中か、が変わった。
+    awayChanged = Signal(bool)
     #: 自分から出たのではなく、部屋が終わった。理由は
     #: "kicked" / "full" / "old"(前の部屋のコード) / "lost"(切れた) / "fail"(繋がらなかった)。
     ended = Signal(str)
@@ -262,6 +322,21 @@ class CollabSession(QObject):
         self.name = name or "だれか"
         #: "off" / "host" / "guest"
         self.role = "off"
+        #: ゲスト: 切れて入り直している最中か。始めた時刻と、最後に繋ぎに行った時刻。
+        self._away = False
+        self._away_at = self._dial_at = 0.0
+        #: 繋がっている間に線の不具合が知らされたか(相手が閉じたのと見分ける)。
+        self._broke = False
+        #: 入り直した直後に、もう持っているチャットが届き直すぶん。
+        self._replay = []
+        #: 自分で決めた名前(ホストが付け直す前)。入り直すときに名乗る。
+        self._own_name = ""
+        self._away_timer = QTimer(self)
+        self._away_timer.setInterval(500)
+        self._away_timer.timeout.connect(self._away_step)
+        self._ping_timer = QTimer(self)
+        self._ping_timer.setInterval(int(PING_SEC * 1000))
+        self._ping_timer.timeout.connect(self._ping)
         #: ホスト: 繋がっているゲスト {QWebSocket: 名前}
         self._peers = {}
         #: ゲスト: ホストへの1本。
@@ -527,6 +602,7 @@ class CollabSession(QObject):
         sock.errorOccurred.connect(
             lambda _e, s=sock: self._on_join_error(s))
         self._sock = sock
+        self._own_name = self.name
         self._join_url = url
         self._join_left = JOIN_TRIES
         self.role = "guest"
@@ -569,7 +645,10 @@ class CollabSession(QObject):
 
     def _on_join_error(self, sock):
         """繋がらなかった。トンネルが広まる前かもしれないので試し直す。"""
-        if sock is not self._sock or self.role != "guest" or self._joined:
+        if sock is self._sock and self._joined:
+            self._broke = True
+        if (sock is not self._sock or self.role != "guest" or self._joined
+                or self._away):         # 入り直しは _away_step が受け持つ
             return
         self._join_left -= 1
         if self._join_left <= 0:
@@ -578,10 +657,15 @@ class CollabSession(QObject):
             # いまはこの線の知らせの最中なので、片付けはひと呼吸おいてから。
             QTimer.singleShot(0, lambda: self._give_up(sock))
             return
+        wait = JOIN_RETRY_SEC
+        if tunnel_host(self._join_url):
+            done = JOIN_TRIES_TUNNEL - self._join_left      # 何回試したか
+            if done <= len(JOIN_RETRY_FAST):
+                wait = JOIN_RETRY_FAST[done - 1]
         self.notice.emit(
             "合作: まだ繋がりません。%g 秒後にもう一度試します"
-            "(あと %d 回)" % (JOIN_RETRY_SEC, self._join_left))
-        QTimer.singleShot(int(JOIN_RETRY_SEC * 1000), self._retry_join)
+            "(あと %d 回)" % (wait, self._join_left))
+        QTimer.singleShot(int(wait * 1000), self._retry_join)
 
     def _give_up(self, sock):
         if sock is self._sock and not self._joined:
@@ -601,6 +685,11 @@ class CollabSession(QObject):
     def stop(self):
         """やめる。繋がっているものは全部閉じる。"""
         self._drop_watch()
+        self._away_timer.stop()
+        self._ping_timer.stop()
+        self._set_away(False)
+        self._broke = False
+        self._replay = []
         self._sum_timer.stop()
         # 待ち受けを先に閉じる(新しい相手が入ってこないように)。
         if self._door is not None:
@@ -866,6 +955,12 @@ class CollabSession(QObject):
         info = self._song_info(path)
         if info is None or sock is None:
             return
+        job = self._send_jobs.pop(sock, None)
+        if job is not None:
+            if job[0].name == path:     # 同じものを送っている最中
+                self._send_jobs[sock] = job
+                return
+            job[0].close()              # 音源が替わった。前のはやめる
         try:
             fh = open(path, "rb")
         except OSError:
@@ -874,7 +969,9 @@ class CollabSession(QObject):
                  "size": info["size"]}
         sock.sendTextMessage(encode(begin))
         self._send_jobs[sock] = [fh, 0, info["size"]]
-        QTimer.singleShot(0, lambda s=sock: self._pump_song(s))
+        job = self._send_jobs[sock]
+        QTimer.singleShot(0, lambda s=sock, j=job: (
+            self._send_jobs.get(s) is j and self._pump_song(s)))
 
     def _pump_song(self, sock):
         job = self._send_jobs.get(sock)
@@ -884,6 +981,12 @@ class CollabSession(QObject):
         if sock not in self._peers or not sock.isValid():
             fh.close()
             self._send_jobs.pop(sock, None)
+            return
+        if sock.bytesToWrite() >= SONG_CHUNK:
+            # 受け取りの遅い相手。溜め込むと音源が丸ごとメモリに載り、
+            # その人への書き込みやチャットも音源の後ろで待たされる。
+            QTimer.singleShot(20, lambda s=sock, j=job: (
+                self._send_jobs.get(s) is j and self._pump_song(s)))
             return
         chunk = fh.read(SONG_CHUNK)
         if not chunk:
@@ -895,7 +998,8 @@ class CollabSession(QObject):
         sock.sendBinaryMessage(chunk)
         job[1] = done + len(chunk)
         self.songProgress.emit(job[1], total, True)
-        QTimer.singleShot(0, lambda s=sock: self._pump_song(s))
+        QTimer.singleShot(0, lambda s=sock, j=job: (
+            self._send_jobs.get(s) is j and self._pump_song(s)))
 
     def _song_dest(self, name):
         root = collab_dir()
@@ -984,7 +1088,13 @@ class CollabSession(QObject):
 
     def _on_connected(self):
         self._joined = True
-        self.notice.emit("合作: 繋がりました")
+        self._broke = False
+        self._ping_timer.start()
+        if self._away:
+            self.name = self._own_name or self.name
+            self._replay = list(self.chat_log)
+        else:
+            self.notice.emit("合作: 繋がりました")
         self._send({"t": "hello", "who": self.name, "song": self.song,
                     "id": self.client_id})
         self.stateChanged.emit()
@@ -1005,9 +1115,83 @@ class CollabSession(QObject):
     def _on_guest_closed(self, sock):
         if sock is not self._sock or not self._joined:
             return              # 自分で出た / まだ繋がっていない(試し直す)
-        reason = self._end_reason or "lost"
+        reason = self._end_reason
+        if self._away and reason == "full":
+            reason = self._end_reason = ""      # 切れた自分がまだ数えられている
+        if not reason and (self._away or self._broke
+                           or sock.closeCode() != QWebSocketProtocol.CloseCodeNormal):
+            self._go_away()
+            return
+        reason = reason or "lost"
         self.notice.emit("合作: ホストとの繋がりが切れました")
         QTimer.singleShot(0, lambda: self._finish(sock, reason))
+
+    def _set_away(self, on):
+        if self._away != on:
+            self._away = on
+            self.awayChanged.emit(on)
+
+    def is_away(self):
+        return self._away
+
+    def _go_away(self):
+        """途中で切れた。手元はそのままで、同じ部屋へ入り直す。
+
+        ホストが部屋を閉じたとき(きちんと閉じる合図が来る)は、ここへ来ない。
+        入り直すと譜面が丸ごと届く。手元と違っていれば、受け取る側が手元の
+        ぶんを別の名前で残してから合わせる(_collab_take_full)。"""
+        self._joined = self._broke = False
+        self._ping_timer.stop()
+        if self._recv is not None:
+            self._song_cut = True
+        self._abort_recv()
+        now = time.monotonic()
+        if not self._away:
+            self._away_at = now
+            self.notice.emit("合作: 接続が切れました。入り直しています…")
+        self._dial_at = now
+        self._set_away(True)
+        self._away_timer.start()
+
+    #: 音源を受け取っている途中で切れたか。
+    _song_cut = False
+
+    def _away_step(self):
+        sock = self._sock
+        if not self._away or sock is None or self.role != "guest":
+            self._away_timer.stop()
+            return
+        now = time.monotonic()
+        if self._joined:
+            if now - self._dial_at > AWAY_DIAL_SEC:
+                sock.abort()            # 繋がったが、部屋の中身が届かない
+            return
+        if now - self._away_at > AWAY_SEC:
+            self._away_timer.stop()
+            self._finish(sock, "lost")
+            return
+        if sock.state() == QAbstractSocket.UnconnectedState:
+            if now - self._dial_at >= AWAY_RETRY_SEC:
+                self._dial_at = now
+                sock.open(QUrl(self._join_url))
+        elif now - self._dial_at > AWAY_DIAL_SEC:
+            self._dial_at = now
+            sock.abort()
+
+    def _back(self):
+        """入り直せた(譜面か、開始前なら名簿が届いた)。"""
+        if not self._away:
+            return
+        self._away_timer.stop()
+        self._set_away(False)
+        self.notice.emit("合作: 入り直しました")
+        if self._song_cut:
+            self._song_cut = False
+            self.request_song(self._want_song)
+
+    def _ping(self):
+        if self.role == "guest" and self._joined and self._sock is not None:
+            self._sock.ping()
 
     def _finish(self, sock, reason):
         if sock is self._sock:
@@ -1125,6 +1309,9 @@ class CollabSession(QObject):
             who = (self._peers[sock] if self.role == "host"
                    else str(msg.get("who") or ""))
             text = " ".join(str(msg.get("text") or "").split())[:CHAT_MAX]
+            if (who, text) in self._replay:     # 入り直して、同じものが届き直した
+                self._replay.remove((who, text))
+                return
             if who and text:
                 if self.role == "host":
                     self._send({"t": "chat", "who": who, "text": text}, skip=sock)
@@ -1154,6 +1341,8 @@ class CollabSession(QObject):
             keep = set(self._roster) - {self.name}
             for who in [k for k in self._here if k not in keep]:
                 self._here.pop(who, None)
+            if not self.started:
+                self._back()
             self.stateChanged.emit()
             return
         if t == "you":
@@ -1176,6 +1365,8 @@ class CollabSession(QObject):
             self.history.clear()        # 本文が丸ごと替わったので、積んだものは使えない
             first, self.started = not self.started, True
             self.fullTextReceived.emit(str(msg.get("text") or ""), self.rev)
+            self._replay = []
+            self._back()
             if first:
                 self.stateChanged.emit()
             return
@@ -1249,6 +1440,9 @@ class CollabSession(QObject):
                 return
             fh, done, total, name = rec
             fh.close()
+            if done < total:
+                self.notice.emit("合作: 音源が途中までしか届きませんでした")
+                return
             dst = self._song_dest(name)
             try:
                 if os.path.exists(dst):

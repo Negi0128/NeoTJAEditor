@@ -284,6 +284,12 @@ def main():
     from neotja import game_screen as _gs_fmt
     _gs_fmt.apply_gl_surface_format(settings_mod.load_settings())
     app = QApplication(sys.argv)
+    # 招待リンクから起こされ、もう動いているものがあれば、渡して終わる。
+    from neotja import room_link
+    link = room_link.link_in(sys.argv)
+    if link and room_link.send(link):
+        _close_boot_splash()
+        return
     # 確認の窓の Yes / No / Cancel を日本語に。
     from neotja import qt_ja
     qt_ja.install(app)
@@ -304,10 +310,14 @@ def main():
     win.show()
     _close_boot_splash()
     win.start_discord_presence()
+    win._room_link = room_link.Receiver(win.collab_open_link, win)
+    if link:
+        win._room_link.take(link)
     _schedule_old_player_cleanup()
     from PySide6.QtCore import QTimer
     from neotja import tool_store
     QTimer.singleShot(1500, tool_store.warm_up)
+    QTimer.singleShot(2000, room_link.register)
     if os.environ.get("NEOTJA_CRASH_SELFTEST") == "1":
         # 窓が出てから落とす。import の途中ではなく、ふだん落ちているのと
         # 同じ「Qt が回っている最中」で確かめたいため。

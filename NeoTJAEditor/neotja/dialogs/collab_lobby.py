@@ -179,7 +179,7 @@ class CollabLobby(QWidget):
                 self.add_chat(who, text)
 
         row = QHBoxLayout()
-        self.btn_code = QPushButton("招待コードをコピー")
+        self.btn_code = QPushButton("招待リンクをコピー")
         self.btn_code.clicked.connect(self._copy_code)
         self.btn_export = QPushButton("書き出す…")
         menu = QMenu(self.btn_export)
@@ -265,8 +265,9 @@ class CollabLobby(QWidget):
     def _copy_code(self):
         code = self._mw.collab_invite_code()
         if code:
-            QApplication.clipboard().setText(code)
-            self._mw.statusBar().showMessage("招待コードをコピーしました", 4000)
+            from neotja.collab import invite_link
+            QApplication.clipboard().setText(invite_link(code) or code)
+            self._mw.statusBar().showMessage("招待リンクをコピーしました", 4000)
 
     def _export_source(self):
         mw = self._mw

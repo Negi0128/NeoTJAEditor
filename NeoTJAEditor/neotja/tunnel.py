@@ -48,7 +48,7 @@ URL_RE = re.compile(r"https://[a-z0-9][a-z0-9\-]*\.trycloudflare\.com")
 #: 工夫では縮まらない。3分で諦めていたため、届く前に自分で閉じていた。
 #: 待つのは無料なので長めに取る(退室すればいつでも止まる)。
 READY_TIMEOUT_SEC = 1800.0
-#: 名前が引けたかを聞く相手。順ぐりに聞く。
+#: 名前が引けたかを聞く相手。同時に聞き、先に引けたほうで進む。
 #:
 #: この PC の設定(ルーター)には聞かない。まだ無いうちに聞くと「無い」と
 #: いう答えが手前にしばらく残り、載ったあとも気づくのが遅れうる。
@@ -110,8 +110,10 @@ class NameWatch(QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._host = ""
-        self._dns = None
-        self._turn = self._fail = 0
+        #: 聞いている最中のもの。{聞く相手: QDnsLookup}。"" はこの PC の設定。
+        self._asking = {}
+        #: 続けて聞けなかった回数。{聞く相手: 回数}
+        self._fails = {}
         self._blocked = False
         self._t0 = self._next = 0.0
         self._tick = QTimer(self)
@@ -121,7 +123,7 @@ class NameWatch(QObject):
     def start(self, host):
         self.stop()
         self._host = host
-        self._turn = self._fail = 0
+        self._fails = {}
         self._blocked = False
         self._t0 = self._next = _now()
         self._tick.start()
@@ -130,49 +132,58 @@ class NameWatch(QObject):
     def stop(self):
         self._tick.stop()
         self._host = ""
-        dns, self._dns = self._dns, None
-        if dns is not None:
+        asking, self._asking = self._asking, {}
+        for lk in asking.values():
             try:
-                dns.finished.disconnect()
+                lk.finished.disconnect()
             except (RuntimeError, TypeError):
                 pass
-            dns.abort()
-            dns.deleteLater()
+            lk.abort()
+            lk.deleteLater()
 
     def _on_tick(self):
         self.waiting.emit(_now() - self._t0)
-        if self._host and self._dns is None and _now() >= self._next:
+        if self._host and _now() >= self._next:
             self._ask()
 
     def _ask(self):
-        self._next = _now() + DNS_RETRY_SEC
-        lk = QDnsLookup(QDnsLookup.A, self._host, self)
-        if not self._blocked:
-            lk.setNameserver(QHostAddress(
-                DNS_SERVERS[self._turn % len(DNS_SERVERS)]))
-            self._turn += 1
-        lk.finished.connect(lambda l=lk: self._on_dns(l))
-        self._dns = lk
-        lk.lookup()
+        """全員へ同時に聞く。前の答えがまだの相手には重ねない。
 
-    def _on_dns(self, lk):
+        順ぐりに聞いていた頃は、片方が黙ると答えを待つ間もう片方へも
+        聞けなかった。"""
+        self._next = _now() + DNS_RETRY_SEC
+        for server in (("",) if self._blocked else DNS_SERVERS):
+            if server in self._asking:
+                continue
+            lk = self._lookup(server)
+            lk.finished.connect(
+                lambda s=server, l=lk: self._on_answer(s, l))
+            self._asking[server] = lk
+            lk.lookup()
+
+    def _lookup(self, server):
+        lk = QDnsLookup(QDnsLookup.A, self._host, self)
+        if server:
+            lk.setNameserver(QHostAddress(server))
+        return lk
+
+    def _on_answer(self, server, lk):
         err = lk.error()
         found = err == QDnsLookup.NoError and bool(lk.hostAddressRecords())
         lk.deleteLater()
-        if self._dns is lk:
-            self._dns = None
-        if not self._host:
-            return
+        if self._asking.get(server) is not lk:
+            return                        # やめた後に届いた答え
+        del self._asking[server]
         if found:
             self.stop()
             self.ready.emit()
         elif err in (QDnsLookup.NoError, QDnsLookup.NotFoundError):
-            self._fail = 0
+            self._fails[server] = 0
         else:
-            # 外の名前サーバーへ聞けない回線(学校・会社など)。続くようなら
-            # この PC の設定で聞く。
-            self._fail += 1
-            if self._fail >= 2 * len(DNS_SERVERS):
+            # 外の名前サーバーへ聞けない回線(学校・会社など)。全員が続けて
+            # 駄目なら、この PC の設定で聞く。
+            self._fails[server] = self._fails.get(server, 0) + 1
+            if all(self._fails.get(s, 0) >= 2 for s in DNS_SERVERS):
                 self._blocked = True
 
 

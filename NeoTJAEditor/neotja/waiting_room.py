@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel,
                                QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from neotja.chat_panel import ChatPanel
+from neotja.collab import invite_link
 from neotja.settings import icon_path
 from neotja.start_screen import (COLUMN_WIDTH, COURSE_COLOR_KEY, ElidedText,
                                  GlassCard, StartScreen, _icon_pixmap,
@@ -197,7 +198,8 @@ class WaitingRoom(QWidget):
             iv = QHBoxLayout(inv)
             iv.setContentsMargins(22, 14, 22, 14)
             iv.setSpacing(18)
-            iv.addWidget(_label("招待コード", "h1"))
+            self.lbl_invite = _label("招待リンク", "h1")
+            iv.addWidget(self.lbl_invite)
             iv.addWidget(self.lbl_code, 1)
             iv.addWidget(self.lbl_code_note)
             iv.addWidget(self.btn_copy)
@@ -235,8 +237,15 @@ class WaitingRoom(QWidget):
     # ------------------------------------------------------------------
     def set_code(self, code, note=""):
         """招待コードを入れる。まだ無ければ code="" で note だけ出す。
-        code と note の両方なら、コードの右に note を小さく添える。"""
-        self._code = str(code or "")
+        code と note の両方なら、コードの右に note を小さく添える。
+
+        見せるのも渡すのもリンクにする。LAN 用はリンクにできないので
+        コードのまま。"""
+        link = invite_link(code)
+        self._code = link or str(code or "")
+        if self._host:
+            self.lbl_invite.setText("招待コード" if self._code and not link
+                                    else "招待リンク")
         self.lbl_code.setText(self._code or str(note or ""))
         self.lbl_code.setToolTip(self._code)
         self.btn_copy.setEnabled(bool(self._code))

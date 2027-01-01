@@ -3535,7 +3535,12 @@ class MainWindow(QMainWindow):
         lbl.setGeometry(self.rect())
         lbl.raise_()
         lbl.show()
-        QApplication.processEvents()
+        if self._collab_applying:
+            # 合作で届いた譜面を開いている。ここで溜まった知らせを回すと、続きの
+            # 書き込みが**入れ替える前の本文**に当たって失われる。絵だけ出す。
+            lbl.repaint()
+        else:
+            QApplication.processEvents()
 
     def _end_loading(self):
         lbl = getattr(self, "_loading_overlay", None)
@@ -4732,6 +4737,9 @@ class MainWindow(QMainWindow):
 
     #: 位置を比べるときの余裕。画面の位置は 1/192 に丸めてあるのに、本文側は
     #: 「小節の何個目 / 全部で何個」なので、小節を 10 等分したような所では
+        if shared and self._collab.is_away():
+            self.statusBar().showMessage("合作: 入り直しています。少し待ってください", 4000)
+            return None
     #: 両者が 1/192 未満だけ食い違う。端の音符が落ちないよう、その幅ぶん
     #: 外へ広げて渡す(1/384 = 1/192 の半分。隣の目盛は拾わない)。
     _SPAN_TOL = 1.0 / 384.0
@@ -4825,6 +4833,27 @@ class MainWindow(QMainWindow):
             # 一緒に選ぶと空行が1つずつ増えていく。
             while end > start and text[end - 1] in ("\n", "\r"):
                 end -= 1
+    def _patch_preview_remote(self, before, after):
+        """合作で届いた書き込みが音符だけなら、解析を待たずに画面へ入れる。
+
+        解析は書き込みが静まってから走るので、皆が書いていると人の音符が
+        なかなか出なかった。直せないものは今までどおり解析に任せる(どちらに
+        しても後で走り、結果が同じなら貼り直さない)。"""
+        shown = self._shown_preview
+        if shown is None or shown[0] != before or not shown[1]:
+            return False
+        try:
+            timing = self.preview_dock.chart_edit.note_timing
+            out = edit_fast.after_remote(shown[1], timing, before, after)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+            return False
+        if out is None:
+            return False
+        self.preview_dock.apply_note_patch(after, out)
+        self._shown_preview = (after, out, shown[2])
+        return True
+
             tc.setPosition(to_qt(text, start))
             tc.setPosition(to_qt(text, end), QTextCursor.KeepAnchor)
         else:
@@ -5329,10 +5358,10 @@ class MainWindow(QMainWindow):
     #: 終了の途中か(合作中かの確認を出さない)。
     _closing = False
 
-    def _collab_ask(self, mode):
+    def _collab_ask(self, mode, code=""):
         """名前(と合言葉)を聞く。やめたら None。"""
         from neotja.dialogs.collab_enter_dialog import CollabEnterDialog
-        dlg = CollabEnterDialog(mode, self._collab_default_name(), self)
+        dlg = CollabEnterDialog(mode, self._collab_default_name(), self, code)
         if dlg.exec() != QDialog.Accepted:
             return None
         name = dlg.name()
@@ -5433,7 +5462,7 @@ class MainWindow(QMainWindow):
         """招待コードで入室して待合室へ。"""
         if not self._unsaved_check():
             return
-        got = self._collab_ask("join")
+        got = self._collab_ask("join", code)
         if got is None:
             return
         name, code = got
@@ -5450,6 +5479,8 @@ class MainWindow(QMainWindow):
         cid = self.config_data.get("collab_id")
         if not cid:
             import uuid
+        cs.awayChanged.connect(lambda _on: self._collab_lock_check())
+        cs.awayChanged.connect(lambda _on: self._collab_update_title())
             cid = self.config_data["collab_id"] = uuid.uuid4().hex
             settings_mod.save_settings(self.config_data)
         return cid
@@ -5579,6 +5610,25 @@ class MainWindow(QMainWindow):
             page.chat.add(who, self._collab_peer_color(who), text)
         lobby = self._collab_lobby
         if lobby is not None:
+        self._collab_join_with("")
+
+    def collab_open_link(self, code):
+        """開かれた招待リンク(room_link)。名前を確かめる画面を出すところまで。
+        まだ出せないときは False(あとでもう一度呼ばれる)。"""
+        if (not self.isVisible() or QApplication.activeModalWidget() is not None
+                or QApplication.activePopupWidget() is not None):
+            return False
+        if self.isMinimized():
+            self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        self.raise_()
+        self.activateWindow()
+        if self._collab is not None and self._collab.is_on():
+            self._collab_tell("いまのルームを退室してから、もう一度リンクを開いてください。")
+            return True
+        self._collab_join_with(code)
+        return True
+
+    def _collab_join_with(self, code):
             lobby.add_chat(who, text)
         if page is None and (lobby is None or not lobby.isVisible()):
             self._collab_unread += 1
@@ -5897,7 +5947,14 @@ class MainWindow(QMainWindow):
         """相手の居場所が届いた。作譜ペインと文字エディタの両方へ出す。"""
         if not who:
             return
-        self._collab_paint_peers()
+        # 大勢が動かすと1人ずつ描き直すことになるので、少し溜めてまとめて描く。
+        if self._collab_peers_timer is None:
+            t = self._collab_peers_timer = QTimer(self)
+            t.setSingleShot(True)
+            t.setInterval(self.COLLAB_PEERS_MS)
+            t.timeout.connect(self._collab_paint_peers)
+        if not self._collab_peers_timer.isActive():
+            self._collab_peers_timer.start()
         # 「視点を追従」にしている相手なら、自分が止まっている間だけ付いていく。
         if (who == self.collab_follow_who and chart_t > -1.0e8
                 and not self.preview_dock.audio.is_playing()):
@@ -6041,6 +6098,10 @@ class MainWindow(QMainWindow):
             now = self.editor.toPlainText()
             p = from_qt(now, pos)
             cs.lock_measures(collab_ot.measures_touched(now, p, len(ins)))
+    #: 居場所の描き直しをまとめる間(ミリ秒)。画面の1コマより短くする。
+    COLLAB_PEERS_MS = 8
+    _collab_peers_timer = None
+
 
     def _collab_take_ops(self, ops):
         """同時に書く: 他人の書き換え(順番どおりにずらし済み)を当てる。"""
@@ -6090,6 +6151,8 @@ class MainWindow(QMainWindow):
         text = self.editor.toPlainText()
         tc = self.editor.textCursor()
         a = from_qt(text, tc.selectionStart())
+    _collab_lines_key = None
+
         b = from_qt(text, tc.selectionEnd())
         who = self._collab_locked_for(text, a, b - a)
         if who != self._collab_lock_who:
@@ -6100,6 +6163,12 @@ class MainWindow(QMainWindow):
                     "合作: この小節は%sです" % who, 4000)
 
     def _collab_take_full(self, text, _rev):
+        # 再生中は譜面時刻だけが動き続ける。行も本文も同じなら敷き直さない。
+        key = (doc.revision(), [(who, v[0], self._collab_peer_color(who))
+                                for who, v in sorted((here or {}).items())])
+        if key == self._collab_lines_key:
+            return
+        self._collab_lines_key = key
         """本文を丸ごと貰った(入った直後・ずれを直すとき)。
 
         **入った直後は、貰った譜面を合作フォルダへ保存してそれを開く。**
@@ -6176,7 +6245,8 @@ class MainWindow(QMainWindow):
             self._collab_tag = ""
         else:
             self._collab_tag = "  [合作 %s / %d人]" % (
-                "ホスト" if cs.role == "host" else "参加", len(cs.people()))
+                "ホスト" if cs.role == "host" else
+                "入り直し中" if cs.is_away() else "参加", len(cs.people()))
         self._refresh_title()
         on = cs is not None and cs.is_on() and cs.started
         self._collab_apply_rights(on and not cs.can_edit_all())
@@ -6213,6 +6283,7 @@ class MainWindow(QMainWindow):
     collab_follow_who = ""
     #: この時刻までは自分の再生/停止を知らせない(合わせただけのものを
     #: 自分の操作として送り返すと、互いに追っているとき止まらなくなる)。
+        self._patch_preview_remote(before, cur)
     _collab_play_quiet = 0.0
     _collab_play_applying = False
 
@@ -6234,6 +6305,11 @@ class MainWindow(QMainWindow):
         """許可の無い人は、音符・HS・ゴーゴー・小節線の表示だけ書ける
         (利用者の指定 2026-12-23)。ほかの口はここで押せなくする。"""
         if limited == self._collab_limited:
+        if cs.is_away():
+            # 切れている間に書いても届かない。入り直すまで打てなくする。
+            self._collab_lock_who = "(入り直し中)"
+            self.editor.setReadOnly(True)
+            return
             return
         self._collab_limited = limited
         on = not limited
@@ -6310,7 +6386,7 @@ class MainWindow(QMainWindow):
         last = None
         try:
             for op in group:
-                cur = self.editor.toPlainText()
+        cur = before = self.editor.toPlainText()
                 if collab_ot.base_length(op) != len(cur):
                     break               # ずれた(届いた丸ごとの本文などで)。ここでやめる
                 for pos, rm, ins in collab_ot.to_edits(op):

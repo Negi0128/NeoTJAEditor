@@ -6,8 +6,11 @@
 """
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFormLayout, QLabel,
-                               QLineEdit, QVBoxLayout)
+from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox,
+                               QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+                               QPushButton, QVBoxLayout)
+
+from neotja.collab import invite_link, invites_in
 
 #: 名前の長さ。相手の画面の名札に出るので、長すぎると譜面が隠れる。
 #:
@@ -33,7 +36,7 @@ def clip_name(s):
 class CollabEnterDialog(QDialog):
     """mode は "create"(ルームを作る) か "join"(入室)。"""
 
-    def __init__(self, mode, default_name="", parent=None):
+    def __init__(self, mode, default_name="", parent=None, code=""):
         super().__init__(parent)
         self._mode = "join" if mode == "join" else "create"
         self.setWindowTitle("ルームを作成" if self._mode == "create"
@@ -58,8 +61,15 @@ class CollabEnterDialog(QDialog):
         self.ed_code = None
         if self._mode == "join":
             self.ed_code = QLineEdit()
-            self.ed_code.setPlaceholderText("渡された招待コードを貼ってください")
-            form.addRow("招待コード:", self.ed_code)
+            self.ed_code.setPlaceholderText("渡された招待リンクを貼ってください")
+            self.ed_code.textChanged.connect(lambda _t: self._warn.setText(""))
+            self.btn_link = QPushButton("リンクで入室")
+            self.btn_link.setAutoDefault(False)
+            self.btn_link.clicked.connect(self._use_link)
+            row = QHBoxLayout()
+            row.addWidget(self.ed_code, 1)
+            row.addWidget(self.btn_link)
+            form.addRow("招待リンク:", row)
         lay.addLayout(form)
 
         self._warn = QLabel("")
@@ -73,7 +83,12 @@ class CollabEnterDialog(QDialog):
             "ルームを作る" if self._mode == "create" else "入室する")
         lay.addWidget(bb)
         self.resize(460, 170)
-        (self.ed_code or self.ed_name).setFocus(Qt.OtherFocusReason)
+        if self.ed_code is not None and code:
+            self.ed_code.setText(invite_link(code) or code)
+            self.ed_code.setCursorPosition(0)
+            self.ed_name.setFocus(Qt.OtherFocusReason)
+        else:
+            (self.ed_code or self.ed_name).setFocus(Qt.OtherFocusReason)
 
     def name(self):
         return self.ed_name.text().strip()
@@ -92,6 +107,17 @@ class CollabEnterDialog(QDialog):
             self.ed_name.blockSignals(False)
         self._warn.setText("")
 
+    def _use_link(self):
+        """コピーしてある招待で、そのまま入室する。"""
+        found = invites_in(QApplication.clipboard().text())
+        if len(found) != 1:
+            self._warn.setText("招待が2つ以上あります。1つだけコピーしてください。" if found
+                               else "コピーした文字の中に、招待が見つかりません。")
+            return
+        self.ed_code.setText(invite_link(found[0]) or found[0])
+        self.ed_code.setCursorPosition(0)
+        self._try_accept()
+
     def _try_accept(self):
         """空のまま進ませない。名無しだと相手の画面で誰だか分からない。"""
         if not self.name():
@@ -99,7 +125,16 @@ class CollabEnterDialog(QDialog):
             self.ed_name.setFocus(Qt.OtherFocusReason)
             return
         if self._mode == "join" and not self.code():
-            self._warn.setText("招待コードを貼ってください。")
+            self._warn.setText("招待リンクを貼ってください。")
             self.ed_code.setFocus(Qt.OtherFocusReason)
             return
+        if self._mode == "join":
+            # 案内文ごと貼られたら、中の招待だけにする。手で打った LAN の
+            # 番号などは、これまでどおりそのまま渡す。
+            found = invites_in(self.code())
+            if len(found) > 1:
+                self._warn.setText("招待が2つ以上あります。1つだけ貼ってください。")
+                return
+            if found:
+                self.ed_code.setText(found[0])
         self.accept()

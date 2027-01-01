@@ -253,66 +253,88 @@ def measure_index(text):
     (無ければ "")、measure は 1 始まり。#START〜#END の外は None。
     分岐(#N/#E/#M)は Neo の小節番号と同じく1回ぶんで数える。
     """
+    return list(_measure_rows(text))
+
+
+#: 直前に数えた本文と答え。1回の書き込みで同じ本文を2〜3回聞かれるため。
+_rows_memo = ("", (None,))
+
+
+def _measure_rows(text):
+    """measure_index の中身。書き換えない約束で、覚えてあるものを返す。
+
+    書くたびに譜面の頭から数えるので、行の大半を占める音符の行を先に
+    見分けて、文字の変換や正規表現を通さない(実測 2026-12-30: 2.8 万行で
+    43ms かかっていた)。"""
+    global _rows_memo
+    if _rows_memo[0] == text:
+        return _rows_memo[1]
     out = []
+    add = out.append
     course = ""
     inside = False
     count = 0
-    pending = False            # 小節の途中(まだ「,」が来ていない)
     branch_base = branch_max = 0
     in_branch = False
+    key = None                 # いまの小節の住所(count が動いたら作り直す)
     for line in text.split("\n"):
-        body = line.split("//")[0]
-        head = body.strip()
-        up = head.upper()
-        m = _COURSE_RE.match(body)
-        if m and not inside:
-            course = m.group(1)
-            out.append(None)
+        if inside and "#" not in line:
+            if key is None:
+                key = (course, count + 1)
+            add(key)
+            if "," in line:
+                n = line.partition("//")[0].count(",")
+                if n:
+                    count += n
+                    key = None
             continue
+        body = line.partition("//")[0]
+        head = body.strip()
+        if not inside:
+            m = _COURSE_RE.match(body) if ":" in body else None
+            if m:
+                course = m.group(1)
+            elif head[:6].upper() == "#START":
+                inside, count, key = True, 0, None
+            add(None)
+            continue
+        up = head.upper()
         if up.startswith("#START"):
-            inside, count, pending = True, 0, False
-            out.append(None)
+            count, key = 0, None
+            add(None)
             continue
         if up.startswith("#END"):
             inside = False
-            out.append(None)
-            continue
-        if not inside:
-            out.append(None)
+            add(None)
             continue
         if up.startswith("#BRANCHSTART"):
             in_branch = True
             branch_base = branch_max = count
         elif up.startswith("#BRANCHEND"):
             in_branch = False
-            count = max(count, branch_max)
+            count, key = max(count, branch_max), None
         elif in_branch and up in ("#N", "#E", "#M"):
             branch_max = max(branch_max, count)
-            count = branch_base
-            pending = False
-        # この行が属する小節(行の頭の時点で、まだ閉じていない小節)。
-        first = count + 1
+            count, key = branch_base, None
+        if key is None:
+            key = (course, count + 1)
+        add(key)
         if not head.startswith("#"):
-            for ch in body:
-                if ch == ",":
-                    count += 1
-                    pending = False
-                elif ch.isdigit():
-                    pending = True
-        out.append((course, max(1, first)))
+            n = body.count(",")
+            if n:
+                count += n
+                key = None
+    out = tuple(out)
+    _rows_memo = (text, out)
     return out
 
 
 def measures_touched(text, pos, rm):
     """text の [pos, pos+rm] にかかる小節の住所の集合。"""
-    idx = measure_index(text)
+    idx = _measure_rows(text)
     a = text.count("\n", 0, max(0, pos))
     b = text.count("\n", 0, max(0, min(len(text), pos + rm)))
-    keys = set()
-    for ln in range(a, b + 1):
-        if 0 <= ln < len(idx) and idx[ln] is not None:
-            keys.add(idx[ln])
-    return keys
+    return {k for k in idx[a:b + 1] if k is not None}
 
 
 # ----------------------------------------------------------------------

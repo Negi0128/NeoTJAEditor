@@ -9,6 +9,7 @@
 ここで作ったものはそれまでのつなぎ(結果は全体の解析と同じになるよう
 試験で比べている)。
 """
+import re
 from bisect import bisect_left, bisect_right
 
 from . import se_text
@@ -258,3 +259,64 @@ def after_place(preview, timing, before, after, final, m, slot, grid, char):
         out = add_tail_bar(out, last[0] + length, length,
                            final.count("\n", 0, q) + 1)
     return out
+
+
+#: after_remote が見る行の形。1行で1小節、連打や風船の無いもの。
+_PLAIN_BAR = re.compile(r"[ \t]*([0-4]+),[ \t]*(//.*)?")
+#: 一度に当てる音符の上限。これより多いなら解析し直すほうが早い。
+_REMOTE_MAX = 24
+
+
+def _bar_changes(a, b):
+    """1小節ぶんの並び a → b で変わった音符 [(スロット, 刻み, 文字)]。
+    刻みが違っても、同じ拍の同じ音符は変わっていないものとして扱う。"""
+    from math import gcd
+
+    def notes(s):
+        out = {}
+        for i, ch in enumerate(s):
+            if ch != "0":
+                g = gcd(i, len(s))
+                out[(i // g, len(s) // g)] = ch
+        return out
+    old, new = notes(a), notes(b)
+    # 消すほうを先に。同じ所の置き換えは1回で済む。
+    return [(i, n, new.get((i, n), "0"))
+            for i, n in sorted(old.keys() | new.keys(),
+                               key=lambda k: ((k in new), k[0] / k[1]))
+            if old.get((i, n)) != new.get((i, n))]
+
+
+def after_remote(preview, timing, before, after):
+    """合作で届いた書き込みを、前の再生用データに当てる。
+
+    行数が同じで、変わったのが「1行1小節の普通の音符」だけのときに限る。
+    それ以外(命令・分岐・連打・行の増減)は None。"""
+    if not preview or timing is None or preview.get("has_branches"):
+        return None
+    bars = preview.get("bar_lines") or []
+    if not bars or len(bars) != len(preview.get("bar_times") or []):
+        return None
+    old, new = before.split("\n"), after.split("\n")
+    if len(old) != len(new):
+        return None
+    todo = []
+    for no, (a, b) in enumerate(zip(old, new), 1):
+        if a == b:
+            continue
+        m = bisect_left(bars, no)
+        if (m >= len(bars) or bars[m] != no
+                or (m + 1 < len(bars) and bars[m + 1] <= no)):
+            return None
+        x, y = _PLAIN_BAR.fullmatch(a), _PLAIN_BAR.fullmatch(b)
+        if x is None or y is None or x[2] != y[2]:
+            return None
+        todo += [(m,) + c for c in _bar_changes(x[1], y[1])]
+        if len(todo) > _REMOTE_MAX:
+            return None
+    out = preview
+    for m, slot, grid, char in todo:
+        out = after_place(out, timing, after, after, after, m, slot, grid, char)
+        if out is None:
+            return None
+    return dict(out) if todo else None

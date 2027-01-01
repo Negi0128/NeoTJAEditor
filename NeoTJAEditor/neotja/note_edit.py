@@ -3503,12 +3503,21 @@ def open_regions(text, course_range):
     body = course_body_span(text, course_range)
     if body is None:
         return []
-    out = []
-    for kind in REGION_COMMANDS:
-        lines = _region_lines(text, body, kind)
-        if lines and lines[-1][1]:
-            out.append(kind)
-    return out
+    # 効くのは種類ごとの最後の印だけ。後ろの小節から見て、全種類そろったら
+    # やめる(位置は要らないので音符も数えない)。
+    names = {n: (kind, i == 0) for kind, pair in REGION_COMMANDS.items()
+             for i, n in enumerate(pair)}
+    last = {}
+    for a, b in reversed(measure_spans(text, body)):
+        if text.find("#", a, b) < 0:
+            continue
+        for line in reversed(text[a:b].split("\n")):
+            got = names.get(_command_name(line)) if "#" in line else None
+            if got is not None:
+                last.setdefault(*got)
+        if len(last) == len(REGION_COMMANDS):
+            break
+    return [kind for kind in REGION_COMMANDS if last.get(kind)]
 
 
 class OpenRegionError(ValueError):

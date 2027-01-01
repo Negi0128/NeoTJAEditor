@@ -404,7 +404,7 @@ class WaitingRoomTest(unittest.TestCase):
             names = []
             guests = []
 
-            def ask(win, mode):
+            def ask(win, mode, code=""):
                 return names.pop(0), (host._collab.code() if mode == "join" else "")
 
             def join(name, cid):
