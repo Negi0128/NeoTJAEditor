@@ -22,7 +22,7 @@ def _dummy_art():
         p.fill(QColor(200, 150, 50, 255))
         return p
     art = {k: pm(1280, 720) if k == "gold" else pm(906, 336) for k in end_effect.ART}
-    art["fc"] = [pm(950, 320)] * 4
+    art["fc_text"] = [pm(440, 155)] * 4
     art["failed"] = [pm(600, 230)] * 4
     art["paper_in"] = [pm(214, 175)] * 3
     art["paper_loop"] = [pm(214, 175)] * 2
@@ -34,7 +34,7 @@ class SkinMapTest(unittest.TestCase):
         for rel in list(end_effect.ART.values()) + list(end_effect.SOUND.values()):
             self.assertIsNotNone(skin_map.lookup(rel), rel)
         for pat, n in (end_effect.PAPER_IN, end_effect.PAPER_LOOP,
-                       end_effect.FC_FRAMES, end_effect.FAILED_FRAMES):
+                       end_effect.FAILED_FRAMES):
             for i in range(n):
                 self.assertIsNotNone(skin_map.lookup(pat % i), pat % i)
 
@@ -78,7 +78,7 @@ class PreloadTest(unittest.TestCase):
         self.skin = tmp.name
         rels = list(end_effect.ART.values())
         for pat, n in (end_effect.PAPER_IN, end_effect.PAPER_LOOP,
-                       end_effect.FC_FRAMES, end_effect.FAILED_FRAMES):
+                       end_effect.FAILED_FRAMES):
             rels += [pat % i for i in range(n)]
         for rel in rels:
             path = os.path.join(self.skin, rel)
@@ -101,8 +101,8 @@ class PreloadTest(unittest.TestCase):
         self.assertIsInstance(art["gold"], QPixmap)
         self.assertIsInstance(art["paper_in"][0], QPixmap)
         self.assertIsInstance(art["donda_letters"][0][0][0], QPixmap)
-        self.assertNotIn("fc", art)
-        self.assertIsNone(end_effect.cached(self.skin, "fullcombo"))
+        self.assertNotIn("failed", art)
+        self.assertIsNone(end_effect.cached(self.skin, "failed"))
         end_effect.preload(self.skin, "play")
         self._wait()
         for kind in ("fullcombo", "failed"):

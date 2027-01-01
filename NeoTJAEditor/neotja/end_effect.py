@@ -39,6 +39,7 @@ ART = {
     "fan_r": "9_End/DondaFullCombo/Fan/R.png",
     "star": "9_End/Clear/Star.png",
     "fc_loop": "9_End/FullCombo/FullCombo_Loop.png",
+    "fc_white": "9_End/FullCombo/44.png",
     "clear_chara": "9_End/Clear/Clear_Chara.png",
     "failed_loop": "9_End/ClearFailed/Clear_Failed1.png",
 }
@@ -107,13 +108,42 @@ FAILED_LOOP_DX, FAILED_LOOP_Y, FAILED_LOOP_H = -3, 47, 150
 #: 傾ききって止まる(利用者の指定 2026-12-23。実機の動画も同じ動き)。
 FAILED_TILT_F = (70, 71)
 
-#: フルコンボ。TNDE が描き上げてある66コマ(950x320)を30コマ/秒で流し、
-#: そのあとは最後のコマに Loop(扇と文字だけの3段、各155)を重ねて光らせる。
-FC_FRAMES = ("9_End/FullCombo/%d.png", 66)
+#: フルコンボ。TNDE は描き上げた66コマ(950x320)を30コマ/秒で流すが、それだと
+#: かくついて見える(利用者の指摘 2027-01-01)。コマは手元にある部品(Bachi.png・
+#: 扇・クリア成功の文字)を並べただけのものだと分かったので、66コマを1枚ずつ
+#: 絵合わせで測った位置を間もつないで描く。「フルコンボ!!」の文字だけは部品が
+#: 無いので、コマ(白)と Loop(金)から切り出す。
 #: コマの左上(TNDE の座標)。横はレーンの中央(CENTER_X)に、縦はバチの
 #: 足元をドンダフルコンボの立ち位置(y=343)に合わせた。
 FC_X, FC_Y = CENTER_X - 475, 52
-#: Loop の1段がコマのどこに重なるか(66コマ目と突き合わせた)。
+#: 左のバチの位置。(f, コマの中の左上 x, y)。右は CENTER_X を軸に入れ替える。
+_FC_PATH = (
+    (0, 370, 135), (4.5, 370, 135), (5, 358, 135), (6, 333, 135), (7, 307, 135),
+    (8, 281, 135), (9, 259, 135), (10, 238, 135), (11, 220, 135), (12, 205, 135),
+    (13, 191, 135), (14, 181, 135), (15, 172, 135), (16, 166, 135), (17, 163, 135),
+    (19, 160, 135), (21.5, 160, 135), (22, 137, 135), (23.5, 137, 135),
+    (24, 166, 114), (26.5, 166, 114), (27, 159, 135), (37, 159, 135), (38, 159, 121),
+    (39, 155, 94), (40, 147, 71), (41, 136, 50), (42, 123, 32), (43, 110, 18),
+    (44, 95, 7), (45, 81, 1), (46, 69, -4), (47, 58, -7), (48, 48, -7), (49.5, 40, -6),
+    (51, 31, -4), (52, 21, 1), (53, 10, 9), (54, -2, 20), (55, -12, 33), (56, -22, 52),
+    (57, -29, 72), (58, -35, 96), (59, -39, 122), (60, -40, 135),
+)
+#: バチの姿(Bachi.png の何コマ目か)を替える f。
+_FC_POSE_AT = (5, 22, 24, 26, 27, 29)
+_FC_POSES = (0, 1, 0, 2, 3, 4, 5)
+#: しゃがみ(踏み切る前・着地)。(始まり, いちばん深いあいだの頭, その終わり, 戻り)。
+_FC_SQUATS = ((29, 32, 36, 38), (59.5, 60.7, 61.3, 65))
+_FC_SQUAT = 0.07
+#: この f からバチが扇の手前に来る(跳び上がるときは扇の後ろ)。
+_FC_FRONT_F = 55
+#: 扇(Fan の5コマ)を開く f と、コマの中の左上。
+_FC_FAN_AT = (37.6, 38.3, 39.0, 39.8)
+_FC_FAN_X, _FC_FAN_Y = 50, 149
+#: 文字の絵(コマの中の 255..695、FC_LOOP_Y から155)。
+_FC_TEXT_X, _FC_TEXT_W = 255, 440
+#: 文字の縦の動き(f, 落ち着いた所からのずれ)。白いあいだは15上にあり、落ちて止まる。
+_FC_TEXT_PATH = ((0, 0, -15), (44, 0, -15), (46.5, 0, -12), (48, 0, -10), (49.5, 0, -3),
+                 (51, 0, 1), (52, 0, 3), (54, 0, 0))
 FC_LOOP_Y, FC_LOOP_H = 146, 155
 #: Loop の1段を何コマ見せるか。
 FC_LOOP_STEP = 4
@@ -122,11 +152,11 @@ FC_LOOP_STEP = 4
 _CACHE = {}
 #: 裏で読んでいる途中のもの。(skin の場所, 組) -> _Preload。
 _LOADING = {}
-#: 絵の組。"play" は叩いた結果でしか出ないコマ(合わせて約95MB)なので分ける。
+#: 絵の組。"play" は叩いた結果でしか出ないコマなので分ける。
 #: オートはいつもドンダフルコンボなので "base"(約30MB)だけで足りる。
 PARTS = {"base": (("paper_in", PAPER_IN), ("paper_loop", PAPER_LOOP)),
-         "play": (("fc", FC_FRAMES), ("failed", FAILED_FRAMES))}
-_KIND_PARTS = {"fullcombo": ("base", "play"), "failed": ("base", "play")}
+         "play": (("failed", FAILED_FRAMES),)}
+_KIND_PARTS = {"failed": ("base", "play")}
 
 
 def _read(skin_dir, part, cancelled=lambda: False):
@@ -151,6 +181,9 @@ def _read(skin_dir, part, cancelled=lambda: False):
             frames.append(img)
         if frames:
             art[key] = frames
+    if "fc_loop" in art and "fc_white" in art and "fan_l" in art and "fan_r" in art:
+        art["fc_text"] = split_fc_text(art["fc_loop"], art["fc_white"],
+                                       art["fan_l"], art["fan_r"])
     if "clear_text" in art:
         art["clear_letters"] = split_letters(art["clear_text"], make=_as_is)
     if "text" in art:
@@ -287,7 +320,7 @@ def _stop_all():
 atexit.register(_stop_all)
 
 
-_NEEDS = {"donda": ("gold", "bachi", "text"), "fullcombo": ("fc",),
+_NEEDS = {"donda": ("gold", "bachi", "text"), "fullcombo": ("bachi", "fc_text"),
           "clear": ("clear_chara", "clear_text"), "failed": ("failed",)}
 
 
@@ -335,30 +368,114 @@ def draw_failed(p, art, el):
         p.restore()
 
 
+def split_fc_text(loop, white, fan_l, fan_r):
+    """「フルコンボ!!」の文字だけの絵 [白, 金, 金, 金]。
+
+    扇と文字が1枚になっているので、扇(別の素材と同じ絵)に隠れる所を抜く。
+    抜いた所は上に扇を描くので見えない。"""
+    import numpy as np
+    hole = np.zeros((FC_LOOP_H, 950), bool)
+    for fan, x in ((fan_l, _FC_FAN_X), (fan_r, 678)):
+        a = _qimage_rgba(fan)[:, -2 * FAN_W:-FAN_W, 3] > 0    # 開ききった1コマ前
+        b = _qimage_rgba(fan)[:, -FAN_W:, 3] > 0
+        y = _FC_FAN_Y - FC_LOOP_Y
+        for m in (a, b):
+            box = hole[y:y + m.shape[0], x:x + m.shape[1]]
+            box |= m[:box.shape[0], :box.shape[1]]
+    out = []
+    for img, y in ((white, FC_LOOP_Y), (loop, 0), (loop, FC_LOOP_H), (loop, 2 * FC_LOOP_H)):
+        got = _qimage_rgba(img)[y:y + FC_LOOP_H, :950]
+        part = np.zeros((FC_LOOP_H, 950, 4), np.uint8)
+        part[:got.shape[0], :got.shape[1]] = got
+        part[hole] = 0
+        out.append(_qimage_from(part[:, _FC_TEXT_X:_FC_TEXT_X + _FC_TEXT_W]))
+    return out
+
+
+def _along(path, f):
+    """(f, x, y) の並びを直線でつないだ f のところの (x, y)。"""
+    i = max(0, bisect_right(path, (f, 1e9, 1e9)) - 1)
+    f0, x, y = path[i]
+    if i + 1 < len(path):
+        f1, x1, y1 = path[i + 1]
+        u = (f - f0) / (f1 - f0)
+        x, y = x + (x1 - x) * u, y + (y1 - y) * u
+    return x, y
+
+
+def _fc_bachi(d, f):
+    x, y = _along(_FC_PATH, f)
+    sy = 1.0
+    for a, b, c, e in _FC_SQUATS:
+        sy -= _FC_SQUAT * _clip((f - a) / (b - a)) * _clip((e - f) / (e - c))
+    h = BACHI_H * sy
+    pose = _FC_POSES[bisect_right(_FC_POSE_AT, f)]
+    left, top = FC_X + x, FC_Y + y + BACHI_H - h
+    for row, lx in ((0, left), (1, 2 * CENTER_X - left - BACHI_W)):
+        d.draw("bachi", lx, top, f / 3.0,
+               QRectF(pose * BACHI_W, row * BACHI_H, BACHI_W, BACHI_H), h=h)
+
+
+def _fc_fans(d, f):
+    alpha = _clip((f - 33) / 4)
+    if alpha <= 0:
+        return
+    i = bisect_right(_FC_FAN_AT, f)
+    src = QRectF(FAN_W * i, 0, FAN_W, FAN_H)
+    h = FAN_H * _fan_scale(f)
+    left, top = FC_X + _FC_FAN_X, FC_Y + _FC_FAN_Y + FAN_H - h
+    d.draw("fan_l", left, top, alpha, src=src, h=h)
+    d.draw("fan_r", 2 * CENTER_X - left - FAN_W, top, alpha, src=src, h=h)
+
+
+def _fc_text(d, f):
+    p = d.p
+    letters = d.art.get("clear_letters")
+    if letters and 9 < f < 40:
+        # クリア成功が出て、白く光って、フルコンボ!! に替わる。
+        _pop_letters(d, [([top, wh], cx, bottom) for top, wh, cx, bottom in letters],
+                     10.5, f, CENTER_X - CLEAR_W / 2, 212, _clip((40 - f) / 2),
+                     _clip((f - 31) / 4), step=1.5)
+    white, *gold = d.art["fc_text"]
+    alpha = _clip((f - 34) / 4)
+    if alpha <= 0:
+        return
+    x, y = FC_X + _FC_TEXT_X, FC_Y + FC_LOOP_Y + _along(_FC_TEXT_PATH, f)[1]
+
+    def put(pm, a, dy=0):
+        if a > 0:
+            p.setOpacity(d.base * a)
+            p.drawPixmap(QPointF(x, y + dy), pm)
+    p.save()
+    shown = _clip((f - 46) / 6)             # 白から金へ
+    if shown > 0:
+        # 光は3段を順に、段の間は重ねてなめらかに替える。
+        t = max(0.0, f - 65) / FC_LOOP_STEP
+        k, u = int(t) % 3, _clip((t - int(t)) * 2 - 1)
+        put(gold[k], alpha)
+        put(gold[(k + 1) % 3], alpha * u)
+    put(white, alpha * (1 - shown), 15)
+    p.restore()
+
+
 def draw_fullcombo(p, art, el):
     """フルコンボ。el は演出の頭からの秒。"""
-    if el < 0:
-        return
-    frames = art.get("fc")
-    if not frames:
+    if el < 0 or "fc_text" not in art:
         return
     f = el * FPS
-    k = int(f)
+    d = _Painter(p, art)
     p.save()
     p.setRenderHint(QPainter.SmoothPixmapTransform, True)
     p.translate(0, LANE_DY)
     try:
-        # 紙吹雪は文字の後ろ(利用者の指定 2026-12-22)。コマは扇・文字・バチを
-        # 描き上げた1枚なので、紙吹雪をコマより先に描けばバチも文字も手前になる。
+        # 紙吹雪は文字の後ろ(利用者の指定 2026-12-22)。バチも文字も手前になる。
         _paper(p, art, f)
-        last = len(frames) - 1
-        p.drawPixmap(QRectF(FC_X, FC_Y, 950, 320), frames[min(k, last)],
-                     QRectF(0, 0, 950, 320))
-        loop = art.get("fc_loop")
-        if k > last and loop is not None:
-            row = ((k - last) // FC_LOOP_STEP) % 3
-            p.drawPixmap(QRectF(FC_X, FC_Y + FC_LOOP_Y, 950, FC_LOOP_H), loop,
-                         QRectF(0, row * FC_LOOP_H, 950, FC_LOOP_H))
+        if f < _FC_FRONT_F:
+            _fc_bachi(d, f)
+        _fc_text(d, f)
+        _fc_fans(d, f)
+        if f >= _FC_FRONT_F:
+            _fc_bachi(d, f)
     finally:
         p.restore()
 
