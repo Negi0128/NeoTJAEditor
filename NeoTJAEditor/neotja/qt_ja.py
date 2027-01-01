@@ -14,6 +14,13 @@ WORDS = {
     "Ignore": "無視", "Abort": "中止", "Restore Defaults": "既定に戻す",
     "Show Details...": "詳細を表示...", "Hide Details...": "詳細を隠す...",
 }
+#: 入力欄と本文の右クリックメニュー。後ろに「\tCtrl+Z」のようなキーが付く。
+EDIT_WORDS = {
+    "Undo": "元に戻す", "Redo": "やり直す", "Cut": "切り取り", "Copy": "コピー",
+    "Paste": "貼り付け", "Delete": "削除", "Select All": "すべて選択",
+    "Copy Link Location": "リンクの場所をコピー",
+}
+_EDIT_CONTEXTS = ("QWidgetTextControl", "QLineEdit", "QAbstractSpinBox")
 _CONTEXTS = ("QPlatformTheme", "QDialogButtonBox", "QMessageBox", "QProgressDialog")
 
 
@@ -23,8 +30,12 @@ class JaButtons(QTranslator):
 
     def translate(self, context, source, disambiguation=None, n=-1):
         if context in _CONTEXTS and source:
-            return WORDS.get(source.replace("&", ""), "")
-        return ""
+            return WORDS.get(source.replace("&", ""))
+        if context in _EDIT_CONTEXTS and source:
+            return EDIT_WORDS.get(source.replace("&", ""))
+        # 訳が無いときは None。空の文字を返すと「空の文字に訳した」ことになり、
+        # Ctrl の字やメニューの名前が消える。
+        return None
 
 
 def install(app):

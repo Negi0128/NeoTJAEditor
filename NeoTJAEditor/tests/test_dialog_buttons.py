@@ -23,6 +23,21 @@ class DialogButtonsTest(unittest.TestCase):
                          ["はい", "いいえ", "保存", "保存しない"])
 
     @real_qt_test
+    def test_context_menu_and_key_names_are_not_blank(self):
+        """訳を持たない言葉が空の文字になり、右クリックの名前と Ctrl+ が消えていた。"""
+        from PySide6.QtGui import QKeySequence
+        from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit
+        from neotja import qt_ja
+        qt_ja.install(QApplication.instance())
+        for w in (QPlainTextEdit(), QLineEdit()):
+            names = [a.text().split("\t")[0] for a in w.createStandardContextMenu().actions()
+                     if not a.isSeparator()]
+            self.assertEqual(names, ["元に戻す", "やり直す", "切り取り", "コピー",
+                                     "貼り付け", "削除", "すべて選択"])
+        self.assertEqual(QKeySequence("Ctrl+Shift+S").toString(QKeySequence.NativeText),
+                         "Ctrl+Shift+S")
+
+    @real_qt_test
     def test_ok_is_left_of_cancel(self):
         from PySide6.QtWidgets import QPushButton
         from neotja.dialogs.header_dialog import HeaderDialog
