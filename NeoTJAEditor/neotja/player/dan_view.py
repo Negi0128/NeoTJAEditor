@@ -5,7 +5,7 @@
 黒と灰色だけにする。1920x1080 の数で描く。
 """
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPen
+from PySide6.QtGui import QColor, QLinearGradient, QPainterPath, QPen, QPolygonF
 
 from neotja.player import look
 from neotja.player.dan import RANKS
@@ -69,12 +69,56 @@ def _board(p, r, kind, sheet):
         p.fillRect(r.adjusted(5, 5, -5, -5), QColor(FLAT[kind]))
 
 
-def paint_plate(p, r, name, sheet=None):
-    """左の大きい札。上の札と同じ素材(Plate.png)を大きく出す。"""
-    w = r.height() * .425
-    r = QRectF(r.center().x() - w / 2, r.y(), w, r.height())
-    _board(p, r, tab_kind(name), sheet)
-    _vertical(p, r.adjusted(24, 50, -24, -190), short(name), 120, 9)
+#: 左の大きい板の色(明るい所, 地, 暗い所)。並びは札の種類。
+WOOD = (("#5c5c60", "#38383b", "#1e1e20"), ("#ffe3a6", "#f3b856", "#c27f26"),
+        ("#ff8a66", "#ea4a2c", "#a9250f"), ("#6cc0cb", "#2f8796", "#175562"),
+        ("#ffffff", "#ccd6e2", "#8796aa"), ("#fff0a0", "#f1c02c", "#b67a0c"),
+        ("#fff6e4", "#f2dab2", "#c49f6a"))
+#: 板の輪郭(250x566 の中の点)。木を割ったような、少し不ぞろいの上下。
+EDGE = ((10, 22), (64, 8), (118, 16), (150, 6), (238, 14), (243, 120), (236, 262), (241, 410),
+        (238, 548), (176, 560), (130, 550), (84, 561), (14, 552), (8, 430), (13, 284), (7, 140))
+#: 木目(始まりの x, 途中のずれ, 終わりの x)。
+GRAIN = ((42, 16, 50), (74, -12, 66), (108, 20, 112), (146, -16, 138), (178, 10, 186),
+         (208, -10, 202))
+
+
+def paint_plate(p, r, name):
+    """左の大きい板。TNDE の System に絵が無いので自前で描く。"""
+    light, base, dark = (QColor(c) for c in WOOD[tab_kind(name)])
+    p.save()
+    p.translate(r.center().x() - 125, r.y())
+    p.scale(r.height() / 566, r.height() / 566)
+    shape = QPainterPath()
+    shape.addPolygon(QPolygonF([QPointF(*v) for v in EDGE]))
+    shape.closeSubpath()
+    p.setBrush(Qt.NoBrush)
+    p.strokePath(shape, QPen(QColor("#0c0c0d"), 14, Qt.SolidLine, Qt.SquareCap, Qt.RoundJoin))
+    g = QLinearGradient(0, 0, 60, 566)
+    for at, c in ((0, light), (.28, base), (.62, base), (1, dark)):
+        g.setColorAt(at, c)
+    p.fillPath(shape, g)
+    p.setClipPath(shape)
+    for i, (a, mid, b) in enumerate(GRAIN):
+        line = QPainterPath(QPointF(a, -4))
+        line.cubicTo(QPointF(a + mid, 180), QPointF(b - mid, 360), QPointF(b, 570))
+        c = QColor(dark)
+        c.setAlpha(110 if i % 2 else 70)
+        p.strokePath(line, QPen(c, 4 if i % 2 else 2.5))
+    # 節
+    for k in range(3):
+        c = QColor(dark)
+        c.setAlpha(110 - 25 * k)
+        p.setPen(QPen(c, 3))
+        p.drawEllipse(QPointF(194, 424), 7 + 8 * k, 15 + 14 * k)
+    # 左上の面取りの光と、右下の影。
+    for dx, dy, c, a in ((5, 5, QColor("#ffffff"), 150), (-7, -7, dark, 210)):
+        c.setAlpha(a)
+        edge = QPainterPath()
+        edge.addRect(QRectF(-20, -20, 300, 620))
+        p.fillPath(edge.subtracted(shape).united(shape.subtracted(shape.translated(dx, dy))), c)
+    p.restore()
+    _vertical(p, QRectF(r.center().x() - 100, r.y() + 46, 200, r.height() - 236), short(name), 120,
+              7.5)
 
 
 def paint_seal(p, cx, cy, size, seal, sheet):
@@ -224,7 +268,7 @@ def paint_body(p, dan, seal, best, art):
     art は {"plates": Plate.png, "seals": DanRank.png}(無いものは自前の絵)。"""
     r = PANEL
     p.fillRect(r, look.PLANE)
-    paint_plate(p, QRectF(70, 322, 300, 570), dan.title, art.get("plates"))
+    paint_plate(p, QRectF(70, 322, 300, 570), dan.title)
     paint_seal(p, 220, 800, 280, seal, art.get("seals"))
     _songs(p, dan, r.x() + 20, r.y() + 20, r.width() - 40)
     _conditions(p, dan, best, r.x() + 20, r.y() + 348, r.width() - 40, r.height() - 360)
