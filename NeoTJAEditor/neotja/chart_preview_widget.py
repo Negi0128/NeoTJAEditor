@@ -515,10 +515,6 @@ class ChartPreviewWidget(QWidget):
         self._added_notes = frozenset()
         # 演奏モードの記録(PlayState)。再生モードでは None のまま。
         self._play_state = None
-        # 演奏モードで、同時押しの猶予(1フレーム)を待っている打。
-        # [(譜面時刻, 種類, 側), ...]。_flush_presses が1つに絞って判定する。
-        self._pending_presses = []
-        self._chord_timer = None
         self._note_bpms = []
         self._note_scrolls = []
         # 音符/小節線の見かけ速度(px/秒)。_rebuild_min_vis_speed で作り直す。
@@ -1011,10 +1007,7 @@ class ChartPreviewWidget(QWidget):
         st = self._play_state
         if st is not None:
             # 演奏モードでは「時刻から数える」をやめ、叩いた記録を見る。
-            # 同時押しの猶予を待っている打があるなら、その時刻より先へは
-            # 見送りを進めない(待っている間に窓から出て不可になるのを防ぐ)。
-            pend = self._pending_presses
-            st.advance(min(real, pend[0][0]) if pend else real)
+            st.advance(real)
             return now, st.combo, self._play_recent_hit(st, now)
         j = self._paused_on_note(now)
         combo = j + 1 if j is not None else self.combo_at(now)
@@ -2966,8 +2959,6 @@ class ChartPreviewWidget(QWidget):
     #: 値は (種類, 側)。側は 0=左 / 1=右 で、太鼓のどちらの半分を光らせるか。
     _KEY_PADS = {Qt.Key_D: (KIND_KA, 0), Qt.Key_F: (KIND_DON, 0),
                  Qt.Key_J: (KIND_DON, 1), Qt.Key_K: (KIND_KA, 1)}
-    #: 同時押しとみなす猶予。最初の打から1フレーム(60fps)以内の打をまとめる。
-    PRESS_CHORD_SEC = 1.0 / 60.0
 
     def keyPressEvent(self, event):
         if self.locked_key(event):
@@ -3067,9 +3058,6 @@ class ChartPreviewWidget(QWidget):
         if old is not None and old is not state and hasattr(old, "dump_timing"):
             old.dump_timing()
         self._play_state = state
-        self._pending_presses = []
-        if self._chord_timer is not None:
-            self._chord_timer.stop()
         self._request_repaint()
 
     def play_state(self):
@@ -3082,32 +3070,15 @@ class ChartPreviewWidget(QWidget):
     input_lag_sec = 0.0
 
     def _queue_press(self, kind, side):
-        """打面が押された。すぐには判定せず、1フレームだけ同時押しを待つ。
+        """打面が押された。その場で判定して鳴らす。
 
-        時刻は**押した瞬間の譜面時刻**を覚えておくので、待つぶん判定が
-        ずれることはない(遅れるのは打音と光だけ)。"""
+        同時押しも1打ずつ、押した順に判定する(利用者の指定 2026-12-04)ので、
+        まとめて待つ必要は無い。以前はここで 1/60 秒待っていて、打音がその
+        ぶん遅れていた。"""
         if self._play_state is None:
             return
         # インプットラグ(Player の難易度設定)ぶん早い時刻に叩いたことにする。
-        self._pending_presses.append((self._current_chart_time() - self.input_lag_sec,
-                                      kind, side))
-        if len(self._pending_presses) == 1:
-            if self._chord_timer is None:
-                self._chord_timer = QTimer(self)
-                self._chord_timer.setSingleShot(True)
-                self._chord_timer.setTimerType(Qt.PreciseTimer)
-                self._chord_timer.timeout.connect(self._flush_presses)
-            self._chord_timer.start(max(1, int(round(self.PRESS_CHORD_SEC * 1000))))
-
-    def _flush_presses(self):
-        """猶予のあいだに押された打を、押した順に**1打ずつ**判定する。
-
-        同時押しも捨てない(利用者の指定 2026-12-04)。ドンとカッが近い所で
-        両方を同時に叩けば、それぞれの音符が取れる。以前は1打にまとめて
-        残りを捨てていた。"""
-        pend, self._pending_presses = self._pending_presses, []
-        for at, kind, side in sorted(pend, key=lambda p: p[0]):
-            self._play_press(kind, side, at=at)
+        self._play_press(kind, side, at=self._current_chart_time() - self.input_lag_sec)
 
     def _play_press(self, kind, side=0, at=None):
         """1打を判定して、音を鳴らして、描き直す。at は押した譜面時刻。"""

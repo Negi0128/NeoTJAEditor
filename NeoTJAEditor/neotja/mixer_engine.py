@@ -827,6 +827,11 @@ class MixerAudioEngine(QObject):
     sfxLoadFailed = Signal(str)          # 打音WAVを解釈できず合成音に戻した
     outputRecovered = Signal(str)        # 止まった出力を自動で開き直した(結果の文)
 
+    #: 排他モードのブロック(フレーム)。48kHz で 4ms。
+    EXCLUSIVE_BLOCK = 192
+    _exclusive = False
+    _suspended = False
+
     def __init__(self, parent=None, device_name: str = ""):
         super().__init__(parent)
         import sounddevice as sd  # ここで ImportError ならフォールバックさせる
@@ -932,6 +937,8 @@ class MixerAudioEngine(QObject):
         #    見つからなければ以下の既定デバイスの試行へ落ちる。
         picked_attempts = 0
         picked = _find_output_device(sd, self._device_name)
+        exclusive = self._exclusive_attempts(sd, picked) if self._exclusive else []
+        attempts += exclusive
         if picked is not None:
             dev, native_sr, host = picked
             attempts.append(dict(device=dev, samplerate=native_sr,
@@ -941,7 +948,7 @@ class MixerAudioEngine(QObject):
                 attempts.append(kw)
         # ここまでが「選ばれたデバイス」の試行。これより後で開けたなら、
         # 望みどおりの口ではない。
-        picked_attempts = len(attempts)
+        picked_attempts = len(attempts) if picked is not None else 0
 
         # 1) WASAPI ホストの既定出力デバイスをネイティブレートで low latency
         try:
@@ -999,6 +1006,7 @@ class MixerAudioEngine(QObject):
                     "host": self._host_of(sd, dev_index),
                     "samplerate": int(stream.samplerate),
                     "latency_ms": latency_ms,
+                    "exclusive": i < len(exclusive),
                     # 選ばれたデバイスで開けたか。
                     "as_requested": bool(picked is not None
                                          and i < picked_attempts),
@@ -1011,6 +1019,72 @@ class MixerAudioEngine(QObject):
                 errors.append(str(e))
                 continue
         raise RuntimeError(f"出力ストリームを開けませんでした: {last_err}")
+
+    def _exclusive_attempts(self, sd, picked):
+        """WASAPI 排他で開く試行。WASAPI の口が無ければ空(= 共有で開く)。
+
+        排他は機器のそのままのレートでしか開けないことが多いので、既定の
+        レートから順に試す。ほかのアプリが掴んでいれば全部失敗して共有へ落ちる。"""
+        try:
+            if picked is not None:
+                dev, native_sr, host = picked
+                if "WASAPI" not in (host or ""):
+                    return []
+            else:
+                ha = next(h for h in sd.query_hostapis() if "WASAPI" in h["name"])
+                dev = ha.get("default_output_device", -1)
+                if dev is None or dev < 0:
+                    return []
+                native_sr = int(sd.query_devices(dev).get("default_samplerate") or 48000)
+            out = []
+            for sr in dict.fromkeys((native_sr, 48000, 44100)):
+                for block in (self.EXCLUSIVE_BLOCK, 0):
+                    out.append(dict(device=dev, samplerate=sr, channels=2, dtype="float32",
+                                    latency="low", blocksize=block,
+                                    extra_settings=sd.WasapiSettings(exclusive=True)))
+            return out
+        except Exception:  # noqa: BLE001
+            return []
+
+    def is_exclusive(self):
+        """いま排他で開けているか。"""
+        return bool((getattr(self, "output_info", None) or {}).get("exclusive"))
+
+    def set_exclusive(self, on):
+        """WASAPI 排他モードを入れる・切る。頼んだとおりに開けたら True。
+
+        排他では機器をこのストリームだけが掴む。同じプロセスのほかの
+        ストリームは先に suspend() しておくこと。"""
+        on = bool(on)
+        if on == self._exclusive and on == self.is_exclusive():
+            return True
+        self._exclusive = on
+        ok, _msg = self.reopen_stream()
+        return ok and self.is_exclusive() == on
+
+    def suspend(self):
+        """出力を手放す(別のストリームが排他で開くため)。監視も止める。"""
+        if self._suspended or self._closed:
+            return
+        if self._playing:
+            self.pause()
+        self._suspended = True
+        self._health_timer.stop()
+        for fn in (self._stream.stop, self._stream.close):
+            try:
+                fn()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def resume(self):
+        """suspend() から戻す。"""
+        if not self._suspended or self._closed:
+            return
+        self._suspended = False
+        self.reopen_stream()
+        self._cb_seen = self._cb_count
+        self._cb_stall = 0
+        self._health_timer.start()
 
     def describe_output(self):
         """いまどこから音を出しているかの1行。分からなければ空文字。"""

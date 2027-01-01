@@ -422,6 +422,9 @@ class RecentRow(GlassCard):
         top = self.courses[0] if self.courses else None
         self.set_bar_color(COLORS.get(COURSE_COLOR_KEY.get(top, "fg_dim"), COLORS["fg_dim"]))
 
+    def click(self):
+        self.activated.emit(self.path)
+
     def refresh_theme(self):
         self._restyle()
         self.title.refresh()
@@ -437,7 +440,7 @@ class RecentRow(GlassCard):
 
     def keyPressEvent(self, ev):
         if ev.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
-            self.activated.emit(self.path)
+            self.click()
             ev.accept()
             return
         # Esc は何もしない(この画面に「閉じる」は無い)。残りは親へ。
@@ -467,6 +470,8 @@ class StartScreen(QWidget):
     #: TJA が落とされた(パス)。開く処理は MainWindow が窓へのドロップと
     #: 同じ道(未保存の確認 → _open_path)で行う。
     file_dropped = Signal(str)
+    #: 太鼓のキーの操作音("ka" / "don")。
+    sound_requested = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -629,6 +634,10 @@ class StartScreen(QWidget):
         right.addStretch(1)
         body.addLayout(right, 2)
 
+        from neotja.player.pad_nav import PadNav
+        self.pad = PadNav(self._pad_items, self.sound_requested.emit,
+                          first=lambda: self.btn_player)
+        self.setFocusPolicy(Qt.StrongFocus)
         self.set_recent([])
         self.refresh_theme()
 
@@ -779,6 +788,32 @@ class StartScreen(QWidget):
 
     def rows(self):
         return list(self._rows)
+
+    # ------------------------------------------------------------------
+    # 太鼓のキー(D 前へ / K 次へ / F・J 決定)。Player の画面と同じ。
+    def _pad_items(self):
+        out = [self.btn_new_url, self.btn_new_file, self.btn_open, self.btn_reveal]
+        out += self._rows
+        if not self.player_locked:
+            out.append(self.btn_player)
+        if not self.dani_locked:
+            out.append(self.btn_dani)
+        return out + [self.btn_multi_create, self.btn_multi_join,
+                      self.btn_settings, self.btn_help]
+
+    def keyPressEvent(self, ev):
+        from neotja.player.pad_nav import DECIDE, is_pad_key
+        if is_pad_key(ev):
+            if (ev.key() in DECIDE and not ev.isAutoRepeat()
+                    and self.pad.current() is not None):
+                self.sound_requested.emit("don")
+            self.pad.key(ev)
+            w = self.pad.current()
+            if w is not None:
+                self.scroll.ensureWidgetVisible(w, 0, 40)
+            ev.accept()
+            return
+        super().keyPressEvent(ev)
 
 
     # ------------------------------------------------------------------

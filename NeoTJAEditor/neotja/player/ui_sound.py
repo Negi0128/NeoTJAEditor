@@ -1,4 +1,4 @@
-"""Player の操作音。進む・戻る・開く・切り替えるで「ピ」、難易度カードで「ドン」。
+"""Player の操作音。決めたら「ドン」、選んで動かしたら「カッ」。
 
 **鳴らす道は Editor の音声エンジン(MainWindow.preview_dock.audio)を借りる。**
 Player に入ると Editor の曲は止めてあり、そのエンジンは空いている。ここへ
@@ -9,43 +9,51 @@ Player に入ると Editor の曲は止めてあり、そのエンジンは空�
 - 音量は Editor と同じ扱い(マスター音量 × 打音の音量)。打音の ON/OFF(F1)とは
   関係なく鳴る — ミキサーの "ui_now"(F1 を見ない「今すぐ1回」)を使う。
 
-「ピ」はここで合成する(素材を同梱しない)。約 70ms、1.8kHz の正弦に
-2倍音を少し、立ち上がり 3ms・指数で減衰。
+ドン・カッは Editor で選んでいる打音そのもの(面 = don、縁 = ka)。
+戻る・一時停止・結果などは、利用者の System(TNDE-R/Sounds)から読む
+(同梱はできない素材なので)。無ければ FALLBACK のドン・カッ、または無音。
 """
 
-import numpy as np
+import os
+import threading
 
-#: 「ピ」を入れておくミキサーの効果音の名前。
-PI_SLOT = "ui_pi"
+#: 種類 -> System の TNDE-R/Sounds の中の名前(利用者の選択 2026-12-31)。
+FILES = {
+    "back": "Cancel.ogg",                       # 戻る
+    "jump": "Skip.ogg",                         # 7曲送り
+    "swap": "OniUraSwitch.ogg",                 # 表 / 裏
+    "menu": "PauseMenu.ogg",                    # 一時停止のメニューを開く・決める
+    "error": "Error.ogg",                       # できない操作
+    "pom": "Result_Pom.ogg",                    # 結果: 数字が出る
+    "crown_silver": "CrownIn_Clear.ogg",
+    "crown_gold": "CrownIn_FullCombo.ogg",
+    "crown_rainbow": "CrownIn_DondaFullCombo.ogg",
+}
+#: 音が無いときの代わり。ここに無いもの(結果・できない操作)は鳴らさない。
+FALLBACK = {"back": "don", "jump": "ka", "swap": "don", "menu": "don"}
 
-PI_FREQ = 1800.0
-PI_SEC = 0.07
-PI_ATTACK = 0.003
-PI_DECAY = 0.018      # 指数減衰の時定数(秒)
-PI_GAIN = 0.32
 
-
-def synth_pi(sr):
-    """「ピ」の PCM。(N, 2) の float32(-1..1)。"""
-    n = max(1, int(sr * PI_SEC))
-    t = np.arange(n, dtype=np.float32) / float(sr)
-    wave = np.sin(2 * np.pi * PI_FREQ * t) + 0.18 * np.sin(2 * np.pi * PI_FREQ * 2 * t)
-    env = np.exp(-t / PI_DECAY)
-    att = np.minimum(1.0, t / PI_ATTACK)
-    # 最後の 5ms は 0 へ寄せて、切れ目のプチッを消す。
-    tail = np.clip((PI_SEC - t) / 0.005, 0.0, 1.0)
-    mono = (wave * env * att * tail * PI_GAIN / 1.18).astype(np.float32)
-    # 一度 int16 に丸めてから戻す(打音の WAV と同じ精度に揃える)。
-    mono = (np.round(mono * 32767.0).astype(np.int16).astype(np.float32) / 32767.0)
-    return np.repeat(mono[:, None], 2, axis=1)
+def audible_seconds(pcm, sr):
+    """音の頭から、いちばん大きい所の 1/100 より小さくなるまでの秒。"""
+    import numpy as np
+    a = np.abs(pcm).max(axis=1) if pcm.ndim > 1 else np.abs(pcm)
+    top = float(a.max()) if a.size else 0.0
+    if top <= 0.0:
+        return 0.0
+    return float(np.nonzero(a > top * 0.01)[0][-1] + 1) / float(sr)
 
 
 class UiSounds:
     """audio_provider() が返す音声エンジンへ操作音を投げる。"""
 
-    def __init__(self, audio_provider):
+    def __init__(self, audio_provider, cfg=None):
         self._provider = audio_provider
-        self._loaded_into = None     # 「ピ」を入れたエンジン(作り直されたら入れ直す)
+        self._cfg = cfg if cfg is not None else {}
+        #: (ミキサーの id, 種類) -> (ミキサー, 積んだときのレート)。
+        self._loaded = {}
+        self._lock = threading.Lock()
+        #: 種類 -> 聞こえている長さ(秒)。
+        self._secs = {}
 
     def _engine(self):
         try:
@@ -53,32 +61,80 @@ class UiSounds:
         except Exception:  # noqa: BLE001
             return None
 
-    def play(self, kind):
-        if kind == "don":
-            self.don()
-        else:
-            self.pi()
-
-    def pi(self):
-        eng = self._engine()
-        core = getattr(eng, "core", None)
-        if core is None:
-            return      # ミキサーでない経路(旧式)では鳴らさない
+    def _paths(self):
+        """System にある音 {種類: 道筋}。"""
         try:
-            if self._loaded_into is not eng:
-                core.post(("sfx", PI_SLOT, synth_pi(int(core.device_sr))))
-                self._loaded_into = eng
-            core.post(("ui_now", PI_SLOT))
+            from neotja import skin_cache
+            base = skin_cache.find_system_dir(self._cfg)[0]
         except Exception:  # noqa: BLE001
-            pass
+            base = None
+        if not base:
+            return {}
+        d = os.path.join(str(base), "TNDE-R", "Sounds")
+        return {k: p for k, p in ((k, os.path.join(d, f)) for k, f in FILES.items())
+                if os.path.isfile(p)}
 
-    def don(self):
+    def _ready(self, eng, kind):
+        return (eng.core, eng.device_sr) == self._loaded.get((id(eng.core), kind))
+
+    def _load(self, eng, kind, path):
+        """ミキサーに積む(同じ先へは1回だけ)。"""
+        sr = eng.device_sr
+        from neotja.mixer_engine import _load_sfx_or_none
+        pcm = _load_sfx_or_none(path, sr)
+        if pcm is not None:
+            self._secs[kind] = audible_seconds(pcm, sr)
+            eng.core.post(("sfx", "ui_" + kind, pcm))
+            self._loaded[(id(eng.core), kind)] = (eng.core, sr)     # 積んでから印
+
+    def seconds(self, kind, default=0.35):
+        """その音が聞こえている長さ(秒)。読めていなければ default。"""
+        return self._secs.get(kind, default)
+
+    def preload(self):
+        """裏で読んでおく。初めての1回は ogg を直すので、画面を止めないように
+        押したときには読まない(間に合わなければ FALLBACK で鳴らす)。"""
+        eng = self._engine()
+        if getattr(eng, "core", None) is None:
+            return None
+        paths = self._paths()
+
+        def work():
+            with self._lock:
+                for kind, path in paths.items():
+                    try:
+                        if not self._ready(eng, kind):
+                            self._load(eng, kind, path)
+                    except Exception:  # noqa: BLE001
+                        pass
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        return t
+
+    def play(self, kind):
+        """kind: "don"(決定) / "ka"(選ぶ・動かす) / FILES の種類。"""
+        if kind not in FILES:
+            (self.ka if kind == "ka" else self.don)()
+            return
+        eng = self._engine()
+        if getattr(eng, "core", None) is not None and self._ready(eng, kind):
+            eng.core.post(("ui_now", "ui_" + kind))
+        elif kind in FALLBACK:
+            self.play(FALLBACK[kind])
+
+    def _hit(self, kind):
         eng = self._engine()
         core = getattr(eng, "core", None)
         try:
             if core is not None:
-                core.post(("ui_now", "don"))
+                core.post(("ui_now", kind))
             else:
-                eng.hit_sounds.play_once("don")     # ミキサーでない経路
+                eng.hit_sounds.play_once(kind)     # ミキサーでない経路
         except Exception:  # noqa: BLE001
             pass
+
+    def don(self):
+        self._hit("don")
+
+    def ka(self):
+        self._hit("ka")

@@ -122,27 +122,33 @@ class LagOffsetTests(unittest.TestCase):
         class Fake:
             input_lag_sec = 0.05
             _play_state = object()
-            _chord_timer = None
             def _current_chart_time(self):
                 return 2.0
         f = Fake()
-        f._pending_presses = [(0, 0, 0)]          # 2つ目なのでタイマーは起こさない
+        got = []
+        f._play_press = lambda kind, side, at=None: got.append((at, kind, side))
         W._queue_press(f, 'don', 0)
-        self.assertAlmostEqual(f._pending_presses[-1][0], 1.95)
+        self.assertAlmostEqual(got[0][0], 1.95)
 
-    def test_simultaneous_presses_are_all_judged(self):
-        """同時押しは捨てずに、押した順に1打ずつ判定する(2026-12-04)。"""
+    def test_presses_are_judged_at_once_and_none_is_dropped(self):
+        """叩いたその場で1打ずつ判定する(同時押しも捨てない・待たない)。"""
         from neotja.chart_preview_widget import ChartPreviewWidget as W
 
         class Fake:
-            pass
+            input_lag_sec = 0.0
+            _play_state = object()
+            now = 1.0
+
+            def _current_chart_time(self):
+                return self.now
         f = Fake()
         got = []
         f._play_press = lambda kind, side, at=None: got.append((at, kind, side))
-        f._pending_presses = [(1.002, 'ka', 1), (1.0, 'don', 0), (1.001, 'don', 1)]
-        W._flush_presses(f)
-        self.assertEqual(got, [(1.0, 'don', 0), (1.001, 'don', 1), (1.002, 'ka', 1)])
-        self.assertEqual(f._pending_presses, [])
+        W._queue_press(f, 'don', 0)
+        self.assertEqual(got, [(1.0, 'don', 0)])
+        f.now = 1.001
+        W._queue_press(f, 'ka', 1)
+        self.assertEqual(got, [(1.0, 'don', 0), (1.001, 'ka', 1)])
 
 class ScoreTests(unittest.TestCase):
     def test_good_ok_bad_points_and_gain_events(self):
