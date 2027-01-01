@@ -129,15 +129,37 @@ class PlayerHost(QWidget):
         self.lbl_page = QLabel()
         self.lbl_page.setTextFormat(Qt.PlainText)
         self.lbl_page.hide()
-        th.addWidget(self.lbl_page, 0, Qt.AlignVCenter)
+        #: その下の字(段位に題が書いてあるとき)。
+        self.lbl_caption = QLabel()
+        self.lbl_caption.setTextFormat(Qt.PlainText)
+        self.lbl_caption.hide()
+        names = QVBoxLayout()
+        names.setContentsMargins(0, 0, 0, 0)
+        names.setSpacing(0)
+        names.addStretch(1)
+        names.addWidget(self.lbl_page, 0, Qt.AlignRight)
+        names.addWidget(self.lbl_caption, 0, Qt.AlignRight)
+        names.addStretch(1)
+        th.addLayout(names)
         # 段位を選ぶ画面。
         from neotja.player.dan_page import DanPage
         self.dan_page = DanPage(config_data)
         self.dan_page.sound_requested.connect(self.sounds.play)
         self.dan_page.back_requested.connect(self._dan_back)
         self.dan_page.chosen.connect(self._on_dan_chosen)
+        self.dan_page.moved.connect(self._sync_caption)
         self.library.dan_set_opened.connect(self.show_dans)
         self.body.addWidget(self.dan_page)
+        # 段位の成績(合格の印・自己ベストの控えと、その画面)。
+        from neotja.player.dan_records import DanRecords
+        from neotja.player.dan_result import DanResultPage
+        self.dan_records = DanRecords()
+        self.dan_page.record_of = lambda dan: self.dan_records.get(dan)
+        self.dan_result = DanResultPage(config_data)
+        self.dan_result.sound_requested.connect(self.sounds.play)
+        self.dan_result.retry_requested.connect(self._dan_retry)
+        self.dan_result.back_requested.connect(self._leave_dan)
+        self.body.addWidget(self.dan_result)
         self.library.song_chosen.connect(self._on_song_chosen)
         # 1回目の押下は選ぶだけで、その曲の DEMOSTART から試聴する(少し待って
         # から。連打で何曲も読みにいかない)。
@@ -336,6 +358,32 @@ class PlayerHost(QWidget):
         self._set_page(self.dan_page, fade="cross",
                        done=lambda: self.dan_page.setFocus(Qt.OtherFocusReason))
 
+    def _sync_caption(self, page=None):
+        """上の帯の右の2行目。段位の画面で、題が書いてある段位のときだけ。"""
+        page = page or self.body.currentWidget()
+        dan = (self.dan_page.current() if page is self.dan_page
+               else self.dan_result.dan if page is self.dan_result else None)
+        text = dan.caption if dan is not None else ""
+        if text:
+            from PySide6.QtGui import QFontMetricsF
+            from neotja.player import look
+            s = self._top_scale()
+            px = max(9.0, 25 * s)
+            wide = QFontMetricsF(look.song_font(px)).horizontalAdvance(text)
+            px *= min(1.0, 1300 * s / max(1.0, wide))       # 省略はせず、縮める
+            self._label_font(self.lbl_caption, px, "#d2d2d3")
+            self.lbl_caption.setText(text)
+        self.lbl_caption.setVisible(bool(text))
+
+    @staticmethod
+    def _label_font(label, px, color):
+        # 全体の QSS が字を決めているので、ここも QSS で決める。
+        from neotja.player import look
+        f = look.song_font(px)
+        label.setStyleSheet(
+            'color: %s; background: transparent; font-family: "%s"; font-size: %dpx;'
+            ' font-weight: %d;' % (color, f.family(), f.pixelSize(), 700 if f.bold() else 400))
+
     def _dan_back(self):
         """段位を選ぶ画面の「戻る」。段位のまとまりの一覧へ。"""
         self.library.show_section("dans")
@@ -396,6 +444,28 @@ class PlayerHost(QWidget):
         self.dan_page.refresh()
         self._set_page(self.dan_page, fade="black",
                        done=lambda: self.dan_page.setFocus(Qt.OtherFocusReason))
+
+    def _show_dan_result(self):
+        """段位の演奏が終わった。数をしまって、成績の画面へ。"""
+        ses = self._dan
+        result = ses.stage.result(self._core.dock.game_screen)
+        if self.play_page.pad_cb is None:       # オートの結果は残さない
+            old, new = None, False
+        else:
+            old, new = self.dan_records.add(ses.dan, result)
+        result.update(best_score=old, new=new)
+        self.dan_result.set_result(ses.dan, ses.plate, result)
+        self._end_play()
+        self._core.stop_audio()
+        self.apply_audio_settings()             # 終わりに小さくした音量を戻す
+
+        def shown():
+            self.dan_result.setFocus(Qt.OtherFocusReason)
+            self.dan_result.start()
+        self._set_page(self.dan_result, fade="black", done=shown)
+
+    def _dan_retry(self):
+        self.start_dan(self.dan_result.dan)
 
     def _pick_plate(self, dan):
         """札の画像を選ばせて覚える。取り消しは None、読めない画像は False。"""
@@ -517,7 +587,7 @@ class PlayerHost(QWidget):
                 self.home.open_settings()
         elif self.drawer.is_open():
             self.drawer.close_panel()
-        elif page in (self.library, self.dan_page, self.opened, self.results,
+        elif page in (self.library, self.dan_page, self.dan_result, self.opened, self.results,
                       self.playlist_overview):
             self._sync_plate_setting()
             self.drawer.open_panel()
@@ -529,10 +599,13 @@ class PlayerHost(QWidget):
         except Exception:  # noqa: BLE001
             pass
 
+    def _top_scale(self):
+        return max(0.3, min(self.width() / 1920.0, self.height() / 1080.0))
+
     def _fit_top(self):
         """上の帯。画面の大きさに合わせて 1920x1080 の数を縮める。"""
         from neotja.player import look
-        s = max(0.3, min(self.width() / 1920.0, self.height() / 1080.0))
+        s = self._top_scale()
         h = max(44, int(round(look.BAND_H * s)))
         if self.top_bar.height() == h and getattr(self, "_top_h", 0) == h:
             return
@@ -545,11 +618,8 @@ class PlayerHost(QWidget):
             'QLineEdit { background: #222223; border: 2px solid #78787a; border-radius: 0;'
             ' color: #ececed; padding: 0 %dpx 0 %dpx; font-size: %dpx; font-weight: 600; }'
             'QLineEdit:focus { border-color: #e8e8e9; }' % (int(10 * s), int(48 * s), max(12, int(26 * s))))
-        # 全体の QSS が字を決めているので、ここも QSS で決める。
-        f = look.song_font(max(14, 42 * s))
-        self.lbl_page.setStyleSheet(
-            'color: #ffffff; background: transparent; font-family: "%s"; font-size: %dpx;'
-            ' font-weight: %d;' % (f.family(), f.pixelSize(), 700 if f.bold() else 400))
+        self._label_font(self.lbl_page, max(14, 42 * s), "#ffffff")
+        self._sync_caption()
         px = max(18, int(round(48 * s)))
         self.lbl_name.setText(
             '<span style="font-size:%dpx; font-weight:300">NeoTJA</span>'
@@ -730,7 +800,8 @@ class PlayerHost(QWidget):
             self.top_bar.setVisible(not full)
             self.top_rule.setVisible(not full)
             self.library.show_search(page is self.library)
-            self.lbl_page.setVisible(page is self.dan_page)
+            self.lbl_page.setVisible(page in (self.dan_page, self.dan_result))
+            self._sync_caption(page)
             if page is self.library:
                 self.library.stage.touch()
             self.layout().activate()

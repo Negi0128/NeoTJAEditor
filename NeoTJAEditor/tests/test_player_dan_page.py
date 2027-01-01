@@ -85,6 +85,17 @@ class DanFlow(unittest.TestCase):
         self.host.body._finish_now()
         self.assertIs(self.host.body.currentWidget(), self.host.home)
 
+    def test_caption_under_the_set_name(self):
+        put(self.tmp.name, "10 道場/99 外伝/a.tja", TJA.replace("十段", "夏の特別段位"))
+        page, lbl = self._open(), self.host.lbl_caption
+        self.assertTrue(lbl.isHidden())
+        QTest.keyClick(page, Qt.Key_D)
+        QTest.keyClick(page, Qt.Key_D)
+        self.assertEqual((page.current().title, lbl.text(), lbl.isHidden()),
+                         ("外伝", "夏の特別段位", False))
+        QTest.keyClick(page, Qt.Key_K)
+        self.assertTrue(lbl.isHidden())
+
     def test_folder_stays_out_of_song_folders_and_can_be_removed(self):
         self._open()
         self.assertEqual(self.cfg["player_dan_folders"], [os.path.normpath(self.tmp.name)])

@@ -1220,6 +1220,10 @@ SKIN_MAP["Result_DanRank.png"] = {
     "note": "段位の合格の印。横に6つ(赤・金 × 銀・金・虹の輪)。",
 }
 
+SKIN_MAP["Result_DanFailed.png"] = {
+    "kind": KIND_COPY, "source": "TNDE-R/Graphics/6_Result/DanFailed.png",
+    "rect": None, "exact": False, "note": "段位の不合格の印。"}
+
 #: 段位の演奏画面。キャッシュの名前は "Dan/<元の名前>"。
 for _dir, _names in (
         ("5_Game/14_DanC", ("Background", "Base", "SmallBase", "ExamCymbol", "Small_ExamCymbol",

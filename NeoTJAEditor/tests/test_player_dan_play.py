@@ -206,6 +206,13 @@ class DanPlayTests(unittest.TestCase):
         ses._last = time.perf_counter() - dan_play.ENDING - .1
         ses._tick()
         host.body._finish_now()
+        page = host.dan_result
+        self.assertIs(host.body.currentWidget(), page)
+        self.assertEqual([len(page.result["songs"]), page.result["seal"]], [2, (0, 0)])
+        self.assertEqual([r and r.value for r in page.result["rows"][1]], [26, 0])
+        self.assertEqual(host.dan_records.get(self.dan)["best"]["Roll"], [26, 0])
+        page.back_requested.emit()
+        host.body._finish_now()
         self.assertIs(host.body.currentWidget(), host.dan_page)
         self.assertEqual((host._dan, screen._dan), (None, None))
         self.assertNotIn("player_last_file", {k for k, v in cfg.items() if v == self.dan.path})

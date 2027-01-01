@@ -78,6 +78,8 @@ class Dan:
     path: str
     title: str
     songs: list = field(default_factory=list)
+    #: 段位の名前とは別に書いてある題(外伝など)。無ければ ""。
+    caption: str = ""
     #: 魂ゲージの (赤, 金)。
     gauge: tuple = (100, 100)
     exams: list = field(default_factory=list)
@@ -200,8 +202,13 @@ def load_tja(path, text=None):
             raise DanError("%s は全部の曲に同じ種類で書いてください" % key)
         else:
             exams.append(Exam(rows[0][0], tuple(r[1] for r in rows)))
-    return Dan(path, head.get("TITLE") or os.path.splitext(os.path.basename(path))[0], songs,
-               gauge, exams)
+    title, caption = head.get("TITLE") or os.path.splitext(os.path.basename(path))[0], ""
+    if title not in RANKS:
+        # 段位の名前ではない題(外伝など)。札の名前は、題かフォルダの名前から拾う。
+        caption = title
+        names = title, os.path.basename(folder)
+        title = next((r for n in names for r in RANKS if r in n), title)
+    return Dan(path, title, songs, caption, gauge, exams)
 
 
 def _one_course(text, course):
@@ -268,7 +275,10 @@ def load_json(path):
     # フォルダの名前は「14,十段」。数字は並び順で、後ろが段位の名前。
     m = re.match(r"\s*(\d+)\s*,(.*)", os.path.basename(folder))
     name = m.group(2).strip() if m else os.path.basename(folder)
-    dan = Dan(path, str(d.get("title") or "").strip() or name or "段位", songs, gauge, exams)
+    title = str(d.get("title") or "").strip()
+    if not (m and name):
+        title, name = "", title or name or "段位"
+    dan = Dan(path, name, songs, title if title != name else "", gauge, exams)
     dan.number = int(m.group(1)) if m else None
     return dan
 

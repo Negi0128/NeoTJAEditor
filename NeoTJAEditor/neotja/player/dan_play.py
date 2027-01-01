@@ -154,6 +154,39 @@ class DanStage:
             return "clear"
         return "fullcombo" if any(s["ok"] for s in songs) else "donda"
 
+    def result(self, screen):
+        """成績の画面へ渡す数(dan_result.paint_total の result)。いまの曲まで。"""
+        dan = self.dan
+        songs = self.past + [self.song_values(screen)]
+        rows = self.rows(screen, None)
+        whole = len(songs) >= len(dan.songs)
+        pct = self.percent(screen, screen.RESULT_END_TIME)
+        red, gold = dan.gauge
+        gauge = 2 if pct >= gold else int(pct >= red)
+        out, best, grades = [], {"Gauge": pct} if whole else {}, [gauge]
+        for e, row in zip(dan.exams, rows):
+            if e.per_song:
+                vals = [value_of(e.kind, s) for s in songs]
+                line = [Row(e.kind, e.limit(i)[0], e.less, True, v, e.grade(v, i), True)
+                        for i, v in enumerate(vals)]
+                rest = [None] * (len(e.limits) - len(vals))
+                out.append(line + rest)
+                best[e.kind] = vals + rest
+                grades += [r.grade for r in line] + [0] * len(rest)
+            else:
+                out.append([row])
+                grades.append(row.grade)
+                if whole:       # 途中までの「不可 2」などは、自己ベストにしない
+                    best[e.kind] = row.value
+        total = {k: sum(s[k] for s in songs) for k in ("score", "good", "ok", "bad", "rolls")}
+        play = screen.chart_preview.play_state()
+        grade = min(grades) if whole else 0
+        ring = {"donda": 2, "fullcombo": 1}.get(self.end_kind(screen), 0) if grade else 0
+        return dict(total, songs=songs, rows=out, gauge=(pct, gauge), best=best,
+                    hits=total["good"] + total["ok"] + total["rolls"], seal=(grade, ring),
+                    max_combo=play.max_combo if play is not None
+                    else self.carry["combo"] + songs[-1]["combo"])
+
     def failed(self, screen):
         """もう合格できないと決まったか(曲ごとの条件を落とした・「未満」を超えた)。"""
         return any(not r.grade and (r.per_song or r.less) for r in self.rows(screen, None))
@@ -379,7 +412,7 @@ class DanSession(QObject):
 
     def _leave(self):
         self._timer.stop()
-        self.host._leave_dan()          # 合否の画面はこれから
+        self.host._show_dan_result()
 
     def _close(self, t):
         """ふすまが閉まる。曲の残りは小さくしながら消し、閉まったら次の曲に替える。"""

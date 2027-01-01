@@ -56,6 +56,18 @@ class DanLoad(unittest.TestCase):
         self.assertIn("BALLOON:7,9\n", d.songs[1].text)
         self.assertIn("BPM:200\n", d.songs[1].text)
 
+    def test_caption(self):
+        def tja(where, title):
+            d = dan.load(put(self.dir, where + "/a.tja", TJA.replace("十段", title)))
+            return d.title, d.caption
+        self.assertEqual(tja("1", "十段"), ("十段", ""))
+        self.assertEqual(tja("1", "外伝 夏"), ("外伝", "外伝 夏"))
+        self.assertEqual(tja("06 外伝", "夏の陣"), ("外伝", "夏の陣"))
+        self.assertEqual(tja("x", "夏の陣"), ("夏の陣", "夏の陣"))
+        put(self.dir, "s/19, 外伝/a.tja", SONG % "歌")
+        d = dan.load(self._json("s/19, 外伝", ["a.tja"], title="ランダム段位"))
+        self.assertEqual((d.title, d.caption), ("外伝", "ランダム段位"))
+
     def test_ordinary_tja_is_not_dan(self):
         self.assertIsNone(dan.load(put(self.dir, "a.tja", SONG % "A")))
 

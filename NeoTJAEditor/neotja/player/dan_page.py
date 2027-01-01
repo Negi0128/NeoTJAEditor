@@ -21,6 +21,8 @@ class DanPage(QWidget):
     #: 決めた段位(dan.Dan)。
     chosen = Signal(object)
     sound_requested = Signal(str)
+    #: 選んでいる段位が替わった。
+    moved = Signal()
 
     #: 段位 → {"seal": (合格, 輪), "best": {条件: 値}}。PlayerHost が入れる。
     record_of = staticmethod(lambda _dan: None)
@@ -71,6 +73,7 @@ class DanPage(QWidget):
         self._dir = way or (1 if index > self.index else -1)
         self.index = index
         self._seen[self._path] = index
+        self.moved.emit()
         self.sound_requested.emit("ka")
         self._top = self._body = None
         self._t0 = time.perf_counter()
