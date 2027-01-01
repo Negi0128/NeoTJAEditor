@@ -161,8 +161,9 @@ class HostTest(unittest.TestCase):
         h, lib = self.host, self.host.library
         root = Path(self.tja).parent
         from neotja.player import song_lists
-        song_lists.add_folder(self.cfg, str(root))
-        lib._rebuild_folder_navs()
+        QTest.qWait(200)
+        lib.add_folder_path(str(root), 'その他')
+        QTest.qWait(200)
         h._set_page(lib)
         lib.show_section('folder', str(root))
         QTest.qWait(300)
@@ -183,9 +184,13 @@ class HostTest(unittest.TestCase):
         self.assertEqual(pn.btn_reload.text(), '読み込み中')
         for _ in range(60):
             QTest.qWait(50)
-            if pn.btn_reload.text() == '完了':
+            if h.notice.isVisible():
                 break
-        self.assertEqual(pn.btn_reload.text(), '完了')
+        self.assertEqual(pn.btn_reload.text(), '曲を再読み込み')
+        self.assertEqual(h.notice.lines(), [('追加', '足した曲'), ('変更', '直した曲')])
+        h.toggle_settings()                             # F1 は結果の板だけを閉じる
+        self.assertFalse(h.notice.isVisible())
+        self.assertTrue(h.drawer.is_open())
         self.assertIn('足した曲', titles())
         self.assertIn('直した曲', titles())
         cur = lib.stage_current()
@@ -195,9 +200,29 @@ class HostTest(unittest.TestCase):
         pn.btn_reload.click()
         for _ in range(60):
             QTest.qWait(50)
-            if not h._reload_timer.isActive():
+            if h.notice.isVisible():
                 break
+        self.assertEqual(h.notice.lines(), [('削除', 'added')])
+        QTest.keyClick(h.notice, Qt.Key_K)
+        self.assertTrue(h.notice.isVisible())
+        QTest.keyClick(h.notice, Qt.Key_F)
+        self.assertFalse(h.notice.isVisible())
         self.assertNotIn('足した曲', titles())
+
+    def test_reload_notice_counts_and_ignores_unlisted(self):
+        from neotja.player.reload_notice import compare
+        a, b = {'a': ('a', 1, 1)}, {'b': ('b', 1, 1)}
+        # 新しく登録したフォルダ・一覧から外しただけの曲は、変更に数えない。
+        self.assertEqual(compare(({}, b), ({'r': a}, {})), [])
+        self.assertEqual(compare(({}, b), ({}, {'b': ('b', None, None)})), [('削除', 'b')])
+        n = self.host.notice
+        n.open_notice([])
+        self.assertEqual(n.lines(), [('', '変更はありませんでした')])
+        n.open_notice([('削除', '%d.tja' % i) for i in range(10)])
+        self.assertEqual(len(n.lines()), 10)
+        n.open_notice([('削除', '%d.tja' % i) for i in range(13)])
+        self.assertEqual(n.lines()[-1], ('', 'ほか 3件'))
+        self.assertEqual(len(n.lines()), 11)
 
     def test_opened_song_returns_to_home(self):
         h = self.host

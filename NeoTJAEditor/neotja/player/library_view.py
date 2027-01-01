@@ -1827,6 +1827,8 @@ class LibraryView(QWidget):
     song_selected = Signal(str)
     #: 「TJAを開く」でファイルを選んだ(開いた曲の画面へ)。
     file_opened = Signal(str)
+    #: 登録フォルダを足した。
+    folder_added = Signal()
     #: 操作音の合図("don" 決定 / "ka" 選ぶ)。鳴らすのは PlayerHost(ui_sound)。
     sound_requested = Signal(str)
     #: プレイリストの録画が終わった (題, PlaylistRecorder の結果)。
@@ -3838,6 +3840,7 @@ class LibraryView(QWidget):
             self._save()
             self._sidebar_cache.pop(song_lists.path_key(path), None)
             self._rebuild_folder_navs()
+            self.folder_added.emit()
         path = os.path.normpath(os.path.abspath(path))
         # ジャンルに分けて並べたなら、その最初を開く。
         first = next((b for b in self.folder_navs

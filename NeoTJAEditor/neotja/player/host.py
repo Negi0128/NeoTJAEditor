@@ -177,6 +177,14 @@ class PlayerHost(QWidget):
         self.drawer.closed.connect(self._focus_after_drawer)
         for pn in (self.difficulty.settings, hs, dp):
             pn.reload_requested.connect(lambda p=pn: self.reload_songs(p))
+        # 前に読んだときから変わった TJA と、その一覧。
+        from neotja.player.reload_notice import ChangeTracker, ReloadNotice
+        self.changes = ChangeTracker(self._song_roots, self._single_songs, self)
+        self.changes.found.connect(self._on_changes)
+        self.library.folder_added.connect(self.changes.remember)
+        self.notice = ReloadNotice(self.body)
+        self.notice.sound_requested.connect(self.sounds.play)
+        self._changed = []
         self._reload_panel = None
         self._reload_timer = QTimer(self)
         self._reload_timer.setInterval(60)
@@ -259,6 +267,7 @@ class PlayerHost(QWidget):
         self.home.reset()
         self._set_page(self.home)
         self.home.setFocus(Qt.OtherFocusReason)
+        self.changes.remember()
         # 試聴の係(音声エンジン一式)は、選曲が出てから裏で用意しておく
         # (起動時には作らない。最初の1曲を押したときに待たせないため)。
         # 入ってくる動きが終わってから(支度は GUI を 1 秒近くふさぐ)。
@@ -302,6 +311,8 @@ class PlayerHost(QWidget):
         if self._reload_timer.isActive():
             return
         self.library.reload()
+        self._changed = []
+        self.changes.check()
         page = self.body.currentWidget()
         if page is self.opened and os.path.isfile(self.opened.path or ""):
             self.opened.set_song(self.opened.path)
@@ -316,12 +327,29 @@ class PlayerHost(QWidget):
         self._reload_timer.start()
 
     def _reload_poll(self):
-        if self.library.reloading():
+        if self.library.reloading() or self.changes.busy():
             return
         self._reload_timer.stop()
         panel, self._reload_panel = self._reload_panel, None
         if panel is not None:
-            panel.set_reload_text("完了", 1200)
+            panel.set_reload_text("")
+            if panel.isVisible():
+                self.notice.open_notice(self._changed)
+
+    def _on_changes(self, found):
+        self._changed = found
+
+    def _song_roots(self):
+        from neotja.player import song_lists
+        return [f["path"] for f in song_lists.folders(self.cfg)]
+
+    def _single_songs(self):
+        """フォルダの外にもありうる曲(履歴・保存済み・プレイリスト)。"""
+        from neotja.player import song_lists
+        out = [e["path"] for e in song_lists.recent(self.cfg) + song_lists.saved(self.cfg)]
+        for pl in self.library.playlist_store().items:
+            out += [i["path"] for i in pl.get("items") or []]
+        return list(dict.fromkeys(out))
 
     def _focus_after_drawer(self):
         """読み直すと選曲の行は作り直されるので、選び直す。"""
@@ -337,6 +365,9 @@ class PlayerHost(QWidget):
         from PySide6.QtWidgets import QApplication
         page = self.body.currentWidget()
         if QApplication.activeModalWidget() is not None or self.body.is_fading():
+            return
+        if self.notice.isVisible():
+            self.notice.close_notice()
             return
         if page is self.home:
             if self.home.settings_open():
@@ -382,6 +413,9 @@ class PlayerHost(QWidget):
         super().resizeEvent(ev)
         self._fit_top()
         self.body.fit_canvas()
+        for w in (self.drawer, self.notice):
+            if w.isVisible():
+                w.setGeometry(self.body.rect())
 
     def keyPressEvent(self, ev):
         """選曲の太鼓のキー(D 前へ / K 次へ / F・J 決定)。ほかの画面は
@@ -540,6 +574,7 @@ class PlayerHost(QWidget):
         """画面を替える。fade は None(すぐ)/ "cross"(進むと右から、戻ると
         左から滑ってくる)/ "black"。"""
         self.drawer.drop()
+        self.notice.drop()
         full = page in (self.intro, self.play_page, self.results,
                         self.opened, getattr(self, "playlist_overview", None))
 
@@ -661,6 +696,7 @@ class PlayerHost(QWidget):
         self._shutting_down = True
         self._warm_timer.stop()
         self._reload_timer.stop()
+        self.changes.shutdown()
         cancel_slide()
         self.body.cancel()
         from neotja.player.core import audio_friendly_gil
