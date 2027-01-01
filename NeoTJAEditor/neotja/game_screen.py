@@ -4649,7 +4649,7 @@ class _GameScreenBase:
         """いま演出を出してよい画面か。作譜モードでは再生中だけ — 止めて
         最後の小節の後ろへ書き足すとき、レーンが隠れないように。"""
         if self._dan is not None:
-            return False
+            return self._dan.last           # 段位は最後の曲だけ
         if not self._compact and not self._lite:
             return True
         return self._end_fx_compact and bool(
@@ -4689,6 +4689,8 @@ class _GameScreenBase:
         cp = self.chart_preview
         if cp.total_notes() <= 0:
             return None
+        if getattr(self, "_dan", None) is not None:
+            return self._dan.end_kind(self)
         play = cp.play_state()
         if play is None:
             return "donda"

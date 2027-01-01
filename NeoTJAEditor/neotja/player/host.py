@@ -392,6 +392,7 @@ class PlayerHost(QWidget):
         self._end_play()
         if self._core is not None:
             self._core.stop_audio()
+            self.apply_audio_settings()     # 終わりに小さくした音量を戻す
         self.dan_page.refresh()
         self._set_page(self.dan_page, fade="black",
                        done=lambda: self.dan_page.setFocus(Qt.OtherFocusReason))

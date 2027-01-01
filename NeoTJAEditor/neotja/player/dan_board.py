@@ -4,10 +4,12 @@
 読み(同梱しない)、無いものは同じ役目の面と字で描く。段位の札は System に無いので、
 段位のフォルダの Dan_Plate.png(TNDE と同じ決まり)か、自前の札を出す。
 """
+import math
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QLinearGradient, QPen, QPixmap
+from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QImage, QLinearGradient, QPainter, QPen,
+                           QPixmap)
 
 from neotja.game_screen import GENRE_PLATE, GENRE_POS
 from neotja.player import look
@@ -58,9 +60,42 @@ def _box(p, x, y, w, h, color, radius=6, edge=None):
     p.drawRoundedRect(QRectF(x, y, w, h), radius, radius)
 
 
+_INK, _INK_MAX = {}, 96
+
+
+def _ink(p, key, rect, paint):
+    """paint(QPainter) の絵を、画面の実寸で1回だけ焼いて rect に貼る。
+
+    演奏画面は GL で描くので、字や丸い角をそのまま描くと縁がギザギザになる。"""
+    k = max(0.5, min(4.0, abs(p.deviceTransform().m11())))
+    key = key + (round(k, 3), round(rect.width(), 1), round(rect.height(), 1))
+    im = _INK.get(key)
+    if im is None:
+        im = QImage(math.ceil(rect.width() * k), math.ceil(rect.height() * k),
+                    QImage.Format_ARGB32_Premultiplied)
+        im.fill(Qt.transparent)
+        q = QPainter(im)
+        q.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing
+                         | QPainter.SmoothPixmapTransform)
+        q.scale(k, k)
+        q.translate(-rect.topLeft())
+        paint(q)
+        q.end()
+        while len(_INK) >= _INK_MAX:
+            _INK.pop(next(iter(_INK)))
+        _INK[key] = im
+    # 画素の境目に合わせて置く(半端な位置だと、にじむ)。
+    x, y = round(rect.x() * k) / k, round(rect.y() * k) / k
+    p.drawImage(QRectF(x, y, im.width() / k, im.height() / k), im)
+
+
 def _text(p, x, cy, text, px, edge=0.0, color="#ffffff", align=0):
+    from neotja.player.difficulty import title_font
     from neotja.player.results import _kantei
-    _kantei(p, x, cy, text, px, edge, color, align)
+    w, pad = QFontMetricsF(title_font(px)).horizontalAdvance(text), px * .25 + edge
+    _ink(p, ("text", text, px, edge, str(color)),
+         QRectF(x - w * align - pad, cy - px - edge, w + 2 * pad, 2 * (px + edge)),
+         lambda q: _kantei(q, x, cy, text, px, edge, color, align))
 
 
 def _round(p, cx, cy, text, px=17, edge=4.0):
@@ -70,9 +105,10 @@ def _round(p, cx, cy, text, px=17, edge=4.0):
     f.setPixelSize(px)
     f.setBold(True)
     fm = QFontMetricsF(f)
-    base = cy - fm.tightBoundingRect("0").center().y()
-    draw_outlined(p, text, f, cx - fm.horizontalAdvance(text) / 2, base, edge,
-                  fill="#ffffff", outline="#000000")
+    base, w = cy - fm.tightBoundingRect("0").center().y(), fm.horizontalAdvance(text)
+    _ink(p, ("round", text, px, edge), QRectF(cx - w / 2 - 6, cy - px, w + 12, 2 * px),
+         lambda q: draw_outlined(q, text, f, cx - w / 2, base, edge,
+                                 fill="#ffffff", outline="#000000"))
 
 
 def _solid(im):
@@ -182,7 +218,10 @@ class DanBoard:
             _pic(p, pm, r.center().x() - b.center().x() * k, r.center().y() - b.center().y() * k,
                  pm.width() * k, pm.height() * k)
             return
-        # 無地に金の縁。まわりの金の線と色を合わせる。
+        _ink(p, ("plate", self._title), PLATE, self._default_plate)
+
+    def _default_plate(self, p):
+        """自前の札。無地に金の縁。まわりの金の線と色を合わせる。"""
         from neotja.player.dan_view import FLAT, _vertical, short, tab_kind
         r, color = PLATE.adjusted(6, 0, -6, 0), QColor(FLAT[tab_kind(self._title)])
         gold = QLinearGradient(r.topLeft(), r.bottomRight())

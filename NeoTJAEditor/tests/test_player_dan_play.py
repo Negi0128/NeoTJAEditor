@@ -50,6 +50,20 @@ class DanPlayTests(unittest.TestCase):
         play.bad = 3
         self.assertTrue(stage.failed(screen))
 
+    def test_end_kind_looks_at_every_song(self):
+        screen, pv = self._screen(True)
+        stage = dan_play.DanStage(self.dan, "", 100, art={})
+        play, n = screen.chart_preview.play_state(), len(pv["notes"])
+        stage.part, stage.past = 1, [dict(stage.song_values(screen), good=n, rolls=99)]
+        play.good, play.roll_hits = n, 99
+        self.assertEqual(stage.end_kind(screen), "failed")      # 魂ゲージが足りない
+        play._gauge_cap = play._gauge = 1e6
+        self.assertEqual(stage.end_kind(screen), "donda")
+        stage.past[0].update(good=n - 1, ok=1)
+        self.assertEqual(stage.end_kind(screen), "fullcombo")
+        stage.past[0].update(ok=0, bad=1)
+        self.assertEqual(stage.end_kind(screen), "clear")
+
     def test_auto_adds_up_over_songs(self):
         screen, pv = self._screen(False)
         stage = dan_play.DanStage(self.dan, "", 100, art={})
@@ -139,8 +153,11 @@ class DanPlayTests(unittest.TestCase):
         host.body._finish_now()
         ses = host._dan
         self.assertIs(host.body.currentWidget(), host.play_page)
+        heard = []
+        host.sounds.play = heard.append
         ses._last = time.perf_counter() - 5
         ses._tick()
+        self.assertEqual(heard, [])                 # 閉じたまま待つあいだは鳴らない
         self.assertEqual(dan_play.door(ses.stage.elapsed), 1)     # 音源を待っている
         calls.append("ready")
         host.open_pause_menu()
@@ -152,7 +169,7 @@ class DanPlayTests(unittest.TestCase):
             ses._tick()
             if ses.playing:
                 break
-        self.assertEqual(calls, ["ready", "play"])
+        self.assertEqual((calls, heard), (["ready", "play"], ["menu", "dan_first"]))
         screen, stage, play = core.dock.game_screen, ses.stage, core.dock.chart_preview.play_state()
         self.assertIs(screen._dan, stage)
         # 1曲目を終える: 曲ごとの条件(連打)は足りていて、コンボが続いている。
@@ -170,12 +187,14 @@ class DanPlayTests(unittest.TestCase):
         miss, roll = stage.rows(screen, 0)
         self.assertEqual((roll.value, roll.red, roll.done), (0, 30, False))
         self.assertEqual(roll.past, [(26, 25, 1)])
-        # 2曲目の連打が足りない: ふすまが閉まって、段位を選ぶ画面へ。
-        ses.playing = True
+        # 最後の曲: ふすまは閉まらず、演出を見せてから段位を選ぶ画面へ。
+        ses.playing, stage.elapsed = True, 20.0
+        self.assertEqual(stage.end_kind(screen), "failed")      # 連打が足りない
+        self.assertTrue(screen._end_effect_on())
         ses.song_over()
-        self.assertTrue(ses._stop)
-        self.assertEqual(stage.rows(screen, None)[1].grade, 0)
-        ses._last = time.perf_counter() - dan_play.SWITCH
+        self.assertEqual((ses._closing, stage.all_done, dan_play.door(stage.elapsed, stage.turn)),
+                         (False, True, 0))
+        ses._last = time.perf_counter() - dan_play.ENDING - .1
         ses._tick()
         host.body._finish_now()
         self.assertIs(host.body.currentWidget(), host.dan_page)
