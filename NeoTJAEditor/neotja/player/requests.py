@@ -1,0 +1,211 @@
+"""配信リクエスト: 視聴者から届いた譜面を、届いた順に演奏する係。
+
+受付を始めると、このPCの中だけの受け取り口(request_inbox)を開き、合作と同じ
+トンネル(neotja/tunnel.py)で外からの入口を1つ作る。アプリを閉じると受付も終わる。
+"""
+import os
+import sqlite3
+import time
+
+from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtWidgets import QApplication
+
+from neotja import tunnel, user_dirs
+from neotja.player.request_panel import RequestPanel
+
+#: 届いた譜面を置くフォルダ(ユーザーデータの下)。
+FOLDER = "配信リクエスト"
+AUTO = "player_request_auto"
+
+
+def _same(a, b):
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+class Requests(QObject):
+    #: 届いた(受け取り口の裏の流れから)。
+    arrived = Signal()
+    tunnel_factory = tunnel.Tunnel
+
+    def __init__(self, host):
+        super().__init__(host)
+        self.host = host
+        self.box = self.tunnel = self._store = None
+        self.link = ""
+        self._since = 0.0
+        #: いま演奏している(し終えた)リクエストの譜面。
+        self._active = None
+        p = self.panel = RequestPanel(host)
+        p.sound_requested.connect(host.sounds.play)
+        p.start_requested.connect(self.start)
+        p.stop_requested.connect(self.stop)
+        p.copy_requested.connect(self.copy)
+        p.auto_changed.connect(self._set_auto)
+        p.row_action.connect(self._on_row)
+        p.opening.connect(self.refresh)
+        self.arrived.connect(self.refresh, Qt.QueuedConnection)
+        host.play_entering.connect(self._on_entering)
+
+    def store(self):
+        if self._store is None:
+            from neotja.player.request_inbox import Store
+            self._store = Store(user_dirs.root() / FOLDER)
+        return self._store
+
+    def has_store(self):
+        """受付を一度も使っていなければ、フォルダもファイルも作らない。"""
+        return self._store is not None or (user_dirs.root() / FOLDER / "受付.sqlite3").is_file()
+
+    # --- 一覧 ------------------------------------------------------------
+    def rows(self, history=False):
+        if not self.has_store():
+            return []
+        try:
+            return self.store().rows(history)
+        except (OSError, sqlite3.Error):
+            self.panel.tell("一覧を読めませんでした。ユーザーデータのフォルダを確認してください。")
+            return []
+
+    def refresh(self):
+        from neotja.player import song_lists
+        self.panel.set_state("open" if self.link else "wait" if self.box else "off",
+                             time.monotonic() - self._since)
+        self.panel.set_auto(bool(self.host.cfg.get(AUTO, True)))
+        if not self.panel.isVisible():
+            return
+        lists = []
+        for history in (False, True):
+            rows = self.rows(history)
+            for r in rows:
+                try:
+                    r["courses"] = song_lists.song_info(str(self.store().path(r)))["courses"]
+                except (ValueError, OSError):
+                    r["courses"] = []
+            lists.append(rows)
+        self.panel.set_rows(*lists)
+
+    def _set_auto(self, on):
+        self.host.cfg[AUTO] = bool(on)
+        self.host._save_settings()
+
+    # --- 受付 ------------------------------------------------------------
+    def start(self):
+        if self.box is not None:
+            return
+        from neotja.player.request_inbox import Receiver
+        try:
+            self.box = Receiver(self.store(), self.arrived.emit)
+        except (OSError, sqlite3.Error):
+            self.panel.tell("受付を始められませんでした。空き容量を確認してください。")
+            return
+        self._since = time.monotonic()
+        t = self.tunnel = self.tunnel_factory(self)
+        t.ready.connect(self._on_ready)
+        t.failed.connect(self._on_failed)
+        t.waiting.connect(lambda _url, _s: self.panel.set_state(
+            "wait", time.monotonic() - self._since))
+        t.start(self.box.port)
+        self.refresh()
+
+    def _on_ready(self, url):
+        if self.box is None or self.sender() not in (None, self.tunnel):
+            return
+        try:
+            self.link = self.box.expose(url)
+        except ValueError:
+            self._on_failed("")
+            return
+        self.refresh()
+
+    def _on_failed(self, _why):
+        if self.box is None:
+            return
+        self.stop()
+        self.panel.tell("受付のリンクを作れませんでした。通信を確認して、もう一度始めてください。")
+
+    def stop(self):
+        box, self.box = self.box, None
+        t, self.tunnel = self.tunnel, None
+        self.link = ""
+        if t is not None:
+            t.stop()
+            t.deleteLater()
+        if box is not None:
+            box.stop()
+        self.refresh()
+
+    def copy(self):
+        if self.link:
+            QApplication.clipboard().setText(self.link)
+            self.panel.tell("リンクをコピーしました", good=True)
+
+    # --- 曲 --------------------------------------------------------------
+    def _on_row(self, action, row):
+        if action == "play":
+            self.play(row)
+            return
+        try:
+            self.store().change(row["no"], action)
+        except (OSError, sqlite3.Error):
+            self.panel.tell("保存できませんでした。空き容量を確認してください。")
+        self.refresh()
+
+    def _path(self, row):
+        """演奏できる譜面の場所。できなければ None(わけは板に出す)。"""
+        from neotja.player import difficulty, song_lists
+        try:
+            path = str(self.store().path(row))
+            have = {c for c, _lv in song_lists.song_info(path)["courses"]}
+        except (ValueError, OSError):
+            self.panel.tell("譜面のファイルが見つかりません。")
+            return None
+        if not have & set(difficulty.SLOTS):
+            self.panel.tell("演奏できる難易度がありません。")
+            return None
+        return path
+
+    def play(self, row):
+        """難易度選択を開く。一覧から消えるのは演奏が始まったとき。"""
+        path = self._path(row)
+        if path is None:
+            return
+        h = self.host
+        self.panel.drop()
+        h.home.close_settings()
+        h.stop_preview()
+        h.library.set_preview_playing(False)
+        h._result_ctx = None
+        h._opened_play(path)
+
+    def _on_entering(self):
+        """演奏が始まった。待っていた譜面なら、履歴へ移す。"""
+        h, self._active = self.host, None
+        if (not self.has_store() or h._play_ctx is None or h._dan is not None
+                or h._calib is not None or h.playlist_session() is not None):
+            return
+        path = h._play_ctx[0]
+        if not os.path.abspath(path).startswith(str(self.store().folders)):
+            return
+        self._active = path             # もう一度演奏したときも、終われば次へ
+        for r in self.rows():
+            try:
+                if _same(str(self.store().path(r)), path):
+                    self.store().change(r["no"], "done")
+                    break
+            except (ValueError, OSError, sqlite3.Error):
+                continue
+
+    def advance(self, path):
+        """成績を閉じた。自動で次の曲へ進むなら True。"""
+        was, self._active = self._active, None
+        if was is None or not _same(was, path) or not self.host.cfg.get(AUTO, True):
+            return False
+        for r in self.rows():
+            if self._path(r) is not None:
+                self.play(r)
+                return True
+        return False
+
+    def shutdown(self):
+        self.panel.drop()
+        self.stop()

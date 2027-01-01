@@ -2676,13 +2676,20 @@ class MainWindow(QMainWindow):
 
         for k in ("F2", "F3"):
             sc = QShortcut(QKeySequence(k), self)
-            sc.activated.connect(lambda key=k: self.run_simulator(key))
+            sc.activated.connect(lambda key=k: self._on_simulator_key(key))
 
         # F1 は打音の ON/OFF(_on_f1)。ApplicationShortcut にしてあるので、
         # フォーカスがエディタ側でも再生画面側でも効く。
         sc_f1 = QShortcut(QKeySequence("F1"), self)
         sc_f1.setContext(Qt.ApplicationShortcut)
         sc_f1.activated.connect(self._on_f1)
+
+    def _on_simulator_key(self, key):
+        """F2・F3。Player では F2 が配信リクエスト(シミュレータは起こさない)。"""
+        if not self.is_player_visible():
+            self.run_simulator(key)
+        elif key == "F2":
+            self.player_page.toggle_requests()
 
     def _on_save_shortcut(self):
         """Ctrl+S。Player の最中は Editor の譜面を保存しない(見えていない

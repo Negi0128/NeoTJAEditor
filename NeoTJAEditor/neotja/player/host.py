@@ -294,6 +294,9 @@ class PlayerHost(QWidget):
         self.results.sound_requested.connect(self.sounds.play)
         self.results.retry_requested.connect(self._on_results_retry)
         self.results.library_requested.connect(self._on_results_library)
+        # 配信リクエスト(F2・入口の札)。
+        from neotja.player.requests import Requests
+        self.requests = Requests(self)
         #: 結果画面に出している曲 (tja, コースキー)。
         self._result_ctx = None
         #: いま進んでいる曲名表示の段取り(IntroSequence)。無ければ None。
@@ -346,6 +349,8 @@ class PlayerHost(QWidget):
             self.back_requested.emit()
         elif kind == "open":
             self.library.open_file()
+        elif kind == "requests":
+            self.requests.panel.open_panel(sound=False)
         else:
             self.enter_section(kind, fade="cross")
 
@@ -908,7 +913,8 @@ class PlayerHost(QWidget):
         そちらの画面が先に受ける。曲名表示と演奏のあいだは開かない。"""
         from PySide6.QtWidgets import QApplication
         page = self.body.currentWidget()
-        if QApplication.activeModalWidget() is not None or self.body.is_fading():
+        if (QApplication.activeModalWidget() is not None or self.body.is_fading()
+                or self.requests.panel.isVisible()):
             return
         if self.notice.isVisible():
             self.notice.close_notice()
@@ -929,6 +935,21 @@ class PlayerHost(QWidget):
                       self.playlist_overview):
             self._sync_plate_setting()
             self.drawer.open_panel()
+
+    def toggle_requests(self):
+        """F2: 配信リクエストの板を開く・閉じる。曲名表示と演奏のあいだは開かない。"""
+        from PySide6.QtWidgets import QApplication
+        panel = self.requests.panel
+        if panel.is_open():
+            panel.close_panel()
+        elif (QApplication.activeModalWidget() is None and not self.body.is_fading()
+              and self.body.currentWidget() in (self.home, self.library, self.opened,
+                                                self.difficulty, self.results)
+              and not any(w.isVisible() for w in (
+                  self.notice, self.plate_warning, self.dan_menu, self.dan_options,
+                  self.key_page, self.drawer, self.home.settings, self.difficulty.settings))
+              and self._pl_session is None and self._dan is None and self._calib is None):
+            panel.open_panel()
 
     def _on_home_setting(self, key, value):
         self.cfg[key] = bool(value)
@@ -975,6 +996,8 @@ class PlayerHost(QWidget):
         super().resizeEvent(ev)
         self._fit_top()
         self.body.fit_canvas()
+        if self.requests.panel.isVisible():
+            self.requests.panel.setGeometry(self.rect())
         for w in (self.drawer, self.notice, self.plate_warning, self.dan_menu, self.key_page):
             if w.isVisible():
                 w.setGeometry(self.body.rect())
@@ -1296,6 +1319,7 @@ class PlayerHost(QWidget):
         self._warm_next.stop()
         self._reload_timer.stop()
         self.changes.shutdown()
+        self.requests.shutdown()
         if self._dan_rec is not None:
             self._dan_rec.cancel()
         if self._exporter is not None:      # 走ったまま壊すと落ちる
@@ -1999,10 +2023,12 @@ class PlayerHost(QWidget):
 
     def _on_results_library(self):
         """選曲画面に戻る(Esc も)。選曲の状態はそのまま。"""
-        self._result_ctx = None
+        ctx, self._result_ctx = self._result_ctx, None
         self._stop_demo_video()
         if self._core is not None:
             self._core.stop_audio()
+        if ctx and self.requests.advance(ctx[0]):
+            return                      # 配信リクエストの次の曲へ
 
         def focus_library():
             try:

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>譜面をリクエスト | NeoTJA</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b101b;color:#eef4fc;font:15px/1.65 system-ui,"Yu Gothic UI",sans-serif;display:grid;min-height:100svh;place-items:center;padding:24px 16px}
+main{width:min(100%,474px)}header{display:flex;justify-content:space-between;align-items:center;margin:0 0 18px;padding:0 3px}b{font-size:19px;letter-spacing:-.4px}b:before{display:inline-block;content:"";width:13px;height:13px;background:#ff795e;border:2px solid #ffe1cb;border-radius:50%;margin-right:8px;box-shadow:9px 0 0 -2px #79d5ff;margin-right:16px}header span{font-size:12px;color:#79e1bc;background:#0d292a;border-radius:24px;padding:4px 12px}header span:before{content:"●";font-size:10px;margin-right:6px}
+article{padding:clamp(19px,5vw,32px);background:#151e2d;border:1px solid #2d3a50;border-radius:20px}h1{font-size:24px;line-height:1.4;margin:0 0 10px}p{margin:0 0 20px;color:#afbdd0}label{display:block;font-weight:650}small{color:#9dadc4;font-weight:400;margin-left:6px}input,button{font:inherit;border-radius:9px;color:inherit;width:100%;padding:11px 14px}input{background:#0f1624;border:1px solid #3b4c64;margin:7px 0 18px}#zip{position:absolute;width:1px;height:1px;opacity:0;margin:0;padding:0}
+#drop{padding:24px 12px;border:1.5px dashed #5881ac;border-radius:13px;text-align:center;background:#112439;cursor:pointer;margin-bottom:20px;color:#a7d9ff;overflow-wrap:anywhere}#drop small{display:block;margin:3px 0 0;font-size:12px}#drop svg{display:block;margin:0 auto 10px}#drop:hover,#drop.in,#zip:focus+label{background:#1b354e;outline:1px solid #78bcff}
+button{cursor:pointer;font-weight:700;background:#65bdff;color:#091a2b;border:none;min-height:49px}button:disabled{opacity:.52;cursor:default}button:hover:enabled{background:#98d2ff}#msg{color:#ffb6a6;margin:14px 0 0}#msg:empty{display:none}footer{font-size:12px;color:#92a4be;padding:16px 5px 0}#ok{text-align:center}#number{color:#87eac7;font-size:38px;font-weight:750;margin:8px 0 15px}progress{width:100%;accent-color:#65bdff}
+</style></head><body><main><header><b>NeoTJA</b><span id="badge">リクエスト受付</span></header>
+<article><form id="request"><h1>譜面をリクエスト</h1><p>譜面（.tja）と音源を1つのZIPにまとめて送ってください。受信が完了した順に受付します。</p>
+<label for="by">配信で使う名前<small>任意</small></label><input id="by" maxlength="32" autocomplete="off" placeholder="空欄なら匿名">
+<label for="note">コメント<small>任意・60文字まで</small></label><input id="note" maxlength="60" autocomplete="off">
+<input type="file" id="zip" accept=".zip,application/zip"><label id="drop" for="zip">
+<svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"><path d="M16 21V4M9 11l7-7 7 7M4 20v5q0 3 3 3h18q3 0 3-3v-5"/></svg>
+<span id="filename">ZIPを選ぶか、ここにドロップ</span><small id="size">1回につき1ファイル・最大50 MB</small></label>
+<progress hidden id="meter" max="100" value="0"></progress><button type="submit" id="submit" disabled>リクエストを送る</button><div role="status" id="msg"></div></form>
+<section id="ok" hidden><h1>受け付けました</h1><div id="number"></div><p id="reply"></p><button type="button" id="more">別の譜面を送る</button></section></article>
+<footer>送信先は配信者のPCです。送信する権利のある譜面・音源だけを入れ、個人情報は含めないでください。名前・曲名・コメントは配信に映ることがあります。</footer></main>
+<script>
+const $=id=>document.getElementById(id),drop=$('drop'),send=$('submit'),file=$('zip'),msg=$('msg'),meter=$('meter');
+let data=null,busy=false,uid='';
+function choose(f){if(busy||!f)return;msg.textContent='';data=null;send.disabled=true;
+ if(!/\.zip$/i.test(f.name)||!f.size||f.size>52428800){msg.textContent='50 MB以内のZIPを選んでください。';$('filename').textContent='ZIPを選び直す';$('size').textContent='1回につき1ファイル・最大50 MB';return}
+ data=f;uid=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');$('filename').textContent=f.name;$('size').textContent=(f.size/1048576).toFixed(2)+' MB　変更する';send.disabled=false}
+file.onchange=()=>choose(file.files[0]);drop.ondragover=e=>{e.preventDefault();drop.classList.add('in')};drop.ondragleave=()=>drop.classList.remove('in');drop.ondrop=e=>{e.preventDefault();drop.classList.remove('in');if(e.dataTransfer.files.length===1)choose(e.dataTransfer.files[0]);else msg.textContent='ZIPを1つだけ選んでください。'};
+$('request').onsubmit=e=>{e.preventDefault();if(!data||busy)return;busy=true;send.disabled=file.disabled=$('by').disabled=$('note').disabled=true;msg.textContent='';send.textContent='送信中…';meter.value=0;meter.hidden=false;
+const req=new XMLHttpRequest();req.open('POST','submit');req.timeout=160000;req.setRequestHeader('Content-Type','application/zip');req.setRequestHeader('X-Request-ID',uid);req.setRequestHeader('X-Display-Name',encodeURIComponent($('by').value.trim()));req.setRequestHeader('X-Comment',encodeURIComponent($('note').value.trim()));
+req.upload.onprogress=e=>{if(e.lengthComputable)meter.value=e.loaded/e.total*100;if(e.loaded===e.total)send.textContent='譜面を確認中…'};
+req.onloadend=()=>{busy=false;send.disabled=file.disabled=$('by').disabled=$('note').disabled=false;meter.hidden=true;send.textContent='リクエストを送る';let r={};try{r=JSON.parse(req.responseText)}catch{}
+if(req.status===200&&r.first){$('request').hidden=true;$('ok').hidden=false;$('number').textContent='No. '+r.first+(r.total>1?' 〜 '+(r.first+r.total-1):'');$('reply').textContent=r.total+'件を配信者に届けました。このページを閉じて大丈夫です。'}
+else msg.textContent=r.error||'送信できませんでした。受付中か確認のうえ、このまま再送してください。'};req.send(data)};
+$('more').onclick=()=>location.reload();
+</script></body></html>

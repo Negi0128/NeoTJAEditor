@@ -21,7 +21,7 @@ _NUMPAD = 0x20000000
 _MARK = 0x4E54
 _TYPES = (QEvent.KeyPress, QEvent.KeyRelease, QEvent.ShortcutOverride)
 _KEEP = frozenset(int(k) for k in (
-    Qt.Key_Escape, Qt.Key_F1, Qt.Key_F11, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Left,
+    Qt.Key_Escape, Qt.Key_F1, Qt.Key_F2, Qt.Key_F11, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Left,
     Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Shift, Qt.Key_Control, Qt.Key_Alt,
     Qt.Key_AltGr, Qt.Key_Meta, Qt.Key_CapsLock, Qt.Key_NumLock, Qt.Key_ScrollLock,
     Qt.Key_unknown, 0))
