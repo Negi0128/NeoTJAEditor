@@ -2538,6 +2538,8 @@ class MainWindow(QMainWindow):
         sm.addAction("環境設定...", self.open_settings)
         sm.addAction("プラグイン設定...", self.open_plugin_settings)
         mb.addAction("バージョン変更", self.open_version_change)
+        tm.addSeparator()
+        tm.addAction("歌詞とジャケットの一覧  Ctrl+Alt+L", self.open_lyric_sheet)
 
         hm = mb.addMenu("ヘルプ")
         hm.addAction("ヘルプを表示", self.open_help)
@@ -2672,6 +2674,9 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     def _on_text_changed(self):
         # 構文の色を塗り直しただけ(解析結果を貼ったとき)でも textChanged は
+        QShortcut(QKeySequence("Ctrl+Alt+L"), self).activated.connect(
+            self.open_lyric_sheet)
+
         # 出る。本文は変わっていないので、ここで解析を予約し直すと、止まって
         # から 600ms 後に同じ本文の解析と貼り付けをもう一度やることになる
         # (密な譜面で 400ms 近く止まっていた。実測 2026-11-14)。
@@ -2857,6 +2862,113 @@ class MainWindow(QMainWindow):
         self._rebuild_recent_menu()
 
     def _rebuild_recent_menu(self):
+    def open_lyric_sheet(self):
+        """歌詞とジャケットを一覧で直す(利用者の指定 2026-12-30)。"""
+        from neotja.dialogs.lyric_sheet_dialog import LyricSheetDialog
+        from neotja.lyric_sheet import Draft
+        if self.is_player_visible():
+            return False
+        try:
+            data = self._shown_preview[1]
+        except Exception:  # noqa: BLE001
+            data = None
+        draft = Draft(self.editor.toPlainText(), self.lyric_jackets,
+                      self.editor.textCursor().blockNumber(), data,
+                      self.preview_dock.spin_offset.value())
+        room, path = self._collab, self.current_file
+        dlg = LyricSheetDialog(
+            draft, lambda d: self._apply_lyric_sheet(d, room, path),
+            lambda: self._lyric_sheet_locked(room),
+            os.path.dirname(path or ""), self)
+        links = [] if room is None else [room.stateChanged, room.awayChanged]
+        for sig in links:                    # 許可が付いた・切れたを画面へ
+            sig.connect(dlg.sync)
+        try:
+            return dlg.exec() == QDialog.Accepted
+        finally:
+            for sig in links:
+                try:
+                    sig.disconnect(dlg.sync)
+                except (RuntimeError, TypeError):
+                    pass                     # 部屋が先に片付いた
+            dlg.deleteLater()
+
+    def _lyric_sheet_locked(self, room):
+        """一覧から書けない理由。書けるなら空。"""
+        if self._collab is not room or (room is not None and not room.is_on()):
+            return "合作の状態が変わりました。一覧を開き直してください"
+        if room is None:
+            return "いまは書き換えられません" if self.editor.isReadOnly() else ""
+        if not room.started:
+            return "合作が始まると書けます"
+        if room.is_away():
+            return "入り直しています"
+        return "詳細編集の許可が必要です" if self._collab_limited else ""
+
+    def _apply_lyric_sheet(self, draft, room, path):
+        """一覧の下書きを譜面へ書く。書けなければ ValueError(下書きは残る)。"""
+        why = self._lyric_sheet_locked(room)
+        if why:
+            raise ValueError(why)
+        live = self.editor.toPlainText()
+        if (self.current_file != path or self.lyric_jackets != draft.original
+                or (room is None and live != draft.source)):
+            raise ValueError("譜面が変わりました。一覧を開き直してください。")
+        edits = draft.edits_for(live)
+        if room is not None:
+            if (self._collab_applying or self._collab_revert
+                    or room.agreed_text() != live):
+                raise ValueError("合作の書き込みを待っています。もう一度押してください。")
+            rows, at = live.split("\n"), [0]
+            for r in rows:
+                at.append(at[-1] + len(r) + 1)
+            for line, _new in edits:
+                who = self._collab_locked_for(live, at[line], len(rows[line]))
+                if who:
+                    raise ValueError("%d 行目は%sです。" % (line + 1, who))
+        from neotja import user_dirs
+        new = draft.jackets.copy()
+        # 選んだ絵だけ ユーザーデータ/ジャケット へ写す(元から付いていた絵は
+        # 利用者が置いた場所のまま)。
+        for key, img in list(new.lyrics.items()):
+            if img not in draft.original.lyrics.values():
+                new.set_image(key, user_dirs.copy_into("jackets", img))
+        if new.base and new.base != draft.original.base:
+            new.set_base(user_dirs.copy_into("jackets", new.base))
+        if edits:
+            # ひとりのときは元に戻す1回ぶんにまとめる。合作では1か所ずつ —
+            # まとめると、最初の歌詞から最後の歌詞までの音符も書き換えた
+            # ことになり、ほかの人の書き込みとぶつかる。
+            doc = self.editor.document()
+            whole = QTextCursor(doc)
+            if room is None:
+                whole.beginEditBlock()
+            for line, rows in edits:                    # 下の行から
+                block = doc.findBlockByNumber(line)
+                c = whole if room is None else QTextCursor(doc)
+                a = b = block.position()
+                if rows and rows[-1] == block.text():
+                    text = "\n".join(rows[:-1]) + "\n"  # 足すだけ
+                else:
+                    text = "\n".join(rows)
+                    b = a + block.length() - 1
+                    if not rows:                        # 行ごと消す
+                        if block.next().isValid():
+                            b += 1
+                        elif a:
+                            a -= 1
+                c.setPosition(a)
+                c.setPosition(b, QTextCursor.KeepAnchor)
+                c.insertText(text)
+                self.editor.mark_edited(a, max(a, c.position() - 1))
+            if room is None:
+                whole.endEditBlock()
+            self.setWindowModified(True)
+            self._force_update()
+        if new != self.lyric_jackets:
+            self.lyric_jackets = new
+            self._jackets_changed()
+
         menu = getattr(self, "_recent_menu", None)
         if menu is None:
             return
