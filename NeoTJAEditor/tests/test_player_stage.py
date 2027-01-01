@@ -109,6 +109,22 @@ class StageTests(unittest.TestCase):
         self.assertEqual(self.lib.selected_path(), path)
         self.assertNotEqual(self.st._view[0], at)
 
+    def test_long_titles_are_never_cut(self):
+        from PySide6.QtGui import QFontMetricsF
+        from neotja.player import look
+        for text in ("短い", "DESTRUCTION 3,2,1", "OIIA OIIA Dubstep Remix (Spinning Cat Meme)",
+                     "とても長い曲名がどこまでも続いていくので一行には入りきらない譜面その弐",
+                     "x" * 120):
+            for font in (look.song_font, look.ui_font):
+                px, lines = look.fit_text(text, font, 112, 690, 200)
+                self.assertEqual("".join(lines).replace(" ", ""), text.replace(" ", ""))
+                self.assertLessEqual(len(lines) * px * look.LINE, 201)
+                fm = QFontMetricsF(font(px))
+                self.assertTrue(all(fm.horizontalAdvance(v) <= 692 for v in lines))
+                if len(text) < 60:
+                    self.assertNotIn("…", "".join(lines))
+                    self.assertFalse(look._splits([v + " " for v in lines]))
+
     def test_search_box_filters_the_list(self):
         self.lib.show_folders()
         wait(50)

@@ -665,8 +665,12 @@ class SongStage(QWidget):
             else:
                 rx -= look.text_at(p, rx, cy, d["right"], rpx, ink, right=True) + 40 * s
         font = look.song_font if d["song"] else look.ui_font
-        look.text_at(p, tx, cy, d["text"], px if d["song"] else px * .94, ink,
-                     width=max(20.0, rx - tx), font=font)
+        size, lines = look.fit_text(d["text"], font, px if d["song"] else px * .94,
+                                    max(20.0, rx - tx), h * .9)
+        if len(lines) == 1:
+            look.text_at(p, tx, cy, lines[0], size, ink, font=font)
+        else:
+            look.draw_lines(p, tx, cy - len(lines) * size * look.LINE / 2, lines, size, font, ink)
 
     def _paint_drop(self, p, s):
         if self._drag is None:
@@ -745,18 +749,20 @@ class SongStage(QWidget):
             p.setBrush(Qt.NoBrush)
             p.drawRect(r)
             self._jacket_rect = r
-        # 曲名は入るまで小さくし、それでも長ければ省略する。
-        text, px, room = row.info.get("title") or "", 112, 690 * s
-        while px > 46 and QFontMetricsF(look.song_font(px * s)).horizontalAdvance(text) > room:
-            px -= 2
-        f = look.song_font(px * s)
-        draw_outlined(p, QFontMetricsF(f).elidedText(text, Qt.ElideRight, room), f,
-                      80 * s, (yt - dy) * s, 12 * s)
+        # 曲名・副題は省略しない。長ければ縮め、それでも入らなければ折る。
+        room = 690 * s
+        high = (208 if small is not None else 560) * s
         sub = row.info.get("subtitle") or ""
-        if sub:
-            f = look.song_font(32 * s)
-            draw_outlined(p, QFontMetricsF(f).elidedText(sub, Qt.ElideRight, 660 * s), f,
-                          x, (yt + 62 - dy) * s, 7 * s)
+        spx, subs = look.fit_text(sub, look.song_font, 32 * s, room, min(high * .4, 130 * s),
+                                  keep=0.85) if sub else (0, ())
+        gap = 8 * s if subs else 0
+        sub_h = len(subs) * spx * look.LINE + gap
+        px, lines = look.fit_text(row.info.get("title"), look.song_font, 112 * s, room,
+                                  min(high - sub_h, 300 * s))
+        top = (yt - 10 - dy) * s - (len(lines) * px * look.LINE + sub_h) / 2
+        top = look.draw_lines(p, 82 * s, top, lines, px, look.song_font,
+                              outline=max(8 * s, px * .2))
+        look.draw_lines(p, x, top + gap, subs, spx, look.song_font, outline=spx * .34)
         c = row.course_cell
         if c.course and not row.missing:
             mark = course_mark(c.course)
@@ -765,7 +771,7 @@ class SongStage(QWidget):
                              QRectF(mark.rect()))
             if c.level is not None:
                 draw_outlined(p, "★%d" % c.level, look.song_font(76 * s),
-                              206 * s, (890 - dy) * s, 10 * s)
+                              206 * s, (890 - dy) * s, 15 * s)
         if getattr(row, "btn_star", None) is not None:
             self._paint_save(p, s, row)
         color = genre_color(row.path)
@@ -799,11 +805,11 @@ class SongStage(QWidget):
             p.setBrush(Qt.NoBrush)
             p.drawRect(r)
             y = 670
-        px = 110
-        while px > 44 and QFontMetricsF(look.ui_font(px * s)).horizontalAdvance(title) > 690 * s:
-            px -= 2
-        look.text_at(p, x, (y - dy) * s, title, px * s, QColor(250, 250, 250), width=690 * s)
+        px, lines = look.fit_text(title, look.ui_font, 110 * s, 690 * s, 330 * s)
+        top = (y - dy) * s - px * look.LINE / 2
+        if len(lines) > 1 and pm is None:       # 折ったぶんは上へも広げる
+            top -= (len(lines) - 1) * px * look.LINE / 2
+        top = look.draw_lines(p, x, top, lines, px, look.ui_font, QColor(250, 250, 250))
         if sub:
-            look.text_at(p, x, (y + 100 - dy) * s, sub, 44 * s, QColor(200, 200, 201),
-                         width=690 * s)
+            look.text_at(p, x, top + 40 * s, sub, 44 * s, QColor(200, 200, 201), width=690 * s)
         return d["chip"] if d is not None and not plain else None

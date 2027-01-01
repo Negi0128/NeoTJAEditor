@@ -5,9 +5,11 @@
 (difficulty.ui_family。スキンに無ければ Yu Gothic UI)。利用者の指定 2027-01-01。
 """
 import math
+from functools import lru_cache
 
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QPainterPath, QPen, QPolygonF,
+                           QTextLayout, QTextOption)
 
 #: 地・面・札・選んだ札・上の帯。
 BASE, PLANE, CARD = QColor(28, 28, 29), QColor(44, 44, 45), QColor(46, 46, 47)
@@ -117,3 +119,96 @@ def text_at(p, x, cy, text, px, color, width=None, font=ui_font, right=False):
     p.setPen(color)
     p.drawText(QPointF(x - w if right else x, cy + (fm.ascent() - fm.descent()) / 2), text)
     return w
+
+
+#: 行の送り(字の大きさに対する割合)と、行の上の端から字の基準線まで。
+LINE = 1.1
+RISE = 0.88
+
+
+def _lines(text, f, room):
+    """room に収まるように折った行。言葉の切れ目を優先し、無ければ字の間で折る。"""
+    lay = QTextLayout(text, f)
+    opt = QTextOption()
+    opt.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+    lay.setTextOption(opt)
+    lay.beginLayout()
+    out = []
+    while True:
+        ln = lay.createLine()
+        if not ln.isValid():
+            break
+        ln.setLineWidth(room)
+        out.append((ln.textStart(), ln.textLength()))
+    lay.endLayout()
+    # QTextLayout の番目は UTF-16。
+    raw = text.encode("utf-16-le")
+    return [raw[a * 2:(a + n) * 2].decode("utf-16-le", "ignore") for a, n in out]
+
+
+def _in_word(a, b):
+    """a と b のあいだで折ると、言葉(英数字・カタカナ)の途中になるか。"""
+    def kind(c):
+        if "ァ" <= c <= "ヺ" or c == "ー":
+            return 2
+        return 1 if (c.isalnum() and ord(c) < 0x2000) or c in "'’" else 0
+    return kind(a) != 0 and kind(a) == kind(b)
+
+
+def _splits(lines):
+    return any(u and v and _in_word(u[-1], v[0]) for u, v in zip(lines, lines[1:]))
+
+
+@lru_cache(maxsize=600)
+def _fit(text, font, px, room, max_h, keep, floor):
+    wide = QFontMetricsF(font(px)).horizontalAdvance(text)
+    if wide <= room:
+        return px, (text,)
+    one = px * room / wide * 0.995
+    if one >= px * keep:
+        return one, (text,)
+    size = px
+    while True:
+        f = font(size)
+        lines = _lines(text, f, room)
+        if (len(lines) * size * LINE <= max_h
+                and (size < px * 0.4 or not _splits(lines))
+                and all(QFontMetricsF(f).horizontalAdvance(v.strip()) <= room + 1
+                        for v in lines)):
+            break
+        if size <= floor:
+            break
+        size = max(floor, size * 0.95)
+    # 最後の行に1文字だけ残らないように、行の長さをならす。
+    w = room
+    while len(lines) > 1 and w > room * 0.5:
+        w *= 0.94
+        more = _lines(text, f, w)
+        if len(more) != len(lines) or _splits(more) and not _splits(lines):
+            break
+        lines = more
+    return size, tuple(v.strip() for v in lines)
+
+
+def fit_text(text, font, px, room, max_h, keep=0.6, floor=8.0):
+    """省略せずに全部出すための (字の大きさ, 行)。
+
+    1行に入るなら1行(keep 倍までは縮める)。それでも長ければ折り、高さが
+    max_h に収まる中でいちばん大きい字にする。"""
+    text = " ".join((text or "").split())
+    return _fit(text, font, round(px, 1), round(room), round(max_h), keep, floor)
+
+
+def draw_lines(p, x, top, lines, px, font, color=None, outline=0.0):
+    """折った行を上から描く。outline があれば縁どり。次の行の上の端を返す。"""
+    from neotja.player.difficulty import draw_outlined
+    f = font(px)
+    for v in lines:
+        if outline:
+            draw_outlined(p, v, f, x, top + px * RISE, outline)
+        else:
+            p.setFont(f)
+            p.setPen(color)
+            p.drawText(QPointF(x, top + px * RISE), v)
+        top += px * LINE
+    return top
