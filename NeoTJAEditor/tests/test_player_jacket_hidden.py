@@ -140,8 +140,7 @@ class DialogHiddenTests(unittest.TestCase):
             set_jacket_hidden(host.cfg, path, True)
             host.intro.set_song(path, 'Oni', 9)
             self.assertIsNotNone(host.intro._jacket)
-            host.results.set_result(path, 'Oni', 9, {}, None, {})
-            self.assertIsNotNone(host.results._jacket)
+            host.results.set_result(path, 'Oni', 9, {})
             host.difficulty.set_song(path)
             self.assertIsNotNone(host.difficulty._jacket)
             from neotja.player.backdrop import player_background

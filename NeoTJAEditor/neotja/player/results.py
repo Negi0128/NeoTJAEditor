@@ -171,7 +171,24 @@ def _cut_ground(im):
             if 0 <= q[0] < w and 0 <= q[1] < h and q not in seen:
                 seen.add(q)
                 todo.append(q)
-    return _trim(im)
+    return _trim(_drop_specks(im))
+
+
+def _drop_specks(im, least=12):
+    """字から離れて残った小さな点(元の絵の地のざらつき)を消す。"""
+    w, h = im.width(), im.height()
+    left = {(x, y) for x in range(w) for y in range(h) if im.pixelColor(x, y).alpha() > 8}
+    while left:
+        part = [left.pop()]
+        for x, y in part:
+            for q in ((x + a, y + b) for a in (-1, 0, 1) for b in (-1, 0, 1)):
+                if q in left:
+                    left.remove(q)
+                    part.append(q)
+        if len(part) < least:
+            for x, y in part:
+                im.setPixelColor(x, y, QColor(0, 0, 0, 0))
+    return im
 
 
 def _trim(im):
