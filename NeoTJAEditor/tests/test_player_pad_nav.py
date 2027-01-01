@@ -505,8 +505,6 @@ class OtherScreensPadTests(unittest.TestCase):
             _tap(sc, Qt.Key_J, 5)
             self.assertEqual(got, ['player', tja])
             self.assertEqual(sounds, ['ka', 'don', 'ka', 'don', 'ka', 'don'])
-            sc.set_player_locked(True)
-            self.assertNotIn(sc.btn_player, sc._pad_items())
 
 
 class DifficultyPadTests(unittest.TestCase):

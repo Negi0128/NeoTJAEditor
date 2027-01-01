@@ -26,8 +26,6 @@ _SETTINGS_KEYS = (
     "player_select_bgm", "player_select_bgm_volume",
     # NeoTJAPlayer の演奏モード(実験的機能)。default_settings() と両方に要る。
     "player_play_mode",
-    # Player の鍵(v15.5.0 では閉じて配る。環境設定「Player（実験的）」で開ける)。
-    "player_unlocked",
     # DAW モードの鍵(実験的機能。環境設定「DAW（実験的）」で開ける)。
     "daw_unlocked",
     # 同居 Player(v15.5〜)の選曲: 最近開いた楽曲・保存済み楽曲(元ファイルへの
@@ -218,7 +216,6 @@ def default_settings() -> dict:
         # 実験的機能: NeoTJAPlayer の演奏モード(自分で叩いて判定する)。
         # オンにするとコース選択のあとに「再生／演奏」を選ぶ画面が出る。
         "player_play_mode": False,
-        "player_unlocked": False,
         "daw_unlocked": False,
         "theme": "dark",
         "font_family": "Consolas",

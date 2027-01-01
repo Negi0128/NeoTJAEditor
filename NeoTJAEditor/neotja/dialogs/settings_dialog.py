@@ -186,7 +186,7 @@ class SettingsDialog(QDialog):
         "record_output_dir",
         "hit_sound_don_path", "hit_sound_ka_path", "hit_sound_use_custom",
         "audio_output_device", "wireless_offset_enabled", "wireless_offset_ms",
-        "player_play_mode", "player_unlocked",
+        "player_play_mode",
         "preview_modes_legacy", "gpu_render", "gpu_vsync",
         "preview_max_fps",
         "nameplate_name", "nameplate_title", "nameplate_title_type",
@@ -1433,20 +1433,6 @@ class SettingsDialog(QDialog):
         w, outer = self._tab_body()
         cfg = self.main_window.config_data
 
-        form = self._group(outer, "NeoTJAPlayer")
-        # ON で起動画面の「Player を起動」の鍵が開く(v15.5.0 は閉じて配る)。
-        self.player_unlock_check = QCheckBox("NeoTJAPlayerを有効にする")
-        self.player_unlock_check.setChecked(bool(cfg.get("player_unlocked", False)))
-        form.addRow(self.player_unlock_check)
-        # 注意書きは ⓘ にしまわず、画面にそのまま出す(利用者の指定の文)。
-        note = QLabel("この機能は実装途中のモードであるため、TJA等のデータが意図せず"
-                      "壊れる恐れがあります。自己責任で使用してください。")
-        note.setObjectName("playerUnlockNote")
-        note.setWordWrap(True)
-        note.setStyleSheet("color: #93a3bf; font-size: 12px; background: transparent;")
-        form.addRow(note)
-        self.player_unlock_note = note
-
         form = self._group(outer, "譜面プレビュー")
         self.legacy_modes_check = QCheckBox("以前のモードに戻す")
         self.legacy_modes_check.setChecked(
@@ -1577,7 +1563,6 @@ class SettingsDialog(QDialog):
         cfg["chart_edit_tail_measure"] = self.tail_measure_check.isChecked()
         cfg["strobe_note_edit"] = self.strobe_note_check.isChecked()
         self.main_window.preview_dock.chart_edit.forget_strobes()
-        cfg["player_unlocked"] = self.player_unlock_check.isChecked()
         cfg["gpu_render"] = self.gpu_render_check.isChecked()
         cfg["gpu_vsync"] = self.gpu_vsync_check.isChecked()
         cfg["preview_max_fps"] = int(self.max_fps_spin.value())

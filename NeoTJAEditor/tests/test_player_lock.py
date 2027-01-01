@@ -1,4 +1,4 @@
-"""v15.5.0: Player は鍵を掛けて配る。環境設定「Player（実験的）」で開ける。
+"""Player は誰でもランチャーから開ける(鍵は v16.3 で外した)。
 
 実行: アプリのフォルダで `PYTHONPATH=. .venv/Scripts/python.exe tests/test_player_lock.py`
 """
@@ -14,28 +14,20 @@ SHOT = os.environ.get('NEOTJA_SHOT')
 
 class LockTests(unittest.TestCase):
     @real_qt_test
-    def test_locked_launcher_does_nothing_until_unlocked(self):
+    def test_launcher_opens_player(self):
         from neotja import settings
-        self.assertFalse(settings.default_settings()['player_unlocked'])
+        self.assertNotIn('player_unlocked', settings.default_settings())
         with editor_session() as (win, _root):
-            win.config_data['player_unlocked'] = False
-            win.start_screen.set_player_locked(True)
+            win.config_data['player_unlocked'] = False      # 前の版の設定が残っていても
             win.show()
+            sc = win.start_screen
+            self.assertFalse(hasattr(sc, 'btn_dani'))
             if SHOT:
                 win.resize(1600, 900)
                 from PySide6.QtTest import QTest
                 QTest.qWait(200)
                 win.start_screen.grab().save(SHOT)
-            self.assertTrue(win.start_screen.player_locked)
-            self.assertFalse(win.start_screen.btn_player.icon().isNull())
-            win.start_screen.btn_player.click()
-            self.assertFalse(win.is_player_visible())
-            win._show_player()                      # ほかの道からも入れない
-            self.assertFalse(win.is_player_visible())
-            win.config_data['player_unlocked'] = True
-            win.start_screen.set_player_locked(False)
-            self.assertTrue(win.start_screen.btn_player.icon().isNull())
-            win.start_screen.btn_player.click()
+            sc.btn_player.click()
             self.assertTrue(win.is_player_visible())
             win._leave_player()
 

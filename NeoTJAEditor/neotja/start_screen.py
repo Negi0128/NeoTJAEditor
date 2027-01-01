@@ -55,8 +55,8 @@ PLAYER_ICON_SIZE = 168
 RECENT_CARD_HEIGHT = 92
 #: 新規作成 / TJA を開く のカードの高さ。
 ACTION_CARD_HEIGHT = 132
-#: Player / Dani の起動の板の高さ(右の列に3段積むので低め)。
-LAUNCH_PANEL_HEIGHT = 92
+#: Player の起動の板の高さ。左のカードにそろえる。
+LAUNCH_PANEL_HEIGHT = ACTION_CARD_HEIGHT
 #: ヘッダを読むのに頭から何バイトまで見るか。TITLE: は先頭にあり、COURSE:
 #: は本文の途中にも出るので、譜面全体を読む。ただし異常に大きいファイルで
 #: 起動が遅くならないよう上限を置く。
@@ -465,8 +465,6 @@ class StartScreen(QWidget):
     #: NeoTJA MultiEditor(合作)の「ルームを作る」「招待コードで入る」
     multi_create_requested = Signal()
     multi_join_requested = Signal()
-    #: NeoTJA Dani Player(段位道場)
-    dani_requested = Signal()
     #: TJA が落とされた(パス)。開く処理は MainWindow が窓へのドロップと
     #: 同じ道(未保存の確認 → _open_path)で行う。
     file_dropped = Signal(str)
@@ -601,25 +599,14 @@ class StartScreen(QWidget):
         left.addStretch(1)
         body.addLayout(left, 3)
 
-        # --- 右: Player / Dani / Multi ---------------------------------------
+        # --- 右: Player / Multi ---------------------------------------
         right = QVBoxLayout()
         right.setSpacing(0)
         right.addLayout(self._side_head("PLAYER", icon_path(True)))
         right.addSpacing(18)
         self.btn_player = QPushButton("Player を起動")
         self.btn_player.clicked.connect(self._on_player_clicked)
-        #: 鍵が掛かっているか(v15.5.0 は掛けて配る。環境設定で開ける)。
-        self.player_locked = False
         right.addWidget(self._launch_panel(self.btn_player))
-        right.addSpacing(22)
-        right.addLayout(self._side_head("DANI", icon_path(True)))
-        right.addSpacing(18)
-        self.btn_dani = QPushButton("Dani Player を起動")
-        self.btn_dani.clicked.connect(self._on_dani_clicked)
-        right.addWidget(self._launch_panel(self.btn_dani))
-        #: Dani Player はまだ中身が無いので鍵を掛けておく(利用者の指定 2026-12-22)。
-        self.dani_locked = False
-        self.set_dani_locked(True)
         right.addSpacing(22)
         # 合作はルームの中だけで完結させる(利用者の指定 2026-12-22)。入口は
         # 作るか入るかの2つだけで、使う TJA は待合室で選ぶ(同 2026-12-23)。
@@ -666,7 +653,7 @@ class StartScreen(QWidget):
         return f
 
     def _launch_panel(self, button):
-        """Player / Dani の起動の板。左のカードと同じ高さにそろえる。"""
+        """Player の起動の板。左のカードと同じ高さにそろえる。"""
         panel = PlayerPanel(self)
         panel.setObjectName("playerPanel")
         panel.setFixedHeight(LAUNCH_PANEL_HEIGHT)
@@ -794,10 +781,7 @@ class StartScreen(QWidget):
     def _pad_items(self):
         out = [self.btn_new_url, self.btn_new_file, self.btn_open, self.btn_reveal]
         out += self._rows
-        if not self.player_locked:
-            out.append(self.btn_player)
-        if not self.dani_locked:
-            out.append(self.btn_dani)
+        out.append(self.btn_player)
         return out + [self.btn_multi_create, self.btn_multi_join,
                       self.btn_settings, self.btn_help]
 
@@ -817,53 +801,8 @@ class StartScreen(QWidget):
 
 
     # ------------------------------------------------------------------
-    # Player の鍵
     def _on_player_clicked(self):
-        if not self.player_locked:
-            self.player_requested.emit()
-
-    def _on_dani_clicked(self):
-        if not self.dani_locked:
-            self.dani_requested.emit()
-
-    def set_player_locked(self, locked):
-        """鍵を掛ける・外す。掛かっているあいだは錠前の印を出し、押しても何もしない。"""
-        self.player_locked = bool(locked)
-        self._show_lock(self.btn_player, self.player_locked)
-
-    def set_dani_locked(self, locked):
-        self.dani_locked = bool(locked)
-        self._show_lock(self.btn_dani, self.dani_locked)
-
-    @staticmethod
-    def _show_lock(b, locked):
-        from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
-        b.setProperty("locked", locked)
-        b.setCursor(Qt.ArrowCursor if locked else Qt.PointingHandCursor)
-        if locked:
-            pm = QPixmap(48, 48)
-            pm.fill(Qt.transparent)
-            p = QPainter(pm)
-            p.setRenderHint(QPainter.Antialiasing)
-            col = QColor("#93a3bf")
-            p.setPen(QPen(col, 4))
-            p.setBrush(Qt.NoBrush)
-            arc = QPainterPath()
-            arc.moveTo(15, 22)
-            arc.lineTo(15, 15)
-            arc.arcTo(15, 5, 18, 20, 180, -180)
-            arc.lineTo(33, 22)
-            p.drawPath(arc)
-            p.setPen(Qt.NoPen)
-            p.setBrush(col)
-            p.drawRoundedRect(10, 21, 28, 22, 4, 4)
-            p.end()
-            b.setIcon(QIcon(pm))
-            b.setIconSize(QSize(24, 24))
-        else:
-            b.setIcon(QIcon())
-        b.style().unpolish(b)
-        b.style().polish(b)
+        self.player_requested.emit()
 
     def refresh_theme(self):
         """テーマ替え。COLORS は中身が差し替わるので、読み直して当て直す。"""
@@ -911,9 +850,6 @@ class StartScreen(QWidget):
                                    font-size: 20px; font-weight: bold; letter-spacing: 2px; }}
         QPushButton#playerLaunch:hover {{ background-color: {grad_hover}; }}
         QPushButton#playerLaunch:focus {{ border: 1px solid {p['fg_bright']}; }}
-        QPushButton#playerLaunch[locked="true"] {{ background-color: {_rgba(g['btn_fill'])};
-                                   color: {p['fg_dim']}; border: 1px solid {_rgba(g['btn_border'])}; }}
-        QPushButton#playerLaunch[locked="true"]:hover {{ background-color: {_rgba(g['btn_fill'])}; }}
         QLabel#tagline {{ color: {p['fg_dim']}; font-size: 13px; letter-spacing: 1px; }}
         QLabel#h1 {{ color: {p['fg_bright']}; font-size: 19px; font-weight: bold; }}
         QLabel#h2 {{ color: {p['fg']}; font-size: 15px; font-weight: bold; }}

@@ -697,7 +697,7 @@ class MainWindow(QMainWindow):
                              self.open_density_graph)
         # キーだけでは見つけられなかった(利用者の指摘 2027-01-02)。
         self.btn_lyrics = self._toolbar_button(
-            self.toolbar_top, "歌詞の一覧", self.open_lyric_sheet)
+            self.toolbar_top, "LYRIC", self.open_lyric_sheet)
         # 合作中だけ右端に出す。押すとルームの窓を出す/しまう。
         # 手前のすき間には、まだ見ていないいちばん新しいチャットを1行出す
         # (利用者の指定 2026-12-24)。
@@ -953,7 +953,6 @@ class MainWindow(QMainWindow):
         self.start_screen.sound_requested.connect(self._start_sounds.play)
         self.start_screen.multi_create_requested.connect(self.collab_create_room)
         self.start_screen.multi_join_requested.connect(self.collab_join)
-        self.start_screen.set_player_locked(not self.player_unlocked())
         # 同居 Player(neotja/player/host.py)。初めて「Player を起動」を
         # 押したときに作って central_stack へ足す。
         self.player_page = None
@@ -1018,18 +1017,12 @@ class MainWindow(QMainWindow):
         return (host is not None and stack is not None
                 and stack.currentWidget() is host)
 
-    def player_unlocked(self):
-        """Player の鍵が開いているか(環境設定「Player（実験的）」)。"""
-        return bool(self.config_data.get("player_unlocked", False))
-
     def _show_player(self):
         """ランチャーから Player へ。同じ窓の中央を差し替える。
 
         メニューと上のツールバーは Editor のものなので隠す。窓全体に張った
         キー(Ctrl+S・Ctrl+Z・F1〜F3 など)は各ハンドラの頭で
         is_player_visible() を見て何もしない。"""
-        if not self.player_unlocked():
-            return          # 鍵が掛かっている(環境設定「Player（実験的）」で開ける)
         self._close_preview_popout()
         host = self.player_page
         if host is None:
@@ -6964,7 +6957,6 @@ class MainWindow(QMainWindow):
             self.start_screen.refresh_theme()
             if self._collab_wait_page is not None:
                 self._collab_wait_page.refresh_theme()
-            self.start_screen.set_player_locked(not self.player_unlocked())
             self.preview_dock.apply_daw_lock()
             self.preview_dock.refresh_nameplate()
             self._sync_discord_presence()
