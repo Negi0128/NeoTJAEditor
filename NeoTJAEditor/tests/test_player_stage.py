@@ -1,0 +1,125 @@
+"""選曲の絵(player/stage.py): 並び・押した所・戻る・並べ替え・検索の欄。
+
+実行: アプリのフォルダで `PYTHONPATH="tests;." .venv/Scripts/python.exe -m unittest test_player_stage`
+"""
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+app = QApplication.instance() or QApplication([])
+
+from neotja.player.library_view import LibraryView  # noqa: E402
+
+
+def wait(ms):
+    end = time.monotonic() + ms / 1000.0
+    while time.monotonic() < end:
+        app.processEvents()
+        time.sleep(0.002)
+
+
+class StageTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name) / "ジャンル"
+        self.root.mkdir()
+        (self.root / "box.def").write_text("#TITLE:ためし\n#BACKCOLOR:#12484c", encoding="utf-8")
+        for i in range(6):
+            (self.root / ("s%d.tja" % i)).write_text(
+                "TITLE:曲%d\nCOURSE:Oni\nLEVEL:%d\n#START\n1,\n#END\n" % (i, i + 1),
+                encoding="utf-8")
+        self.cfg = {"player_folders": [self.tmp.name], "master_volume": 0.0}
+        self.lib = LibraryView(self.cfg, lambda: None)
+        self.lib.setAttribute(Qt.WA_DontShowOnScreen)
+        self.lib.resize(1280, 658)
+        self.lib.show()
+        self.st = self.lib.stage
+
+    def tearDown(self):
+        self.lib.shutdown()
+        self.lib.close()
+        self.tmp.cleanup()
+
+    def texts(self):
+        return [self.st.describe(w)["text"] for w in self.st.items]
+
+    def click(self, i):
+        x, y, h = next((r[1], r[2], r[3]) for r in self.st._rows() if r[0] == i)
+        QTest.mouseClick(self.st, Qt.LeftButton, pos=QPointF(x + 60, y + h / 2).toPoint())
+        wait(60)
+
+    def open_folder(self):
+        self.lib.show_folders()
+        wait(300)
+        self.assertEqual(self.texts(), ["戻る", "ためし", "フォルダを追加"])
+        self.assertEqual(self.st.describe(self.st.items[1])["right"], "6曲")
+        self.assertEqual(self.st.describe(self.st.items[1])["chip"].name(), "#12484c")
+        self.click(1)
+        wait(500)
+
+    def test_click_selects_then_decides(self):
+        self.open_folder()
+        self.assertEqual(self.texts(), ["戻る", "並べ替え"] + ["曲%d" % i for i in range(6)])
+        self.assertEqual(self.st.index, -1)
+        chosen = []
+        self.lib.song_chosen.connect(chosen.append)
+        self.click(3)
+        self.assertTrue(self.lib.selected_path().endswith("s1.tja"))
+        self.assertEqual(self.st.index, 3)
+        wait(500)
+        self.assertEqual(self.st.describe(self.st.items[3])["right"], "★2")
+        self.assertEqual(chosen, [])
+        self.click(3)
+        self.assertEqual(len(chosen), 1)
+
+    def test_back_goes_up_one_level_each(self):
+        self.open_folder()
+        home = []
+        self.lib.home_requested.connect(lambda: home.append(1))
+        self.click(0)
+        self.assertEqual(self.texts()[1], "ためし")
+        self.assertEqual(home, [])
+        self.click(0)
+        self.assertEqual(home, [1])
+
+    def test_sort_row_and_wheel(self):
+        from neotja.player import song_lists
+        self.open_folder()
+        before = self.st.describe(self.st.items[1])["right"]
+        self.click(1)
+        wait(300)
+        after = self.st.describe(self.st.items[1])["right"]
+        self.assertNotEqual(before, after)
+        self.assertIn(after, song_lists.SORT_LABELS.values())
+        self.click(4)
+        wait(500)
+        path, at = self.lib.selected_path(), self.st._view[0]
+        self.st._view_goal = 7.0
+        self.st._run()
+        wait(500)
+        self.assertEqual(self.lib.selected_path(), path)
+        self.assertNotEqual(self.st._view[0], at)
+
+    def test_search_box_filters_the_list(self):
+        self.lib.show_folders()
+        wait(50)
+        self.assertTrue(self.lib.search_box.isHidden())
+        self.open_folder()
+        self.assertFalse(self.lib.search_box.isHidden())
+        self.lib.search_box.setText("曲4")
+        wait(900)
+        self.assertIn("曲4", self.texts())
+        self.assertNotIn("曲1", self.texts())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -242,22 +242,22 @@ class RecentTests(unittest.TestCase):
             self.assertTrue(ev.isAccepted())
             self.assertIs(lib.pages.currentWidget(), lib.page_open)
             self.assertTrue(lib.nav_open.isChecked())
-            self.assertTrue(lib.open_card.drop_hot)
+            self.assertTrue(lib.stage.drop_hot)
             QApplication.sendEvent(host, QDragLeaveEvent())
-            self.assertFalse(lib.open_card.drop_hot)
+            self.assertFalse(lib.stage.drop_hot)
             self.assertIs(lib.pages.currentWidget(), lib.page_recent)
             self.assertTrue(lib.nav_recent.isChecked())
             # TJA でないものは光らせない。
             txt = Path(d) / 'cover.png'
             txt.write_bytes(b'x')
             enter(mime(str(txt)))
-            self.assertFalse(lib.open_card.drop_hot)
+            self.assertFalse(lib.stage.drop_hot)
             self.assertIs(lib.pages.currentWidget(), lib.page_recent)
             # 落とすと開いた曲の画面(player/opened.py)へ。選曲の画面は元に戻してある。
             enter(m)
             QApplication.sendEvent(host, QDropEvent(QPointF(pos), Qt.CopyAction, m,
                                                     Qt.LeftButton, Qt.NoModifier))
-            self.assertFalse(lib.open_card.drop_hot)
+            self.assertFalse(lib.stage.drop_hot)
             self.assertIs(host.body.currentWidget(), host.opened)
             self.assertIs(lib.pages.currentWidget(), lib.page_recent)
             # 選曲以外の上では画面を切り替えない(落とせば今までどおり開く)。

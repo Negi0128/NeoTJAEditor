@@ -107,10 +107,13 @@ class LibraryPreviewTests(unittest.TestCase):
             press(Qt.Key_K)
             press(Qt.Key_K)
             self.assertEqual(at(), 8)          # 続けて2回 = 7曲
-            self.assertTrue(lib.folder_list._glide.isVisible())
-            _wait(260)
-            self.assertFalse(lib.folder_list._glide.isVisible())
-            self.assertFalse(any(getattr(r, 'gliding', False) for r in lib.folder_list.rows()))
+            stage = lib.stage
+            _wait(0)
+            self.assertTrue(stage._timer.isActive())       # 札が滑っている
+            _wait(700)
+            self.assertFalse(stage._timer.isActive())
+            self.assertIs(stage.items[stage.index], lib._cursor_row(lib.folder_list))
+            self.assertEqual(stage._sel[0], stage.index)
             press(Qt.Key_D)
             self.assertEqual(at(), 7)
             self.assertEqual(set(sounds), {'ka', 'jump'})

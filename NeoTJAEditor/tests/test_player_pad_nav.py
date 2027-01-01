@@ -81,12 +81,16 @@ class LibraryPadTests(unittest.TestCase):
             self.assertTrue(_until(lambda: len(lib.folder_list.rows()) == 3))
             _tap(host, Qt.Key_K)
             chosen = next(r for r in lib.folder_list.rows() if r._accent)
+            _tap(host, Qt.Key_D)                       # 並べ替え
+            self.assertTrue(lib.sort_rows[lib.page_folder].hasFocus())
             _tap(host, Qt.Key_D)
             back = lib.folder_list.back
             self.assertTrue(back.hasFocus())
             self.assertTrue(chosen.muted)              # 帯は1つだけ
             _tap(host, Qt.Key_K)
+            _tap(host, Qt.Key_K)
             self.assertFalse(chosen.muted)
+            _tap(host, Qt.Key_D)
             _tap(host, Qt.Key_D)
             _tap(host, Qt.Key_F)                       # inner → sub
             self.assertTrue(_until(lambda: lib._folder_dir.endswith('sub')))
@@ -99,7 +103,7 @@ class LibraryPadTests(unittest.TestCase):
             self.assertTrue(_until(lambda: len(lib.folder_list.rows()) == 1))
             _tap(host, Qt.Key_K)
             _tap(host, Qt.Key_D)
-            _tap(host, Qt.Key_F)                       # いちばん上 → 左の列
+            _tap(host, Qt.Key_F)                       # いちばん上 → フォルダの一覧
             self.assertTrue(next(b for b in lib.folder_navs if b.isChecked()).hasFocus())
             self.assertEqual(set(sounds), {'ka', 'don', 'back'})
             host.shutdown()
@@ -196,11 +200,10 @@ class LibraryPadTests(unittest.TestCase):
             # 履歴なし: 「TJAを開く」。まず見える所を選ぶだけで、開かない。
             lib.pages.currentWidget().setFocus()
             _tap(host, Qt.Key_F)
-            self.assertTrue(lib.nav_open.hasFocus())
-            _tap(host, Qt.Key_K)
             self.assertTrue(lib.btn_open_file.hasFocus())
             _tap(host, Qt.Key_F)
             self.assertEqual(asked, ['open'])
+            lib.show_folders()
             seen = []
             for _ in range(12):
                 w = lib.side_pad.current()
@@ -211,9 +214,11 @@ class LibraryPadTests(unittest.TestCase):
             self.assertEqual(set(seen), set(lib._side_items()))
             # 見出しで畳む・開く。
             head = lib.category_labels[0]
-            head.setFocus()
-            _tap(host, Qt.Key_J)
+            self.assertNotIn(head, lib.side_pad.items())       # 1つだけなら出さない
+            head.click()
             self.assertTrue(head.collapsed)
+            self.assertIn(head, lib.side_pad.items())
+            head.setFocus()
             self.assertNotIn(lib.folder_navs[0], lib.side_pad.items())
             _tap(host, Qt.Key_J)
             _tap(host, Qt.Key_K)
@@ -223,28 +228,13 @@ class LibraryPadTests(unittest.TestCase):
             self.assertTrue(_until(lambda: lib.folder_list.rows()))
             _tap(host, Qt.Key_K)
             self.assertTrue(lib.selected_path())
-            # 音量: スピーカーで開き、値を直し、スピーカーで閉じる。
-            host.btn_volume.setFocus()
-            lib._on_side = True
+            # 「戻る」: フォルダ → フォルダの一覧 → 入口。
+            lib.folder_list.back.setFocus()
+            lib._cursor = lib.folder_list.back
             _tap(host, Qt.Key_J)
-            pop = host.volume_popover
-            self.assertTrue(pop.isVisible())
-            _tap(host, Qt.Key_K)
-            sl = pop.rows.sliders['preview_volume']
-            self.assertTrue(sl.hasFocus())
-            before = sl.value()
-            _tap(host, Qt.Key_F)
-            _tap(host, Qt.Key_D)
-            self.assertEqual(sl.value(), before - 5)
-            _tap(host, Qt.Key_F)
-            _tap(host, Qt.Key_K)
-            self.assertEqual(sl.value(), before - 5)
-            _tap(host, Qt.Key_K)
-            self.assertTrue(host.btn_volume.hasFocus())
-            _tap(host, Qt.Key_J)
-            self.assertFalse(pop.isVisible())
+            self.assertTrue(lib._on_side)
             self.assertEqual(left, [])
-            host.btn_back.setFocus()
+            lib.side_back.setFocus()
             _tap(host, Qt.Key_J, 400)                 # 入口へ
             self.assertIs(host.body.currentWidget(), host.home)
             self.assertEqual(left, [])

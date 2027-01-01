@@ -303,7 +303,7 @@ class PlayerHostTests(unittest.TestCase):
             self.assertEqual(lib.saved_list.rows(), [])
             self.assertTrue(os.path.isfile(song))
 
-            win.player_page.btn_back.click()        # 選曲から入口へ
+            win.player_page.library.pad_back()        # 選曲から入口へ
             QTest.qWait(50)
             self.assertTrue(win.is_player_visible())
             win.player_page.home.chosen.emit('back')

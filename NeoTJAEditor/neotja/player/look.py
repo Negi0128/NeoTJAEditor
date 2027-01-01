@@ -80,14 +80,18 @@ _RINGS = {"recent": [(0, 0, .85)], "settings": [(0, 0, .32)]}
 _DOTS = {"playlists": [(-.75, y, .13) for y in (-.55, 0, .55)]}
 
 
-def draw_icon(p, kind, cx, cy, r, color):
-    """線で描いた印(自前の絵)。"""
+def draw_icon(p, kind, cx, cy, r, color, fill=False):
+    """線で描いた印(自前の絵)。fill なら中も塗る。"""
     p.save()
     p.translate(cx, cy)
-    p.setBrush(Qt.NoBrush)
+    p.setBrush(color if fill else Qt.NoBrush)
     p.setPen(QPen(color, r * .13, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
     for pts in _LINES.get(kind, ()):
-        p.drawPolyline(QPolygonF([QPointF(x * r, y * r) for x, y in pts]))
+        poly = QPolygonF([QPointF(x * r, y * r) for x, y in pts])
+        if fill:
+            p.drawPolygon(poly)
+        else:
+            p.drawPolyline(poly)
     for x, y, q in _RINGS.get(kind, ()):
         p.drawEllipse(QPointF(x * r, y * r), q * r, q * r)
     p.setPen(Qt.NoPen)
@@ -95,3 +99,21 @@ def draw_icon(p, kind, cx, cy, r, color):
     for x, y, q in _DOTS.get(kind, ()):
         p.drawEllipse(QPointF(x * r, y * r), q * r, q * r)
     p.restore()
+
+
+def song_font(px):
+    from neotja.player.difficulty import title_font
+    return title_font(px)
+
+
+def text_at(p, x, cy, text, px, color, width=None, font=ui_font, right=False):
+    """(x, cy) から1行(right なら x が右の端)。width を超えたら省略する。幅を返す。"""
+    f = font(px)
+    fm = QFontMetricsF(f)
+    if width is not None:
+        text = fm.elidedText(text, Qt.ElideRight, width)
+    w = fm.horizontalAdvance(text)
+    p.setFont(f)
+    p.setPen(color)
+    p.drawText(QPointF(x - w if right else x, cy + (fm.ascent() - fm.descent()) / 2), text)
+    return w

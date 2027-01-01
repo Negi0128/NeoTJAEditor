@@ -107,13 +107,13 @@ class HostTest(unittest.TestCase):
     def test_starts_at_home_and_back_returns_there(self):
         h = self.host
         self.assertIs(h.body.currentWidget(), h.home)
-        self.assertFalse(h.btn_back.isVisible())
+        self.assertFalse(h.library.search_box.isVisible())
         for kind in ("recent", "saved", "playlists"):
             h.home.chosen.emit(kind)
             self._done()
             self.assertIs(h.body.currentWidget(), h.library)
             self.assertEqual(h.library.current_section(), kind)
-            h.btn_back.click()
+            h.library.pad_back()
             self._done()
             self.assertIs(h.body.currentWidget(), h.home)
 

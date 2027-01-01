@@ -1,0 +1,809 @@
+"""選曲の見た目(左に選んでいるものを大きく、右に斜めの札)。
+
+一覧の中身・選ぶ・決める・並べ替えは LibraryView と RowList の仕組みのままで、
+ここはいまの一覧を1枚に描き、マウスの操作をその行へ渡すだけ。行の部品を
+1つずつ描かないので、曲が何百あっても重さは変わらない。
+
+寸法は 1920x1080 の絵の数(上の帯 look.BAND_H を含む)。倍率 s を掛けて描く。
+"""
+import math
+import os
+import time
+from collections import OrderedDict
+
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import (QColor, QFontMetricsF, QImageReader, QPainter, QPainterPath, QPen,
+                           QPixmap, QPolygonF)
+from PySide6.QtWidgets import QApplication, QPushButton, QWidget
+
+from neotja.player import look, song_lists
+
+#: 斜めの傾き(下へ 1 進むと左へこれだけ)。
+K = 0.157
+#: 左の面の右の端・札の左の端(絵の上の端での x)。
+EDGE, ROW_X = 930, 985
+#: 札の高さ(普段・選んだとき)と間。
+ROW_H, BIG_H, GAP = 88, 150, 16
+#: 選んだ札が左へ出る長さ。
+OUT = 34
+#: 「戻る」の札。
+BACK = QColor(0x24, 0x50, 0x6a)
+ROW = QColor(40, 40, 41)
+#: 色の無い一覧の、面の境の線。
+PLAIN = QColor(138, 138, 140)
+#: 送る動きのやわらかさ(大きいほど速い)。
+SOFT = 20.0
+#: 選んでから大きな絵を読み始めるまで(ms)。続けて送るあいだは読まない。
+ART_DELAY_MS = 120
+ART_KEEP = 16
+
+
+class _ArtWorker(QThread):
+    """選んだ曲の背景とジャケットを読む(絵だけ)。"""
+
+    loaded = Signal(str, object, object)
+
+    def __init__(self, cfg, path, parent=None):
+        super().__init__(parent)
+        from neotja.player import thumbs
+        self.cfg = thumbs.art_snapshot(cfg)
+        self.path = path
+
+    @staticmethod
+    def _read(path, size):
+        if not path:
+            return None
+        r = QImageReader(path)
+        r.setAutoTransform(True)
+        sz = r.size()
+        if sz.isValid() and sz.width() > 0 and sz.height() > 0:
+            k = max(size.width() / sz.width(), size.height() / sz.height())
+            if k < 1.0:
+                r.setScaledSize(QSize(max(1, round(sz.width() * k)),
+                                      max(1, round(sz.height() * k))))
+        img = r.read()
+        return None if img.isNull() else img
+
+    def run(self):
+        from neotja.chart_art import existing_art
+        jacket = bg = None
+        try:
+            jacket = self._read(existing_art(self.cfg, self.path, "jacket"), QSize(600, 600))
+            bg = self._read(existing_art(self.cfg, self.path, "background"), QSize(1920, 1080))
+        except Exception:  # noqa: BLE001 — 絵が無いのと同じ
+            pass
+        self.loaded.emit(self.path, jacket, bg)
+
+
+class _CountWorker(QThread):
+    """フォルダの中の曲の数を、裏で数える。"""
+
+    counted = Signal(str, int)
+
+    def __init__(self, paths, parent=None):
+        super().__init__(parent)
+        self.paths = list(paths)
+        self._stop = False
+
+    def cancel(self):
+        self._stop = True
+
+    def run(self):
+        for path in self.paths:
+            n = 0
+            try:
+                for _p in song_lists.walk_tjas(path, lambda: self._stop):
+                    n += 1
+            except Exception:  # noqa: BLE001 — 読めないフォルダは数えない
+                continue
+            if self._stop:
+                return
+            self.counted.emit(path, n)
+
+
+def _plain(text):
+    """ボタンの字から、前に付けた印(＋ ▶)を外す。"""
+    return text.lstrip("＋▶ 　").strip()
+
+
+def _lively(color):
+    """暗い面の上の細い線でも見えるように、暗すぎるジャンルの色を明るくする。"""
+    c = QColor(color)
+    h, s, v, _a = c.getHsv()
+    return QColor.fromHsv(max(0, h), s, max(v, 170)) if s > 30 else c
+
+
+class SongStage(QWidget):
+    """LibraryView の上に重ねる、選曲の絵。"""
+
+    def __init__(self, lib):
+        super().__init__(lib)
+        self.lib = lib
+        self.setObjectName("songStage")
+        self.setAttribute(Qt.WA_OpaquePaintEvent)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.NoFocus)
+        #: いま描いている行の部品と、選んでいる番目。
+        self.items = []
+        self.index = -1
+        self._key = None
+        #: 選んでいる所・見ている所(動いているあいだは端数)とその速さ。
+        self._sel = [0.0, 0.0]
+        self._view = [0.0, 0.0]
+        self._goal = self._view_goal = 0.0
+        self._enter = 0.0
+        #: 選んだ札の大きさの出具合(何も選んでいなければ 0)。
+        self._grow = 0.0
+        self._last = 0.0
+        self._timer = QTimer(self)
+        self._timer.setTimerType(Qt.PreciseTimer)
+        self._timer.setInterval(6)
+        self._timer.timeout.connect(self._tick)
+        self._sync_timer = QTimer(self)
+        self._sync_timer.setSingleShot(True)
+        self._sync_timer.setInterval(0)
+        self._sync_timer.timeout.connect(self.sync)
+        self._art = OrderedDict()       # 道 → (ジャケット, 背景)
+        self._art_late = ""             # 動いているあいだに届いた曲(止まってから出す)
+        self._art_worker = None
+        self._art_timer = QTimer(self)
+        self._art_timer.setSingleShot(True)
+        self._art_timer.setInterval(ART_DELAY_MS)
+        self._art_timer.timeout.connect(self._load_art)
+        self._counts = {}
+        self._counting = set()
+        self._count_worker = None
+        self._left = None               # 左の面を描いた絵
+        self._left_key = None
+        #: 止まっている札の絵と、行の中身(どちらも描くたびに作り直さない)。
+        self._sprites = OrderedDict()
+        self._sprite_env = None
+        self._desc = {}
+        self._save_rect = self._jacket_rect = None
+        self._press = None
+        self._drag = None               # 並べ替え: (行, 落とす番目)
+        self.drop_hot = False
+
+    # --- 中身 ------------------------------------------------------------
+    def touch(self):
+        """一覧や選んでいるものが変わった。まとめて1回だけ読み直す。"""
+        if not self._sync_timer.isActive():
+            self._sync_timer.start()
+
+    def sync(self):
+        lib = self.lib
+        items = lib.stage_items()
+        cur = lib.stage_current()
+        index = next((i for i, w in enumerate(items) if w is cur), -1)
+        key = lib.stage_key()
+        rest = index
+        if rest < 0:            # まだ何も選んでいない: 最初の中身が真ん中
+            rest = next((i for i, w in enumerate(items) if lib.stage_is_content(w)), 0)
+        if key != self._key:
+            self._key = key
+            self._snap(rest)
+            self._grow = 1.0 if index >= 0 else 0.0
+        elif len(items) != len(self.items) or any(a is not b for a, b in zip(items, self.items)):
+            old = self.items[int(round(self._goal))] if (
+                0 <= int(round(self._goal)) < len(self.items)) else None
+            at = next((i for i, w in enumerate(items) if w is old), None)
+            if at is None or self.index < 0:
+                self._snap(rest)
+            else:               # 行が増えた・並べ替わった: 同じ行のまま、場所だけずらす
+                d = at - self._goal
+                self._sel[0] += d
+                self._view[0] += d
+                self._goal += d
+                self._view_goal += d
+        self.items, moved = items, index != self.index
+        self.index = index
+        if rest != self._goal or moved:
+            self._goal = self._view_goal = float(rest)
+            for a in (self._sel, self._view):       # 端から端へは、近くまで飛ばす
+                if abs(a[0] - rest) > 6:
+                    a[0] = rest + math.copysign(6, a[0] - rest)
+            self._run()
+        path = self._song_path()
+        if path and path not in self._art:
+            self._art_timer.start()
+        self._count()
+        self._desc = {}
+        self.update()
+
+    def _snap(self, at):
+        self._goal = self._view_goal = float(at)
+        self._sel = [float(at), 0.0]
+        self._view = [float(at), 0.0]
+
+    def enter(self, step):
+        """一覧を替えた。札が横から入ってくる。"""
+        self._enter = 150.0 * step
+        self._run()
+
+    def _run(self):
+        if not self._timer.isActive():
+            self._last = time.perf_counter()
+            self._timer.start()
+
+    def _tick(self):
+        now = time.perf_counter()
+        self.step(min(0.05, now - self._last))
+        self._last = now
+
+    def step(self, dt):
+        e = math.exp(-SOFT * dt)
+        busy = False
+        for a, goal in ((self._sel, self._goal), (self._view, self._view_goal)):
+            d = a[0] - goal
+            k = a[1] + SOFT * d
+            a[0] = goal + (d + k * dt) * e
+            a[1] = (a[1] - SOFT * k * dt) * e
+            if abs(a[0] - goal) < 0.002 and abs(a[1]) < 0.05:
+                a[0], a[1] = goal, 0.0
+            else:
+                busy = True
+        self._enter *= e
+        want = 1.0 if self.index >= 0 else 0.0
+        self._grow = want + (self._grow - want) * e
+        if abs(self._grow - want) < 0.002:
+            self._grow = want
+        else:
+            busy = True
+        if abs(self._enter) < 0.5:
+            self._enter = 0.0
+        else:
+            busy = True
+        if not busy:
+            self._timer.stop()
+            self._art_late = ""
+        self.update()
+
+    def _song_path(self):
+        w = self.items[self.index] if 0 <= self.index < len(self.items) else None
+        return w.path if w is not None and hasattr(w, "thumb") else ""
+
+    # --- 絵・数を裏で読む -------------------------------------------------
+    def _load_art(self):
+        path = self._song_path()
+        if not path or path in self._art or self._art_worker is not None:
+            return              # 読んでいる途中なら、終わってから次
+        w = _ArtWorker(self.lib.cfg, path, self)
+        w.loaded.connect(self._on_art)
+        w.finished.connect(self._art_done)
+        self._art_worker = w
+        w.start()
+
+    def _on_art(self, path, jacket, bg):
+        self._art[path] = tuple(None if i is None else QPixmap.fromImage(i)
+                                for i in (jacket, bg))
+        while len(self._art) > ART_KEEP:
+            self._art.popitem(last=False)
+        if path == self._song_path():
+            if self._timer.isActive():
+                self._art_late = path
+            self.update()
+
+    def _art_done(self):
+        w, self._art_worker = self._art_worker, None
+        if w is not None:
+            w.deleteLater()
+        path = self._song_path()
+        if path and path not in self._art:
+            self._load_art()
+
+    def forget_art(self, path):
+        """背景・ジャケットを指定し直した曲。"""
+        self._art.pop(path, None)
+        self.touch()
+
+    def _count(self):
+        want = [p for p in (self._folder_of(w) for w in self.items)
+                if p and p not in self._counts and p not in self._counting]
+        if not want:
+            return
+        self._counting.update(want)
+        if self._count_worker is not None:
+            self._count_worker.paths.extend(want)
+            if self._count_worker.isRunning():
+                return
+            want = [p for p in self._count_worker.paths if p not in self._counts]
+        w = _CountWorker(want, self)
+        w.counted.connect(self._on_count)
+        self._count_worker = w
+        w.start()
+
+    def _on_count(self, path, n):
+        self._counts[path] = n
+        self._counting.discard(path)
+        self._desc = {}
+        self.update()
+
+    def forget_counts(self):
+        self._counts = {}
+        self._counting = set()
+
+    def shutdown(self):
+        from neotja.player.library_view import detach_worker
+        self._timer.stop()
+        self._sync_timer.stop()
+        self._art_timer.stop()
+        if self._count_worker is not None:
+            self._count_worker.cancel()
+            detach_worker(self._count_worker)
+            self._count_worker = None
+        if self._art_worker is not None:
+            self._art_worker.finished.disconnect()
+            self._art_worker.loaded.disconnect()
+            detach_worker(self._art_worker)
+            self._art_worker = None
+
+    @staticmethod
+    def _folder_of(w):
+        """曲の数を出すフォルダ。無ければ ""。"""
+        from neotja.player.library_view import FolderRow, GenreRow
+        if isinstance(w, (FolderRow, GenreRow)) or getattr(w, "kind", "") == "folder":
+            return getattr(w, "path", "") or ""
+        return ""
+
+    def describe(self, w):
+        """行の部品 → 描くもの。"""
+        from neotja.player.library_view import (BackRow, CategoryHead, GenreRow, PlaylistSongRow,
+                                                SongRow)
+        from neotja.player.playlist_view import PlaylistRow
+        d = {"text": "", "right": "", "chip": None, "song": False, "back": False, "dim": False,
+             "num": "", "flash": False, "head": False}
+        if isinstance(w, BackRow):
+            d.update(text="戻る", back=True)
+        elif isinstance(w, SongRow):
+            c = w.course_cell
+            d.update(text=w.info.get("title") or "", song=True, dim=w.missing,
+                     right="ファイルなし" if w.missing else
+                     ("★%d" % c.level if c.level is not None else ""),
+                     flash=w._flash or w.held,
+                     num=str(w.index + 1) if isinstance(w, PlaylistSongRow) else "")
+        elif isinstance(w, PlaylistRow):
+            d.update(text=w.pl.get("title") or "", right="%d曲" % len(w.pl.get("items") or ()))
+        elif isinstance(w, CategoryHead):
+            d.update(text=w.name, head=True, right="▶" if w.collapsed else "▼")
+        elif isinstance(w, GenreRow):
+            d.update(text=w.name, chip=w.color())
+        elif hasattr(w, "name"):
+            d.update(text=w.name)
+        elif isinstance(w, QPushButton):
+            d.update(text=_plain(w.text()), chip=getattr(w, "dot_color", None),
+                     right=getattr(w, "stage_right", ""))
+        folder = self._folder_of(w)
+        if folder in self._counts:
+            d["right"] = "%d曲" % self._counts[folder]
+        return d
+
+    # --- 並び ------------------------------------------------------------
+    def _s(self):
+        return max(0.3, min(self.width() / 1920.0,
+                            self.height() / float(1080 - look.BAND_H)))
+
+    def _top(self, i):
+        """i 番目の札の上の端(0番目の上の端から。絵の数)。"""
+        return i * (ROW_H + GAP) + ((BIG_H - ROW_H) * self._grow
+                                     * max(0.0, min(1.0, i - self._sel[0])))
+
+    def _height(self, i):
+        return ROW_H + (BIG_H - ROW_H) * self._weight(i)
+
+    def _weight(self, i):
+        return max(0.0, 1.0 - abs(i - self._sel[0])) * self._grow
+
+    def _mid(self, v):
+        lo = math.floor(v)
+        a = self._top(lo) + self._height(lo) / 2
+        b = self._top(lo + 1) + self._height(lo + 1) / 2
+        return a + (b - a) * (v - lo)
+
+    def _rows(self):
+        """見えている札 (番目, x, y, h, 選ばれ具合)。画面の数。"""
+        s = self._s()
+        yc = self.height() / 2 - 6 * s
+        base = self._mid(self._view[0])
+        out = []
+        for i in range(len(self.items)):
+            h = self._height(i) * s
+            y = yc + (self._top(i) - base) * s
+            if y + h < 0:
+                continue
+            if y > self.height():
+                break
+            t = self._weight(i)
+            x = (ROW_X - K * (y / s + look.BAND_H) - OUT * t) * s + self._enter * s
+            out.append((i, x, y, h, t))
+        return out
+
+    def row_at(self, pos):
+        """その場所の札の番目。無ければ -1。"""
+        for i, x, y, h, _t in self._rows():
+            if y <= pos.y() < y + h and pos.x() >= x - (pos.y() - y) * K:
+                return i
+        return -1
+
+    # --- マウス ----------------------------------------------------------
+    def mousePressEvent(self, ev):
+        pos = ev.position()
+        if ev.button() == Qt.RightButton:
+            return
+        if ev.button() != Qt.LeftButton:
+            super().mousePressEvent(ev)
+            return
+        self._press = None
+        song = self._song_row()
+        if song is not None and self._save_rect is not None and self._save_rect.contains(pos):
+            song.btn_star.click()
+            self.touch()
+            return
+        if song is not None and self._jacket_rect is not None and self._jacket_rect.contains(pos):
+            song.mark_clicked.emit(song.path)       # 試聴を止める・流し直す
+            return
+        i = self.row_at(pos)
+        if i < 0:
+            self.lib.focus_current()
+            return
+        from neotja.player.library_view import PlaylistSongRow
+        if isinstance(self.items[i], PlaylistSongRow):
+            self._press = (i, pos)                  # 離したら選ぶ・動かしたら並べ替え
+            return
+        self.lib.stage_click(self.items[i])
+
+    def mouseMoveEvent(self, ev):
+        pos = ev.position()
+        if self._press is not None and ev.buttons() & Qt.LeftButton:
+            i, at = self._press
+            if self._drag is None and abs(pos.y() - at.y()) >= QApplication.startDragDistance():
+                self._drag = (self.items[i], self.items[i].index)
+            if self._drag is not None:
+                self._drag = (self._drag[0], self._drop_index(pos))
+                self.update()
+            return
+        on = self.row_at(pos) >= 0 or any(
+            r is not None and r.contains(pos) for r in (self._save_rect, self._jacket_rect))
+        self.setCursor(Qt.PointingHandCursor if on else Qt.ArrowCursor)
+
+    def _drop_index(self, pos):
+        """落とす先(元の並びでの「この前」の番目)。"""
+        last = 0
+        for i, _x, y, h, _t in self._rows():
+            n = getattr(self.items[i], "index", None)
+            if n is None:
+                continue
+            if pos.y() < y + h / 2:
+                return n
+            last = n + 1
+        return last
+
+    def mouseReleaseEvent(self, ev):
+        press, self._press = self._press, None
+        drag, self._drag = self._drag, None
+        if ev.button() != Qt.LeftButton or press is None:
+            return
+        self.update()
+        if drag is not None:
+            src, before = drag[0].index, drag[1]
+            dst = before - 1 if before > src else before
+            if dst != src:
+                self.lib.move_playlist_item(src, dst)
+            return
+        if press[0] < len(self.items):
+            self.lib.stage_click(self.items[press[0]])
+
+    def contextMenuEvent(self, ev):
+        i = self.row_at(QPointF(ev.pos()))
+        if i >= 0:
+            w, at = self.items[i], ev.globalPos()
+            if w.contextMenuPolicy() == Qt.CustomContextMenu:
+                w.customContextMenuRequested.emit(w.mapFromGlobal(at))
+            else:
+                w.contextMenuEvent(ev)
+        ev.accept()
+
+    def wheelEvent(self, ev):
+        """見る所だけを送る(選んでいる曲はそのまま)。"""
+        d = ev.angleDelta().y()
+        if d and self.items:
+            self._view_goal = max(0.0, min(len(self.items) - 1.0,
+                                           round(self._view_goal) - d / 120.0 * 2))
+            self._run()
+        ev.accept()
+
+    def _song_row(self):
+        w = self.items[self.index] if 0 <= self.index < len(self.items) else None
+        return w if w is not None and hasattr(w, "thumb") else None
+
+    # --- 描く ------------------------------------------------------------
+    def changeEvent(self, ev):
+        super().changeEvent(ev)
+        if ev.type() == QEvent.FontChange:
+            self._left_key = self._sprite_env = None
+            self.update()
+
+    def paintEvent(self, ev):
+        s = self._s()
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        p.fillRect(self.rect(), look.BASE)
+        env = (self.width(), self.height(), self.devicePixelRatioF())
+        if env != self._sprite_env:
+            self._sprite_env = env
+            self._sprites.clear()
+        for row in self._rows():
+            self._paint_row(p, s, *row)
+        self._paint_drop(p, s)
+        key = env + self._left_sign()
+        if self._left is None or self._left_key != key:
+            self._left = self._paint_left(s, key)
+            self._left_key = key
+            self._last = time.perf_counter()    # 描いた時間のぶん、動きを飛ばさない
+        p.drawPixmap(0, 0, self._left)
+        if self.drop_hot:
+            p.setPen(QPen(QColor(127, 227, 255), 8 * s))
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(self.rect())
+        p.end()
+
+    def _described(self, w):
+        d = self._desc.get(w)
+        if d is None:
+            d = self._desc[w] = self.describe(w)
+        if hasattr(w, "_flash"):
+            d["flash"] = w._flash or getattr(w, "held", False)
+        return d
+
+    def _left_sign(self):
+        """左の面に出ているもの。同じなら描き直さない。"""
+        cur = self.items[self.index] if 0 <= self.index < len(self.items) else None
+        d = tuple(v for v in self._described(cur).values()
+                  if not isinstance(v, QColor)) if cur is not None else ()
+        song = self._song_row()
+        if song is not None:
+            c, pm = song.course_cell, song.thumb.pixmap
+            d += (song.path, song.info.get("subtitle"), c.course, c.level,
+                  bool(getattr(song, "_saved", False)), song.path in self._art and song.path != self._art_late,
+                  0 if pm is None else pm.cacheKey())
+        jacket = getattr(cur, "jacket", None)
+        if jacket is not None and jacket.pixmap is not None:
+            d += (jacket.pixmap.cacheKey(),)
+        return (id(cur), self.lib.stage_title(), self.lib.stage_sub()) + d
+
+    def _paint_row(self, p, s, i, x, y, h, t):
+        """止まっている札は覚えた絵を置くだけ。大きさが変わる途中の札は描く。"""
+        d = self._described(self.items[i])
+        if 0.0 < t < 1.0:
+            self._draw_row(p, s, d, x, y, h, t, float(self.width()))
+            return
+        key = (t,) + tuple(v.rgb() if isinstance(v, QColor) else v for v in d.values())
+        got = self._sprites.get(key)
+        if got is None:
+            got = self._sprites[key] = self._sprite(s, d, h, t)
+            while len(self._sprites) > 160:
+                self._sprites.popitem(last=False)
+        else:
+            self._sprites.move_to_end(key)
+        left, right, pad = got
+        dpr = self._sprite_env[2]
+        px = round((x - pad) * dpr) / dpr
+        py = round(y * dpr) / dpr
+        p.drawPixmap(QPointF(px, py), left)
+        if right is not None:
+            p.drawPixmap(QPointF(self.width() - right.width() / dpr, py), right)
+
+    def _sprite(self, s, d, h, t):
+        """(札の絵, 右の字の絵, 札の絵の左の余白)。札は窓の右へはみ出す長さで作る。"""
+        dpr = self._sprite_env[2]
+        pad = h * K + 2
+        # いちばん右に寄ったとき(上の端)の左の端。曲名の省略はここに合わせる。
+        x = (ROW_X - K * look.BAND_H) * s
+        room = self.width() - x
+        out = []
+        for part, width in (("left", self.width() - (ROW_X - K * 1080 - OUT - 150) * s + pad),
+                            ("right", 420 * s)):
+            if part == "right" and not d["right"]:
+                out.append(None)
+                continue
+            pm = QPixmap(max(1, int(math.ceil(width * dpr))), max(1, int(math.ceil((h + 1) * dpr))))
+            pm.setDevicePixelRatio(dpr)
+            pm.fill(Qt.transparent)
+            q = QPainter(pm)
+            q.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+            if part == "left":
+                self._draw_row(q, s, d, pad, 0.0, h, t, pad + room, "left", width)
+            else:
+                self._draw_row(q, s, d, 0.0, 0.0, h, t, pm.width() / dpr, "right")
+            q.end()
+            out.append(pm)
+        return out[0], out[1], pad
+
+    def _draw_row(self, p, s, d, x, y, h, t, right, part="", edge=None):
+        """札を1枚描く。right は右の字の基準(窓の右の端)、edge は塗りの右の端。
+        part が "left" なら右の字を、"right" なら右の字のほかを描かない。"""
+        on = t
+        fill = look.mix(BACK if d["back"] else ROW, look.SELECT, on)
+        ink = look.mix(QColor(225, 225, 226), look.TEXT_ON, on)
+        if d["dim"]:
+            ink = look.mix(ink, fill, 0.55)
+        if d["flash"]:
+            fill = look.mix(fill, QColor(127, 227, 255), 0.45)
+        end = (right if edge is None else edge) + 2
+        if part != "right":
+            poly = QPainterPath()
+            poly.addPolygon(QPolygonF([QPointF(x, y), QPointF(end, y),
+                                       QPointF(end, y + h), QPointF(x - h * K, y + h)]))
+            p.fillPath(poly, look.BASE if d["head"] and on < 0.01 else fill)
+        if part == "right":
+            look.text_at(p, right - 60 * s, y + h / 2, d["right"],
+                         (36 + 18 * t) * s * (.6 if d["dim"] else .85), ink, right=True)
+            return
+        if d["chip"] is not None:
+            w = 16 * s
+            c = QPainterPath()
+            c.addPolygon(QPolygonF([QPointF(x, y), QPointF(x + w, y),
+                                    QPointF(x + w - h * K, y + h), QPointF(x - h * K, y + h)]))
+            p.fillPath(c, _lively(d["chip"]))
+        cy = y + h / 2
+        px = (36 + 18 * t) * s
+        tx, rx = x + 48 * s, right - 60 * s
+        if d["back"]:
+            r = h * .17
+            p.setPen(QPen(ink, h * .075, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.setBrush(Qt.NoBrush)
+            ax = x + 56 * s
+            p.drawPolyline(QPolygonF([QPointF(ax + r, cy - r * 1.25), QPointF(ax - r * .3, cy),
+                                      QPointF(ax + r, cy + r * 1.25)]))
+            tx = ax + r + 26 * s
+        if d["num"]:
+            look.text_at(p, tx, cy, d["num"], px * .62, look.mix(ink, fill, .35))
+            tx += 64 * s
+        if d["right"]:
+            rpx = px * (.6 if d["dim"] else .85)
+            if part:
+                rx -= QFontMetricsF(look.ui_font(rpx)).horizontalAdvance(d["right"]) + 40 * s
+            else:
+                rx -= look.text_at(p, rx, cy, d["right"], rpx, ink, right=True) + 40 * s
+        font = look.song_font if d["song"] else look.ui_font
+        look.text_at(p, tx, cy, d["text"], px if d["song"] else px * .94, ink,
+                     width=max(20.0, rx - tx), font=font)
+
+    def _paint_drop(self, p, s):
+        if self._drag is None:
+            return
+        for i, x, y, h, _t in self._rows():
+            n = getattr(self.items[i], "index", None)
+            if n is not None and self._drag[1] in (n, n + 1):
+                at = y - GAP * s / 2 if self._drag[1] == n else y + h + GAP * s / 2
+                if self._drag[1] == n + 1 and i + 1 < len(self.items):
+                    continue
+                p.fillRect(QRectF(x, at - 2 * s, self.width() - x, 4 * s), QColor(127, 227, 255))
+                return
+
+    # 左の面
+    def _plane(self, s, x0):
+        """絵の上の端で x0 を通る斜めの線の、面の上と下での x。"""
+        b = look.BAND_H
+        return (x0 - K * b) * s, (x0 - K * b) * s - K * self.height()
+
+    def _paint_left(self, s, key):
+        dpr = key[2]
+        w_all = int(EDGE * s) + 30
+        pm = QPixmap(max(1, int(w_all * dpr)), max(1, int(key[1] * dpr)))
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        h = float(self.height())
+        a, b = self._plane(s, EDGE)
+        plane = QPainterPath()
+        plane.addPolygon(QPolygonF([QPointF(0, 0), QPointF(a, 0), QPointF(b, h), QPointF(0, h)]))
+        p.fillPath(plane, look.PLANE)
+        self._save_rect = self._jacket_rect = None
+        song = self._song_row()
+        cur = self.items[self.index] if 0 <= self.index < len(self.items) else None
+        color = None
+        if song is not None:
+            color = self._paint_song(p, s, song, plane)
+        else:
+            color = self._paint_item(p, s, cur)
+        line = QPainterPath()
+        line.addPolygon(QPolygonF([QPointF(a, 0), QPointF(a + 16 * s, 0),
+                                   QPointF(b + 16 * s, h), QPointF(b, h)]))
+        p.fillPath(line, _lively(color) if color else PLAIN)
+        p.end()
+        return pm
+
+    def _paint_song(self, p, s, row, plane):
+        from neotja.player.difficulty import course_mark, draw_outlined
+        from neotja.player.library_view import genre_color
+        dy = look.BAND_H
+        x = 84 * s
+        jacket, bg = (None, None) if row.path == self._art_late else self._art.get(
+            row.path, (None, None))
+        small = jacket or row.thumb.pixmap
+        if bg is not None:
+            p.save()
+            p.setClipPath(plane)
+            H = float(self.height())
+            k = max(H / bg.height(), EDGE * s / bg.width())
+            bw, bh = bg.width() * k, bg.height() * k
+            p.drawPixmap(QRectF((EDGE - 100) * s / 2 - bw / 2, (H - bh) / 2, bw, bh), bg,
+                         QRectF(bg.rect()))
+            p.fillRect(QRectF(0, 0, EDGE * s, H), QColor(20, 20, 21, 135))
+            p.restore()
+        look.text_at(p, x, (136 - dy) * s, self.lib.stage_title(), 30 * s, QColor(250, 250, 250),
+                     width=720 * s)
+        yt = 500
+        if small is not None:
+            yt = 700
+            r = QRectF(x, (178 - dy) * s, 390 * s, 390 * s)
+            side = min(small.width(), small.height())
+            p.drawPixmap(r, small, QRectF((small.width() - side) / 2, (small.height() - side) / 2,
+                                          side, side))
+            p.setPen(QPen(QColor(255, 255, 255, 120), 2 * s))
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(r)
+            self._jacket_rect = r
+        # 曲名は入るまで小さくし、それでも長ければ省略する。
+        text, px, room = row.info.get("title") or "", 112, 690 * s
+        while px > 46 and QFontMetricsF(look.song_font(px * s)).horizontalAdvance(text) > room:
+            px -= 2
+        f = look.song_font(px * s)
+        draw_outlined(p, QFontMetricsF(f).elidedText(text, Qt.ElideRight, room), f,
+                      80 * s, (yt - dy) * s, 12 * s)
+        sub = row.info.get("subtitle") or ""
+        if sub:
+            f = look.song_font(32 * s)
+            draw_outlined(p, QFontMetricsF(f).elidedText(sub, Qt.ElideRight, 660 * s), f,
+                          x, (yt + 62 - dy) * s, 7 * s)
+        c = row.course_cell
+        if c.course and not row.missing:
+            mark = course_mark(c.course)
+            if mark is not None:
+                p.drawPixmap(QRectF(74 * s, (806 - dy) * s, 112 * s, 112 * s), mark,
+                             QRectF(mark.rect()))
+            if c.level is not None:
+                draw_outlined(p, "★%d" % c.level, look.song_font(76 * s),
+                              206 * s, (890 - dy) * s, 10 * s)
+        if getattr(row, "btn_star", None) is not None:
+            self._paint_save(p, s, row)
+        color = genre_color(row.path)
+        return QColor(color) if color else None
+
+    def _paint_save(self, p, s, row):
+        saved = bool(row._saved)
+        r = QRectF(520 * s, (826 - look.BAND_H) * s, 220 * s, 72 * s)
+        p.fillRect(r, QColor(62, 62, 63))
+        gold = QColor("#ffd34d")
+        look.draw_icon(p, "saved", r.left() + 38 * s, r.center().y(), 20 * s, gold, fill=saved)
+        look.text_at(p, r.left() + 72 * s, r.center().y(), "保存済み" if saved else "保存する",
+                     28 * s, QColor(240, 240, 241))
+        self._save_rect = r
+
+    def _paint_item(self, p, s, w):
+        """曲以外を選んでいるとき: その名前を大きく。"""
+        from neotja.player.playlist_view import PlaylistRow
+        dy, x = look.BAND_H, 84 * s
+        d = self.describe(w) if w is not None else None
+        plain = d is None or d["back"] or d["head"] or isinstance(w, QPushButton) and not (
+            self._folder_of(w))
+        title = self.lib.stage_title() if plain else d["text"]
+        sub = self.lib.stage_sub() if plain else d["right"]
+        y = 540
+        pm = w.jacket.pixmap if isinstance(w, PlaylistRow) else None
+        if pm is not None and not pm.isNull():
+            r = QRectF(x, (170 - dy) * s, 400 * s, 400 * s)
+            p.drawPixmap(r, pm, QRectF(pm.rect()))
+            p.setPen(QPen(QColor(255, 255, 255, 120), 2 * s))
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(r)
+            y = 670
+        px = 110
+        while px > 44 and QFontMetricsF(look.ui_font(px * s)).horizontalAdvance(title) > 690 * s:
+            px -= 2
+        look.text_at(p, x, (y - dy) * s, title, px * s, QColor(250, 250, 250), width=690 * s)
+        if sub:
+            look.text_at(p, x, (y + 100 - dy) * s, sub, 44 * s, QColor(200, 200, 201),
+                         width=690 * s)
+        return d["chip"] if d is not None and not plain else None

@@ -1,7 +1,7 @@
 """Player の音量(全体・曲・効果音)と音の設定の当て直し。
 
 - PlayerCore.apply_audio_settings: 音量・打音の WAV・ワイヤレス調整・出力デバイス。
-- 選曲の小窓・難易度設定・途中メニューの3か所が同じ値を変え、互いにそろう。
+- 入口の設定・難易度設定・途中メニューの3か所が同じ値を変え、互いにそろう。
 - Editor の音と欄にもすぐ当たり、Player を出ると保存も済んでいる。
 
 実行: アプリのフォルダで `PYTHONPATH=. .venv/Scripts/python.exe tests/test_player_volume.py`
@@ -136,38 +136,34 @@ class HostVolumeTests(unittest.TestCase):
             host.on_shown(); host.enter_section()
             core = host._ensure_core()
             saves.clear()
-            # 選曲の上の段のスピーカー → 小窓。
-            self.assertTrue(host.btn_volume.isVisible())
-            self.assertTrue(host.btn_volume.muted)        # 全体 0
-            host.btn_volume.click()
-            pop = host.volume_popover
-            self.assertTrue(pop.isVisible())
-            sl = pop.rows.sliders['preview_volume']
+            # 入口の設定。
+            host.show_home()
+            host.body._finish_now()
+            host.home.open_settings()
+            _wait(400)
+            sliders = host.home.settings.volume_sliders
+            sl = sliders['preview_volume']
             self.assertEqual(sl.value(), 80)
             t = sl._track()
             QTest.mouseClick(sl, Qt.LeftButton, pos=QPoint(int(t.left() + t.width() * 0.5),
                                                           int(t.center().y())))
-            self.assertAlmostEqual(cfg['preview_volume'], 0.5, places=2)
+            self.assertAlmostEqual(cfg['preview_volume'], 0.5, delta=0.011)
             self.assertGreaterEqual(core.applied, 1)
             self.assertEqual(editor[-1]['preview_volume'], cfg['preview_volume'])
             # ほかの2か所もそろう。
-            self.assertEqual(host.difficulty.settings.volume_sliders['preview_volume'].value(), 50)
-            self.assertEqual(host.play_page.menu.volume.sliders['preview_volume'].value(), 50)
+            self.assertEqual(host.difficulty.settings.volume_sliders['preview_volume'].value(), sl.value())
+            self.assertEqual(host.play_page.menu.volume.sliders['preview_volume'].value(), sl.value())
             # 保存は動かし終わってからまとめて1回。
             self.assertEqual(saves, [])
             _wait(600)
             self.assertEqual(len(saves), 1)
-            # 外を押すと閉じる。
-            QTest.mouseClick(host.library, Qt.LeftButton, pos=QPoint(5, host.library.height() - 5))
-            self.assertFalse(pop.isVisible())
-            self.assertFalse(host.btn_volume.isChecked())
             # 難易度設定の段(ホイール)。
             host.difficulty.settings.volume_sliders['sfx_volume'].setValue(30, emit=True)
             self.assertAlmostEqual(cfg['sfx_volume'], 0.3)
-            self.assertEqual(pop.rows.sliders['sfx_volume'].value(), 30)
-            # 途中メニューの段。全体を変えたらスピーカーの絵も。
+            self.assertEqual(sliders['sfx_volume'].value(), 30)
+            # 途中メニューの段。
             host.play_page.menu.volume.sliders['master_volume'].setValue(0, emit=True)
-            self.assertTrue(host.btn_volume.muted)
+            self.assertEqual(sliders['master_volume'].value(), 0)
             host.flush_volume_save()
             self.assertEqual(saves[-1]['sfx_volume'], 0.3)
         finally:

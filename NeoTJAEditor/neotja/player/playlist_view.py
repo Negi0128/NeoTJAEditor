@@ -945,9 +945,14 @@ class PlaylistPlayPanel(QWidget):
         par = self.parentWidget()
         self.setGeometry(par.rect())
         self.frame.adjustSize()
-        br = anchor.mapTo(par, anchor.rect().bottomRight())
-        x = max(8, min(br.x() - self.frame.width(), par.width() - self.frame.width() - 8))
-        self.frame.move(int(x), int(br.y() + 8))
+        if anchor is None:          # 真ん中に
+            x = (par.width() - self.frame.width()) // 2
+            y = (par.height() - self.frame.height()) // 2
+        else:
+            br = anchor.mapTo(par, anchor.rect().bottomRight())
+            x = max(8, min(br.x() - self.frame.width(), par.width() - self.frame.width() - 8))
+            y = br.y() + 8
+        self.frame.move(int(x), int(y))
         self.show()
         self.raise_()
         self.btn_start.setFocus()

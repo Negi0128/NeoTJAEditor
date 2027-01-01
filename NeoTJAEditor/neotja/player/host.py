@@ -91,21 +91,11 @@ class PlayerHost(QWidget):
         th = QHBoxLayout(top)
         th.setContentsMargins(16, 12, 28, 10)
         th.setSpacing(14)
-        self.btn_back = QPushButton("‹   戻る")
-        self.btn_back.setObjectName("back")
-        self.btn_back.setCursor(Qt.PointingHandCursor)
-        self.btn_back.clicked.connect(lambda: self.sounds.play("back"))
-        self.btn_back.clicked.connect(self.show_home)
-        th.addWidget(self.btn_back, 0, Qt.AlignVCenter)
         self.lbl_name = QLabel()
         self.lbl_name.setObjectName("playerName")
         self.lbl_name.setTextFormat(Qt.RichText)
         th.addWidget(self.lbl_name, 0, Qt.AlignVCenter)
         th.addStretch(1)
-        from neotja.player.volume import SpeakerButton, VolumePopover
-        self.btn_volume = SpeakerButton()
-        self.btn_volume.toggled.connect(self._toggle_volume_popover)
-        th.addWidget(self.btn_volume, 0, Qt.AlignVCenter)
         v.addWidget(top)
         rule = QFrame()
         self.top_rule = rule
@@ -130,6 +120,8 @@ class PlayerHost(QWidget):
         #: 開いた曲の画面・判定の調整を、入口から始めたか(戻る先)。
         self._opened_from_home = False
         self.library = LibraryView(config_data, save_cb)
+        self.library.home_requested.connect(self.show_home)
+        th.addWidget(self.library.search_box, 0, Qt.AlignVCenter)
         self.library.song_chosen.connect(self._on_song_chosen)
         # 1回目の押下は選ぶだけで、その曲の DEMOSTART から試聴する(少し待って
         # から。連打で何曲も読みにいかない)。
@@ -218,17 +210,8 @@ class PlayerHost(QWidget):
         self._finish_timer.setInterval(self.FINISH_POLL_MS)
         self._finish_timer.timeout.connect(self._check_finished)
 
-        # 音量(全体・曲・効果音)。選曲の小窓・難易度設定・途中メニューの3か所
+        # 音量(全体・曲・効果音)。入口の設定・難易度設定・途中メニューの3か所
         # から同じ値を変える。保存は動かし終わってからまとめて1回。
-        self.volume_popover = VolumePopover(self)
-        self.volume_popover.rows.changed.connect(self.set_audio_level)
-        from neotja.player.pad_nav import PadNav
-        self.volume_pad = PadNav(
-            lambda: list(self.volume_popover.rows.sliders.values()) + [self.btn_volume],
-            self.sounds.play)
-        # 左の列の太鼓のキーは、上の段の「戻る」と音量にも届く。
-        self.library.side_before = [self.btn_back]
-        self.library.side_after = [self.btn_volume]
         self.difficulty.settings.volume_changed.connect(self.set_audio_level)
         self.play_page.menu.volume.changed.connect(self.set_audio_level)
         self._volume_save = QTimer(self)
@@ -275,13 +258,11 @@ class PlayerHost(QWidget):
         lib = self.library
         if kind is None:
             lib.show_default()
-        elif kind == "folder":
-            lib.show_folders()
-        else:
+        elif kind != "folder":
             lib.show_section(kind)
         self._set_page(lib, fade=fade)
         if kind == "folder":
-            lib.focus_side()
+            lib.show_folders()
         else:
             lib.focus_list()
 
@@ -309,6 +290,12 @@ class PlayerHost(QWidget):
         self._top_h = h
         self.top_bar.setFixedHeight(h)
         self.top_bar.layout().setContentsMargins(int(56 * s), 0, int(40 * s), 0)
+        box = self.library.search_box
+        box.setFixedSize(int(464 * s), max(26, int(52 * s)))
+        box.setStyleSheet(
+            'QLineEdit { background: #222223; border: 2px solid #78787a; border-radius: 0;'
+            ' color: #ececed; padding: 0 %dpx 0 %dpx; font-size: %dpx; font-weight: 600; }'
+            'QLineEdit:focus { border-color: #e8e8e9; }' % (int(10 * s), int(48 * s), max(12, int(26 * s))))
         px = max(18, int(round(48 * s)))
         self.lbl_name.setText(
             '<span style="font-size:%dpx; font-weight:300">NeoTJA</span>'
@@ -323,7 +310,10 @@ class PlayerHost(QWidget):
     def keyPressEvent(self, ev):
         """選曲の太鼓のキー(D 前へ / K 次へ / F・J 決定)。ほかの画面は
         それぞれの画面が自分で受ける。検索の欄に打っているあいだは届かない。"""
-        if self.volume_popover.isVisible() and self.volume_pad.key(ev):
+        box = self.library.search_box
+        if (ev.key() == Qt.Key_F and ev.modifiers() == Qt.ControlModifier and box.isVisible()):
+            box.setFocus(Qt.ShortcutFocusReason)
+            box.selectAll()
             ev.accept()
             return
         if (self.body.currentWidget() is self.library and not ev.modifiers()
@@ -390,15 +380,9 @@ class PlayerHost(QWidget):
                 pass
 
     def _sync_volume_widgets(self):
-        from neotja.player.volume import level_of
-        self.volume_popover.rows.set_values(self.cfg)
         self.play_page.menu.volume.set_values(self.cfg)
         self.difficulty.settings.set_volume_values(self.cfg)
         self.home.settings.set_volume_values(self.cfg)
-        muted = level_of(self.cfg, "master_volume") <= 0.0
-        if self.btn_volume.muted != muted:
-            self.btn_volume.muted = muted
-            self.btn_volume.update()
 
     def _flush_volume_save(self):
         self._volume_save.stop()
@@ -411,14 +395,6 @@ class PlayerHost(QWidget):
         """Player を離れる・閉じるとき。待たせている保存を今すぐ。"""
         if self._volume_save.isActive():
             self._flush_volume_save()
-
-    def _toggle_volume_popover(self, on):
-        self.sounds.don()
-        if on:
-            self._sync_volume_widgets()
-            self.volume_popover.open_under(self.btn_volume)
-        else:
-            self.volume_popover.close_popover()
 
     def _on_song_selected(self, path):
         """選曲で曲を1回押した。少し待ってから、その曲の DEMOSTART から試聴。"""
@@ -488,14 +464,14 @@ class PlayerHost(QWidget):
         左から滑ってくる)/ "black"。"""
         full = page in (self.difficulty, self.intro, self.play_page, self.results,
                         self.opened, getattr(self, "playlist_overview", None))
-        if full or page is self.home:
-            self.volume_popover.close_popover()
 
         def bars():
             self.top_bar.setVisible(not full)
             self.top_rule.setVisible(not full)
-            self.btn_back.setVisible(page is not self.home)
-            self.btn_volume.setVisible(page is not self.home)
+            if page is self.home:
+                self.library.search_box.hide()
+            else:
+                self.library.stage.touch()
             self.layout().activate()
         if fade == "cross":
             self.body.fade_to(page, mode=fade, ms=SLIDE_MS, done=done, on_switch=bars,
@@ -615,7 +591,6 @@ class PlayerHost(QWidget):
         self.body.cancel()
         from neotja.player.core import audio_friendly_gil
         audio_friendly_gil(False)
-        self.volume_popover.close_popover()
         self.flush_volume_save()
         self._stop_demo_video()
         self._art_pending = None
@@ -1961,14 +1936,8 @@ class PlayerHost(QWidget):
         QLabel#playerName { color: %s; %s font-size: 22px; font-weight: 300; letter-spacing: 1px; }
         QWidget#playerTop { background-color: #121213; }
         QFrame#playerRule { background-color: #5a5a5b; border: none; }
-        QPushButton#back { background-color: transparent; border: 1px solid transparent; border-radius: 8px;
-                           padding: 6px 14px; font-size: 14px; font-weight: 600; color: %s; }
-        QPushButton#back:hover { background-color: %s; color: %s; }
-        QPushButton#back:focus { border: 1px solid %s; }
         """ % (COLORS["fg_bright"],
-               ('font-family: "%s";' % ui_family()) if ui_family() else "",
-               COLORS["fg"], _rgba(glass_colors()["btn_fill"]), COLORS["fg_bright"],
-               COLORS["accent"]))
+               ('font-family: "%s";' % ui_family()) if ui_family() else ""))
         self._top_h = 0
         self._fit_top()
         self.library.refresh_theme()
