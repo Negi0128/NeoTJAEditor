@@ -187,16 +187,15 @@ class IntroPanelTests(unittest.TestCase):
             page.show()
             page.set_song(a, 'Oni', 9)
             normal_jr = page.jacket_rect()
-            self.assertAlmostEqual(normal_jr.center().x(), 800.0, places=3)
             self.assertIsNone(page.btn_play)
             page.set_playlist(2, 5, [('Edit', 10), ('Oni', 9), ('Hard', 6)])
-            self.assertLess(page.jacket_rect().center().x(), 600)
+            self.assertNotEqual(page.jacket_rect(), normal_jr)
             self.assertTrue(page.btn_play.isVisible())
             self.assertEqual(page.btn_play.text(), '再生する')
             self.assertEqual(page.btn_quit.text(), 'やめる')
             self.assertEqual(list(page._pl_cards), ['Hard', 'Oni', 'Edit'])
             self.assertTrue(page._pl_cards['Oni'].selected)
-            self.assertGreater(page.btn_play.geometry().left(), page._left_width() - 1)
+            self.assertLess(page.btn_quit.geometry().right(), page.column.geometry().left())
             ev = []
             page.play_requested.connect(lambda: ev.append('play'))
             page.quit_requested.connect(lambda: ev.append('quit'))
@@ -319,7 +318,7 @@ class HostSessionTests(unittest.TestCase):
             ov = host.playlist_overview
             self.assertIs(host.body.currentWidget(), ov)
             self.assertEqual(ov.btn_play.text(), 'もう一度再生')
-            self.assertEqual([r.num.text() for r in ov.rows], ['1', '2', '3'])
+            self.assertEqual([str(r.number) for r in ov.rows], ['1', '2', '3'])
             _wait(400)
             self.assertIs(host.body.currentWidget(), ov)          # 自分では進まない
             # もう一度再生 → 1曲目の曲名表示。
@@ -534,14 +533,14 @@ class OverviewTests(unittest.TestCase):
             ov = host.playlist_overview
             self.assertIs(host.body.currentWidget(), ov)
             self.assertFalse(host.top_bar.isVisible())
-            self.assertEqual(ov.lbl_title.text(), 'P')
-            rows = [(r.num.text(), r.title.text(), r.missing,
-                     r.mark.course if r.mark else None, r.star.text()) for r in ov.rows]
-            self.assertEqual(rows, [('1', 'a', False, 'Oni', '★9'),
-                                    ('2', 'gone', True, None, 'ファイルなし'),
-                                    ('3', 'b', False, 'Hard', '★5')])
-            self.assertEqual(ov.lbl_count.text(), '2曲')
-            self.assertIsNone(ov.jacket.pixmap)                 # No Image
+            self.assertEqual(ov.title, 'P')
+            rows = [(str(r.number), r.title, r.missing,
+                     r.course, r.level) for r in ov.rows]
+            self.assertEqual(rows, [('1', 'a', False, 'Oni', 9),
+                                    ('2', 'gone', True, None, None),
+                                    ('3', 'b', False, 'Hard', 5)])
+            self.assertEqual(ov.count, 2)
+            self.assertIsNone(ov._jacket)                 # No Image
             # 自動でも進まない(時計を進めても、待っても)。
             now[0] += 100
             _wait(400)
@@ -559,8 +558,8 @@ class OverviewTests(unittest.TestCase):
             # 範囲の分だけ・やめる(Esc)でプレイリストへ。
             host.start_playlist(self.pid, start=2, end=2)
             _wait(700)
-            self.assertEqual([r.num.text() for r in ov.rows], ['3'])
-            self.assertEqual(ov.lbl_count.text(), '1曲')
+            self.assertEqual([str(r.number) for r in ov.rows], ['3'])
+            self.assertEqual(ov.count, 1)
             _key(ov, Qt.Key_Escape)
             _wait(700)
             self.assertIsNone(host.playlist_session())
@@ -589,7 +588,7 @@ class OverviewTests(unittest.TestCase):
 
 class CardRowsTests(unittest.TestCase):
     @real_qt_test
-    def test_five_courses_two_rows_readable(self):
+    def test_five_courses_fit_and_order_follows(self):
         from neotja.player.intro import IntroPage
         with tempfile.TemporaryDirectory() as d:
             a = _chart(Path(d) / 'a', 'a')
@@ -598,27 +597,23 @@ class CardRowsTests(unittest.TestCase):
             page.show()
             page.set_song(a, 'Oni', 9)
             five = [('Edit', 10), ('Oni', 9), ('Hard', 7), ('Normal', 5), ('Easy', 3)]
-            page.set_playlist(1, 3, five)
-            cards = [page._pl_cards[k] for k in ('Easy', 'Normal', 'Hard', 'Oni', 'Edit')]
-            tops = sorted({c.geometry().top() for c in cards})
-            self.assertEqual(len(tops), 2)                         # 2段
-            self.assertEqual([c.geometry().top() for c in cards[:3]], [tops[0]] * 3)
-            # 下の段は上の段と同じ中心に。
-            up = [c.geometry() for c in cards[:3]]
-            lo = [c.geometry() for c in cards[3:]]
-            mid_up = (up[0].left() + up[-1].right()) / 2.0
-            mid_lo = (lo[0].left() + lo[-1].right()) / 2.0
-            self.assertLessEqual(abs(mid_up - mid_lo), 1.5)
-            # ★の字が 20px 以上(1段に5枚だった前は約 8px)。
-            self.assertGreaterEqual(cards[0].LEVEL_PX * cards[0].scale, 20.0)
-            # 板は窓に収まり、ボタンはカードの下。
-            panel = page._pl_panel
-            self.assertGreaterEqual(panel.top(), 0)
-            self.assertLessEqual(panel.bottom(), page.height())
-            self.assertGreater(page.btn_play.geometry().top(), cards[-1].geometry().bottom())
-            # 3つまでは1段。
-            page.set_playlist(1, 3, five[:3])
-            self.assertEqual(len({c.geometry().top() for c in page._pl_cards.values()}), 1)
+            order = [(n, 'song %d' % n, 'Oni', 9, False) for n in range(1, 31)]
+            page.set_playlist(20, 30, five, title='P', entries=order)
+            self.assertEqual(list(page._pl_cards), ['Easy', 'Normal', 'Hard', 'Oni', 'Edit'])
+            rs = [c.geometry() for c in page._pl_cards.values()]
+            self.assertEqual(len({r.top() for r in rs}), 1)
+            self.assertTrue(all(x.right() < y.left() for x, y in zip(rs, rs[1:])))
+            self.assertLess(rs[-1].right(), page.column.geometry().left())
+            self.assertGreater(page.btn_play.geometry().top(), rs[0].bottom())
+            self.assertLessEqual(page.btn_play.geometry().bottom(), page.height())
+            # 曲順: いまの曲が見える所にあり、前は暗く、あとは普段。
+            col = page.column
+            self.assertEqual([r.state for r in col.rows],
+                             ['done'] * 19 + ['now'] + [''] * 10)
+            y = col.rows[19].mapTo(col.viewport(), col.rows[19].rect().topLeft()).y()
+            self.assertTrue(0 <= y <= col.viewport().height() - col.rows[19].height())
+            page.pick_course('Hard')
+            self.assertEqual((col.rows[19].course, col.rows[19].level), ('Hard', 7))
             page.close()
             page.deleteLater()
 

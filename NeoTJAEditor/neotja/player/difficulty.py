@@ -1104,7 +1104,7 @@ class StageCard(CourseCard):
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         r = self.box()
         base = QColor(62, 62, 63) if self._hover and self.available else QColor(48, 48, 49)
-        ink = look.mix(QColor(225, 225, 226), look.TEXT_ON, self.lit)
+        ink = look.mix(QColor(225, 225, 226), look.TEXT_ON, self.lit * 2 - 1)     # 薄いときも読めるように
         if not self.available:
             base, ink = QColor(36, 36, 37), QColor(110, 110, 111)
         p.fillRect(r, look.mix(base, look.SELECT, self.lit))

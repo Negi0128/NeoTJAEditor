@@ -99,7 +99,7 @@ def render_list(cfg, pl, entries, out_dir):
         page.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         k = 1.5
         page.resize(1280, 720)
-        page.set_playlist(pl, entries, playlist_jacket_pixmap(pl, cfg, px=480))
+        page.set_playlist(pl, entries, playlist_jacket_pixmap(pl, cfg, px=520))
         base = QImage(1920, 1080, QImage.Format_RGB32)
         base.setDevicePixelRatio(k)
         base.fill(0)
@@ -156,13 +156,13 @@ def render_card(cfg, path, course, level, size, out_png, counter=None):
     from neotja.player.intro import IntroPage
     page = IntroPage(cfg)
     try:
-        page.resize(1280, 720)
-        page.set_song(path, course, level)
+        page.resize(1920, 1080)
         page.counter = counter
-        img = QImage(1280, 720, QImage.Format_RGB32)
+        page.set_song(path, course, level)
+        img = QImage(1920, 1080, QImage.Format_RGB32)
         img.fill(0)
         page.render(img)
-        if size and tuple(size) != (1280, 720):
+        if size and tuple(size) != (1920, 1080):
             img = img.scaled(int(size[0]), int(size[1]), Qt.IgnoreAspectRatio,
                              Qt.SmoothTransformation)
         img.save(out_png)

@@ -274,7 +274,7 @@ class OtherScreensPadTests(unittest.TestCase):
             page.add_requested.connect(lambda _p: (got.append('add'), page.set_added(True)))
             sounds = self._show(page)
             _tap(page, Qt.Key_F, 10)
-            _tap(page, Qt.Key_D, 10)
+            _tap(page, Qt.Key_K, 10)
             _tap(page, Qt.Key_J, 10)               # 保存済みに追加 → 押せなくなる
             page.btn_play.setFocus()
             _tap(page, Qt.Key_D, 10)
@@ -313,13 +313,20 @@ class OtherScreensPadTests(unittest.TestCase):
         _tap(it, Qt.Key_D, 10)                      # おに
         _tap(it, Qt.Key_D, 10)                      # むずかしい
         _tap(it, Qt.Key_F, 10)
-        self.assertEqual(courses, ['Hard'])
-        _tap(it, Qt.Key_K, 10)
-        _tap(it, Qt.Key_K, 10)
+        self.assertEqual(courses, ['Hard'])         # 札へ移ったら選び、叩いたら再生
+        self.assertEqual(got, ['play'])
+        _tap(it, Qt.Key_K, 10)                      # おに
+        _tap(it, Qt.Key_K, 10)                      # 再生する
         _tap(it, Qt.Key_J, 10)
-        _tap(it, Qt.Key_K, 10)
+        _tap(it, Qt.Key_K, 10)                      # やめる
         _tap(it, Qt.Key_J, 10)
-        self.assertEqual(got, ['play', 'quit'])
+        self.assertEqual(courses, ['Hard', 'Oni'])
+        self.assertEqual(got, ['play', 'play', 'quit'])
+        it.set_course('Hard', 5)
+        it.btn_play.setFocus()
+        _tap(it, Qt.Key_D, 10)                      # 選んでいる札へ入る(変えない)
+        self.assertTrue(it._pl_cards['Hard'].hasFocus())
+        self.assertEqual(courses, ['Hard', 'Oni'])
 
     @real_qt_test
     def test_play_panel(self):

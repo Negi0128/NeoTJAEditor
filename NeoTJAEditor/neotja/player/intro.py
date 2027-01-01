@@ -1,26 +1,22 @@
-"""曲名表示(v15-design/PLAYER_IMPLEMENTATION_PLAN.md「曲名表示」、確定画像は
-v15-design/player-approved/song-intro-final.png)。
+"""曲名表示と、プレイリストの連続再生で曲のあいだに出す画面。
 
-大きなジャケットを真ん中に、十分に空けて下へ曲名・副題、その下に
-難易度のマーク・名前・★・「オート演奏」を1行。背景は難易度選択と同じ
-(背景なし・OFF は濃紺、ジャケットなし・OFF は No Image の枠)。
+曲名表示は、難易度の色の線で挟んだ帯に、ジャケット・曲名・副題・難易度・
+演奏オプションの印。背景の絵は難易度選択と同じ(なし・OFF は黒)。
 
 表示はちょうど 5 秒で、飛ばせない(キーもクリックも受け流す)。試聴は最初の
 2 秒そのまま、残り 3 秒でまっすぐ 0 まで下げて止める。本編の準備はこのあいだに
 進め、5 秒で間に合わなければ準備ができるまで出し続ける(IntroSequence)。
 """
 
+import math
 import time
 
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import (QColor, QFont, QFontMetricsF,
-                           QPainter, QPainterPath, QPen, QPixmap)
-from PySide6.QtWidgets import QWidget
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 
-from neotja.player import song_lists
-from neotja.player.difficulty import (ui_css_family, BASE_H, BASE_W, NAVY, SLOT_NAMES,
-                                      course_mark, draw_outlined, thin_font,
-                                      title_font)
+from neotja.player import look
+from neotja.player.canvas import Canvas, SongColumn, paint_course, paint_jacket
+from neotja.player.difficulty import COURSE_COLOR, FlatButton, StageCard, option_icon
 
 #: 曲名表示の長さ(秒)。飛ばせない。
 INTRO_SEC = 5.0
@@ -118,78 +114,53 @@ class IntroSequence(QObject):
             self._stop_demo()
 
 
-#: プレイリストの連続再生の右の板(倍率 1 のときの寸法)。
-PL_PANEL_W = 560
-#: コースのカードの倍率の上限(難易度選択のカードに対して)。
-PL_CARD_SCALE = 0.75
-PL_MARGIN = 80
-PL_PAD = 32
-PL_COUNTER_H = 64
-PL_PLAY_H = 96
-PL_QUIT_H = 58
-PL_GAP = 26
-#: 平らなボタン(暗い半透明・細い薄シアンの縁・ほぼ四角・太い Yu Gothic UI)。
-PL_BUTTON_QSS = """
-QPushButton {
-    background-color: rgba(33, 33, 33, 190); color: #ffffff;
-    border: %(bw)dpx solid rgba(255, 255, 255, 76); border-radius: %(r)dpx;
-    font-family: "%(fam)s"; font-weight: bold; font-size: %(px)dpx;
-    letter-spacing: %(ls)dpx;
-}
-QPushButton:hover { background-color: rgba(52, 52, 52, 215); border-color: #7fe3ff; }
-QPushButton:pressed { background-color: rgba(28, 28, 28, 230); }
-QPushButton:focus { border: 3px solid #7fe3ff; background-color: rgba(53, 53, 53, 220); }
-"""
+#: 連続再生の右の板(曲順)の左の端と、左側の中身の幅(1920x1080 のとき)。
+PANEL_X, LEFT_X, LEFT_W = 1090, 90, 930
+#: コースの札の倍率(難易度選択の札に対して)と、札を並べる高さ。
+CARD_K, CARD_Y, BTN_Y = 0.9, 562, 920
 
 
-def _make_countdown_button(text, parent):
+class CountdownButton(FlatButton):
     """「再生する」。自動のときは右の端に、残りの秒と減っていく輪を描く。"""
-    from PySide6.QtWidgets import QPushButton
 
-    class _Btn(QPushButton):
-        def __init__(self):
-            super().__init__(text, parent)
-            #: 残りの割合(1→0)と秒。None なら描かない。
-            self.ratio = None
-            self.secs = 0
+    #: 残りの割合(1→0)と秒。None なら描かない。
+    ratio, secs = None, 0
 
-        def set_countdown(self, ratio, secs):
-            self.ratio = ratio
-            self.secs = secs
-            self.update()
+    def set_countdown(self, ratio, secs):
+        self.ratio, self.secs = ratio, secs
+        self.update()
 
-        def paintEvent(self, ev):
-            super().paintEvent(ev)
-            if self.ratio is None:
-                return
-            p = QPainter(self)
-            p.setRenderHint(QPainter.Antialiasing)
-            h = self.height()
-            d = h * 0.74
-            r = QRectF(self.width() - h * 0.14 - d, (h - d) / 2, d, d)
-            pen_w = max(2.0, d * 0.08)
-            p.setPen(QPen(QColor(255, 255, 255, 50), pen_w))
-            p.setBrush(Qt.NoBrush)
-            p.drawEllipse(r)
-            p.setPen(QPen(QColor(127, 227, 255), pen_w, Qt.SolidLine, Qt.RoundCap))
-            p.drawArc(r, 90 * 16, int(360 * 16 * max(0.0, min(1.0, self.ratio))))
-            # 字の送り幅でそろえると左へ寄って見えるので、見えている形の
-            # 真ん中を輪の真ん中に合わせる。
-            path = QPainterPath()
-            path.addText(QPointF(0, 0), thin_font(d * 0.46, QFont.Bold), str(int(self.secs)))
-            path.translate(r.center() - path.boundingRect().center())
-            p.fillPath(path, QColor(255, 255, 255))
-            p.end()
-    return _Btn()
+    def paintEvent(self, ev):
+        super().paintEvent(ev)
+        if self.ratio is None:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        on = self.hasFocus()
+        h = self.height()
+        d = h * 0.7
+        r = QRectF(self.width() - h * 0.15 - d, (h - d) / 2, d, d)
+        pen = max(2.0, d * 0.09)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(0, 0, 0, 45) if on else QColor(255, 255, 255, 50), pen))
+        p.drawEllipse(r)
+        p.setPen(QPen(QColor("#2f7fd6" if on else "#4aa3ff"), pen, Qt.SolidLine, Qt.FlatCap))
+        p.drawArc(r, 90 * 16, int(360 * 16 * max(0.0, min(1.0, self.ratio))))
+        # 字の送り幅でそろえると左へ寄って見えるので、見えている形の
+        # 真ん中を輪の真ん中に合わせる。
+        path = QPainterPath()
+        path.addText(QPointF(0, 0), look.ui_font(d * 0.46), str(int(self.secs)))
+        path.translate(r.center() - path.boundingRect().center())
+        p.fillPath(path, look.TEXT_ON if on else QColor(235, 235, 236))
+        p.end()
 
 
-class IntroPage(QWidget):
+class IntroPage(Canvas):
     """曲名表示の画面。キーもクリックも受け流す(飛ばせない)。
 
-    プレイリストの連続再生(set_playlist)では、今の表示を左へ寄せて、右に
-    「N曲目 / M曲」・コースの小さなカード・「再生する」・「やめる」の板を出す。
-    このときは待つ(5 秒で進まない)。キーは Enter=再生する・Esc=やめる・
-    ←→=コース。"""
+    プレイリストの連続再生(set_playlist)では、左に曲とコースの札・「再生する」・
+    「やめる」、右に曲順を出す。このときは待つ(5 秒で進まない)。太鼓のキーの
+    ほか、Enter=再生する・Esc=やめる・←→=コース。"""
 
     #: プレイリストの「再生する」/「やめる」/ コースを替えた / 操作音。
     play_requested = Signal()
@@ -197,85 +168,112 @@ class IntroPage(QWidget):
     course_changed = Signal(str)
     sound_requested = Signal(str)
 
+    #: 録画の曲名表示に出す (何曲目, 全部で何曲)。None なら出さない。
+    counter = None
+
     def __init__(self, config_data, parent=None):
-        super().__init__(parent)
-        self.cfg = config_data
-        self.title = ""
-        self.subtitle = ""
+        super().__init__(config_data, parent)
         self.course = "Oni"
         self.level = None
-        self._jacket = None
-        self._bg = None
-        self._video_bg = None
-        self._bg_scaled = None
-        self.setFocusPolicy(Qt.StrongFocus)
+        #: 効いている演奏オプションの印(play_options.icons)。
+        self.icons = []
         #: プレイリストの連続再生のときの (何曲目, 全部で何曲)。None なら普段の曲名表示。
         self.playlist = None
+        self.pl_title = ""
         #: 選べるコース [(名前, レベル)](難しい順でなく かんたん→裏)。
         self.pl_courses = []
         self._pl_cards = {}
-        self._pl_panel = QRectF()
         self.btn_play = None
         self.btn_quit = None
+        self.column = None
         self.pl_auto = False
         #: 自動(完全オート)の待ち。(始めた時刻, 秒) または None。
         self._countdown = None
         self._cd_timer = QTimer(self)
         self._cd_timer.setInterval(50)
         self._cd_timer.timeout.connect(self._tick_countdown)
+        self._move = QTimer(self)
+        self._move.setInterval(15)
+        self._move.timeout.connect(self._tick_cards)
+        self._last = 0.0
         from neotja.player.pad_nav import PadNav
         self.pad = PadNav(self._pad_items, self.sound_requested.emit,
                           first=lambda: self.btn_play)
         #: 時計(試験で差し替える)。
         self.clock = time.monotonic
 
+    @property
+    def DIM(self):
+        return 90 if self.playlist is None else 150
+
     # ------------------------------------------------------------------
     # プレイリスト
-    def set_playlist(self, index, total, courses, auto=False):
+    def set_playlist(self, index, total, courses, auto=False, title="", entries=()):
         """連続再生の曲名表示にする。index は 1 から。courses は song_info の並び。
-        auto(完全オート)ではコースのカードを出さない(変えない)。"""
-        from PySide6.QtWidgets import QPushButton
-        from neotja.player.difficulty import CourseCard
+        title はプレイリストの名前、entries は曲順(playlist_overview.entries_of)。
+        auto(完全オート)ではコースの札を出さない(変えない)。"""
         self.stop_countdown()
         self.playlist = (int(index), int(total))
+        self.pl_title = title
         self.pl_auto = bool(auto)
-        order = ("Easy", "Normal", "Hard", "Oni", "Edit")
         levels = dict(courses or [])
-        self.pl_courses = [] if auto else [(k, levels[k]) for k in order if k in levels]
+        self.pl_courses = [] if auto else [(k, levels[k]) for k in COURSE_COLOR if k in levels]
         if self.btn_play is None:
-            self.btn_play = _make_countdown_button("再生する", self)
-            self.btn_play.setCursor(Qt.PointingHandCursor)
-            self.btn_play.setFocusPolicy(Qt.TabFocus)
+            self.btn_play = CountdownButton("再生する", parent=self)
             self.btn_play.clicked.connect(self.request_play)
-            self.btn_quit = QPushButton("やめる", self)
-            self.btn_quit.setCursor(Qt.PointingHandCursor)
-            self.btn_quit.setFocusPolicy(Qt.TabFocus)
+            self.btn_quit = FlatButton("やめる", True, self)
             self.btn_quit.clicked.connect(self.request_quit)
-        for c in self._pl_cards.values():
-            c.setParent(None)
-            c.deleteLater()
-        self._pl_cards = {}
+            for b in (self.btn_play, self.btn_quit):
+                b.setFocusPolicy(Qt.TabFocus)
+            self.column = SongColumn(self)
+        self._drop_cards()
         for k, lv in self.pl_courses:
-            c = CourseCard(k, self)
-            c.LEVEL_PX = 30          # 小さく並べるので★を大きめに(1920x1009 で約24px)
-            if k == "Edit":
-                c.name_override = "おに(裏)"   # 表のおにと見分ける
+            c = StageCard(k, self)
             c.set_state(k, True, lv, k == self.course)
             c.setFocusPolicy(Qt.TabFocus)
             c.clicked.connect(self.pick_course)
             c.show()
             self._pl_cards[k] = c
+        self.column.set_entries(entries)
         self.btn_play.show()
         self.btn_quit.show()
-        self._layout_playlist()
+        self.column.show()
+        self.layout_parts()
+        self.column.set_now(self.playlist[0] - 1)
         if self.hasFocus():
             self.btn_play.setFocus(Qt.OtherFocusReason)
-        self.update()
+        self._step_cards(0, jump=True)
+        self.touch()
+
+    def _drop_cards(self):
+        for c in self._pl_cards.values():
+            c.setParent(None)
+            c.deleteLater()
+        self._pl_cards = {}
 
     def _pad_items(self):
         """見た目の上から: コース・再生する・やめる。"""
         return ([self._pl_cards[k] for k, _l in self.pl_courses]
                 + [self.btn_play, self.btn_quit])
+
+    def _pad_key(self, ev):
+        """太鼓のキー。札へ移ったらそのコースを選ぶ(難易度選択と同じ)。ボタンから
+        札へ入るときは、いま選んでいるコースの札へ。札で叩いたら再生する。"""
+        from neotja.player.pad_nav import is_pad_key, MOVE
+        before = self.pad.current()
+        if isinstance(before, StageCard) and is_pad_key(ev) and ev.key() not in MOVE:
+            if not ev.isAutoRepeat():
+                self.request_play()
+            return True
+        if not self.pad.key(ev):
+            return False
+        now = self.pad.current()
+        if isinstance(now, StageCard) and now is not before:
+            if isinstance(before, StageCard):
+                self._choose(now.slot)
+            elif self.course in self._pl_cards:
+                self._pl_cards[self.course].setFocus(Qt.TabFocusReason)
+        return True
 
     def focusInEvent(self, ev):
         super().focusInEvent(ev)
@@ -283,34 +281,40 @@ class IntroPage(QWidget):
             self.btn_play.setFocus(Qt.OtherFocusReason)     # 開いたらすぐ叩ける
 
     def clear_playlist(self):
-        """普段の曲名表示へ戻す(板を隠す)。"""
+        """普段の曲名表示へ戻す(曲順やボタンを隠す)。"""
         self.stop_countdown()
+        self._move.stop()
         self.playlist = None
-        for c in self._pl_cards.values():
-            c.setParent(None)
-            c.deleteLater()
-        self._pl_cards = {}
+        self._drop_cards()
         self.pl_courses = []
         if self.btn_play is not None:
-            self.btn_play.hide()
-            self.btn_quit.hide()
-        self.update()
+            for w in (self.btn_play, self.btn_quit, self.column):
+                w.hide()
+        self.touch()
 
     def set_course(self, course, level):
         self.course = course
         self.level = level
         for k, c in self._pl_cards.items():
             c.selected = k == course
-            c.update()
-        self.update()
+        if self.playlist is not None and self.column is not None:
+            i = self.playlist[0] - 1
+            if 0 <= i < len(self.column.rows):
+                self.column.rows[i].set_course(course, level)
+        self._start_move()
+        self.touch()
 
-    def pick_course(self, key):
+    def _choose(self, key):
         levels = dict(self.pl_courses)
         if key not in levels or key == self.course:
-            return
-        self.sound_requested.emit("ka")
+            return False
         self.set_course(key, levels[key])
         self.course_changed.emit(key)
+        return True
+
+    def pick_course(self, key):
+        if self._choose(key):
+            self.sound_requested.emit("ka")
 
     def _step_course(self, d):
         keys = [k for k, _l in self.pl_courses]
@@ -320,6 +324,33 @@ class IntroPage(QWidget):
         j = max(0, min(len(keys) - 1, i + d))
         if j != i:
             self.pick_course(keys[j])
+
+    # --- 札の伸び縮み(難易度選択と同じ動き) ---------------------------------
+    def _start_move(self):
+        if self._pl_cards and not self._move.isActive():
+            self._last = time.perf_counter()
+            self._move.start()
+
+    def _tick_cards(self):
+        now = time.perf_counter()
+        self._step_cards(min(0.05, now - self._last))
+        self._last = now
+
+    def _step_cards(self, dt, jump=False):
+        e = 0.0 if jump else math.exp(-18.0 * dt)
+        busy = False
+        for k, c in self._pl_cards.items():
+            t = lit = 1.0 if k == self.course else 0.0
+            if c.t == t and c.lit == lit:
+                continue
+            c.t, c.lit = t + (c.t - t) * e, lit + (c.lit - lit) * e
+            if abs(c.t - t) < .004 and abs(c.lit - lit) < .004:
+                c.t, c.lit = t, lit
+            else:
+                busy = True
+            c.update()
+        if not busy:
+            self._move.stop()
 
     def request_play(self):
         if self.playlist is None:
@@ -370,95 +401,42 @@ class IntroPage(QWidget):
             return
         self.btn_play.set_countdown(left / total if total > 0 else 0.0, math.ceil(left))
 
-    def _left_width(self):
-        """曲名などを並べる幅(プレイリストのときは右の板を除いた左側)。"""
+    # ------------------------------------------------------------------
+    def jacket_box(self):
+        """ジャケットの四角(1920x1080 の数)。"""
         if self.playlist is None:
-            return float(self.width())
-        s = self._s()
-        return max(200.0, self.width() - (PL_PANEL_W + PL_MARGIN) * s)
+            return QRectF(110, 250, 580, 580)
+        return QRectF(LEFT_X, 110, 520, 520) if self.pl_auto else QRectF(LEFT_X, 90, 400, 400)
 
-    def _cx(self):
-        return self._left_width() / 2.0
+    def jacket_rect(self):
+        r = self.jacket_box()
+        return self.map_rect(r.x(), r.y(), r.width(), r.height())
 
-    def _layout_playlist(self):
+    def layout_parts(self):
         if self.playlist is None or self.btn_play is None:
             return
-        s = self._s()
-        pw = PL_PANEL_W * s
-        inner = pw - 2 * PL_PAD * s
+        s, ox, _oy = self.place()
         n = len(self._pl_cards)
-        # 4枚以上は2段に(1段に並べると★が読めないほど小さくなる)。下の段は
-        # 上の段の真ん中にそろえる(各段をパネルの中央へ)。
-        per_row = n if n <= 3 else (n + 1) // 2
-        rows = 0 if n == 0 else (1 if n <= 3 else 2)
-        cs = min(PL_CARD_SCALE * s, inner / (max(1, per_row) * 236.0))
-        cw, ch = 236 * cs, 232 * cs
-        cards_h = rows * ch + (PL_GAP * s if rows else 0)
-        ph = (PL_PAD * 2 + PL_COUNTER_H + PL_GAP * 2 + PL_PLAY_H + PL_QUIT_H) * s + cards_h
-        x = self.width() - PL_MARGIN * s * 0.6 - pw
-        y = (self.height() - ph) / 2.0
-        self._pl_panel = QRectF(x, y, pw, ph)
-        cy = y + (PL_PAD + PL_COUNTER_H + PL_GAP) * s
-        keys = [k for k, _lv in self.pl_courses]
-        for r in range(rows):
-            row = keys[r * per_row:(r + 1) * per_row]
-            cx = x + (pw - cw * len(row)) / 2.0
-            for k in row:
-                c = self._pl_cards[k]
-                c.scale = cs
-                c.setGeometry(int(cx), int(cy), int(cw), int(ch))
-                cx += cw
-            cy += ch
-        by = cy + (PL_GAP * s if rows else 0)
-        bx, bw = x + PL_PAD * s, inner
-        self.btn_play.setGeometry(int(bx), int(by), int(bw), int(PL_PLAY_H * s))
-        self.btn_play.setStyleSheet(PL_BUTTON_QSS % {
-            "bw": max(1, round(1.5 * s)), "r": max(2, round(3 * s)),
-            "px": max(12, round(34 * s)), "ls": max(1, round(6 * s)), "fam": ui_css_family()})
-        by += (PL_PLAY_H + PL_GAP) * s
-        self.btn_quit.setGeometry(int(bx), int(by), int(bw), int(PL_QUIT_H * s))
-        self.btn_quit.setStyleSheet(PL_BUTTON_QSS % {
-            "bw": 1, "r": max(2, round(3 * s)),
-            "px": max(11, round(22 * s)), "ls": max(1, round(3 * s)), "fam": ui_css_family()})
-
-    def set_video_frame(self, image):
-        """背景動画の1コマ(PlayerHost の DemoVideo から)。静止画より優先する。"""
-        if image is None or image.isNull():
-            return
-        self._video_bg = QPixmap.fromImage(image)
-        self._bg_scaled = None
-        if self.cfg.get("player_show_bg", True):
-            self.update()
-
-    def clear_video_frame(self):
-        if self._video_bg is not None:
-            self._video_bg = None
-            self._bg_scaled = None
-            self.update()
+        w = min(300.0, (LEFT_W - 16 * (n - 1)) / max(1, n))
+        for i, (k, _lv) in enumerate(self.pl_courses):
+            c = self._pl_cards[k]
+            self.put(c, LEFT_X + i * (w + 16), CARD_Y, w, StageCard.HIGH * CARD_K)
+            c.scale = s * CARD_K
+        self.put(self.btn_play, LEFT_X, BTN_Y, 600, 92)
+        self.put(self.btn_quit, LEFT_X + 620, BTN_Y, 310, 92)
+        r = self.map_rect(PANEL_X + 40, 152, 740, 888)
+        self.column.set_scale(s)
+        self.column.setGeometry(r.toRect())
 
     def set_song(self, path, course, level):
-        info = song_lists.song_info(path)
-        self.title = info.get("title", "")
-        self.subtitle = info.get("subtitle", "")
+        self.load_song(path)
         self.course = course
         self.level = level
 
-        def load(kind):
-            from neotja.player.demo_video import is_video_path
-            p = song_lists.existing_art(self.cfg, path, kind)
-            if not p or is_video_path(p):
-                return None          # 動画は DemoVideo が1コマずつ渡す
-            pm = QPixmap(p)
-            return None if pm.isNull() else pm
-        self._jacket = load("jacket")
-        self._bg = load("background")
-        self._bg_scaled = None
-        self.update()
-
     # 飛ばせない: 何を押されても受け流す(親へも渡さない)。
-    # プレイリストの曲名表示だけ、Enter / Esc / ←→ を使う。
+    # プレイリストの曲名表示だけ、太鼓のキー・Enter / Esc / ←→ を使う。
     def keyPressEvent(self, ev):
-        if self.playlist is not None and self.pad.key(ev):
+        if self.playlist is not None and self._pad_key(ev):
             ev.accept()
             return
         if self.playlist is not None and not ev.isAutoRepeat():
@@ -490,175 +468,49 @@ class IntroPage(QWidget):
         ev.accept()
 
     # ------------------------------------------------------------------
-    def _s(self):
-        return max(0.5, min(self.width() / BASE_W, self.height() / BASE_H))
-
-    def jacket_rect(self):
-        s = self._s()
-        side = 330 * s
-        return QRectF(self._cx() - side / 2, 118 * s, side, side)
-
-    def resizeEvent(self, ev):
-        super().resizeEvent(ev)
-        self._bg_scaled = None
-        self._layout_playlist()
-
-    def _bg_pixmap(self):
-        source = self._video_bg if self._video_bg is not None else self._bg
-        if source is None:
-            return None
-        size = self.size()
-        if self._bg_scaled is None or self._bg_scaled.size() != size:
-            sc = source.scaled(size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-            x = (sc.width() - size.width()) // 2
-            y = (sc.height() - size.height()) // 2
-            self._bg_scaled = sc.copy(x, y, size.width(), size.height())
-        return self._bg_scaled
-
-    def paintEvent(self, ev):
-        s = self._s()
-        w, h = self.width(), self.height()
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setRenderHint(QPainter.SmoothPixmapTransform)
-        bg = self._bg_pixmap() if self.cfg.get("player_show_bg", True) else None
-        if bg is not None:
-            p.drawPixmap(0, 0, bg)
-            # 曲名が主役なので、背景は難易度選択より深く沈める。
-            p.fillRect(self.rect(), QColor(31, 31, 31, 150))
+    def paint_still(self, p, over):
+        if self.playlist is None:
+            self._paint_card(p, over)
         else:
-            p.fillRect(self.rect(), NAVY)       # 選曲と同じ黒
+            self._paint_playlist(p, over)
 
-        # ジャケット(OFF・無しは No Image の枠。位置と大きさは同じ)
-        jr = self.jacket_rect()
-        # 「ジャケット」OFF は再生画面の下のジャケットだけ(利用者の指定 2026-11-20)。
-        if self._jacket is not None:
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(0, 0, 0, 80))
-            p.drawRect(jr.translated(0, 8 * s))
-            p.drawPixmap(jr, self._jacket, QRectF(self._jacket.rect()))
+    def _paint_card(self, p, over):
+        """普段の曲名表示: 横いっぱいの帯に、ジャケットと曲名。"""
+        full = self.full()
+        edge = QColor(COURSE_COLOR.get(self.course, "#888888"))
+        p.fillRect(QRectF(full.x(), 300, full.width(), 480),
+                   QColor(22, 22, 23, 238) if over else QColor(44, 44, 45))
+        for y in (300, 770):
+            p.fillRect(QRectF(full.x(), y, full.width(), 10), edge)
+        paint_jacket(p, self._jacket, self.jacket_box(), 60)
+        look.draw_song(p, 760, 460, 1060, 250, self.title, self.subtitle, 130, 42, 1)
+        x = paint_course(p, 756, 690, self.course, self.level) + 6
+        for name in self.icons:
+            pm = option_icon(name)
+            if pm is not None:
+                p.drawPixmap(QRectF(x, 660, 60, 60), pm, QRectF(pm.rect()))
+                x += 66
+        if self.counter:
+            look.text_at(p, 1810, 250, "%d / %d" % tuple(self.counter), 54,
+                         QColor(240, 240, 241), right=True)
+
+    def _paint_playlist(self, p, over):
+        """連続再生: 左に曲、右に曲順の板。"""
+        full = self.full()
+        p.fillRect(QRectF(PANEL_X, full.y(), full.right() - PANEL_X, full.height()),
+                   QColor(28, 28, 29, 235) if over else QColor(38, 38, 39))
+        ink = QColor(240, 240, 241)
+        tw = look.text_at(p, 1870, 76, "%d / %d" % self.playlist, 54, ink, right=True)
+        room = 700 - tw
+        px, lines = look.fit_text(self.pl_title, look.ui_font, 40, room, 92, keep=.8)
+        look.draw_lines(p, 1130, 76 - len(lines) * px * look.LINE / 2, lines, px, look.ui_font, ink)
+        p.fillRect(QRectF(1130, 124, 740, 2), QColor(90, 90, 91))
+        r = self.jacket_box()
+        paint_jacket(p, self._jacket, r)
+        if self.pl_auto:
+            look.draw_song(p, LEFT_X, 758, LEFT_W, 210, self.title, self.subtitle, 96, 36, 1)
+            paint_course(p, r.right() + 30, r.bottom() - 46, self.course, self.level)
         else:
-            p.setPen(QPen(QColor(255, 255, 255, 150), 1.6 * s))
-            p.setBrush(QColor(28, 28, 28, 150))
-            p.drawRect(jr)
-            p.setFont(thin_font(44 * s, QFont.DemiBold))
-            p.setPen(QColor(239, 239, 239))
-            p.drawText(jr, Qt.AlignCenter, "No\nImage")
-
-        # 曲名・副題(中央そろえ。プレイリストのときは左側の真ん中)
-        lw = self._left_width()
-        avail = lw - 120 * s
-        size = 70 * s
-        f = title_font(size)
-        while QFontMetricsF(f).horizontalAdvance(self.title) > avail and size > 32 * s:
-            size -= 2 * s
-            f = title_font(size)
-        text = QFontMetricsF(f).elidedText(self.title, Qt.ElideRight, avail)
-        base = jr.bottom() + 118 * s
-        draw_outlined(p, text, f, (lw - QFontMetricsF(f).horizontalAdvance(text)) / 2,
-                      base, 10 * s)
-        if self.subtitle:
-            sf = title_font(32 * s)
-            sub = QFontMetricsF(sf).elidedText(self.subtitle, Qt.ElideRight, avail)
-            base += 54 * s
-            draw_outlined(p, sub, sf, (lw - QFontMetricsF(sf).horizontalAdvance(sub)) / 2,
-                          base, 6 * s)
-
-        if self.counter and self.playlist is None:
-            self._draw_counter(p, QRectF(0, 34 * s, w, 60 * s), s, self.counter)
-        # マーク・難易度名・★・オート演奏(1行、中央そろえ)
-        self._draw_course_row(p, base + 66 * s, s)
-        if self.playlist is not None:
-            self._draw_playlist_panel(p, s)
-        p.end()
-
-    def _draw_playlist_panel(self, p, s):
-        """右の板(難易度選択・途中メニューと同じ平らなガラス)と「N曲目 / M曲」。"""
-        from neotja.player.difficulty import BTN_RADIUS, TOP_EDGE, paint_glass
-        r = self._pl_panel
-        if r.isEmpty():
-            return
-        paint_glass(p, r, BTN_RADIUS * s, s, base_alpha=190, edge=TOP_EDGE)
-        head = QRectF(r.left() + PL_PAD * s, r.top() + PL_PAD * s,
-                      r.width() - 2 * PL_PAD * s, PL_COUNTER_H * s)
-        self._draw_counter(p, head, s, self.playlist)
-        # 見出しの下の細い線。
-        ly = head.bottom() + PL_GAP * s / 2
-        p.setPen(QPen(QColor(255, 255, 255, 40), 1.0 * max(1.0, s)))
-        p.drawLine(int(head.left()), int(ly), int(head.right()), int(ly))
-
-    #: 録画の曲名表示に出す (何曲目, 全部で何曲)。None なら出さない。
-    counter = None
-
-    @staticmethod
-    def _draw_counter(p, head, s, pair):
-        """「N曲目 / M曲」を head の真ん中に。"""
-        n, m = pair
-        big = thin_font(46 * s, QFont.Bold)
-        small = thin_font(26 * s, QFont.DemiBold)
-        a, b = "%d曲目" % n, " / %d曲" % m
-        aw = QFontMetricsF(big).horizontalAdvance(a)
-        bw = QFontMetricsF(small).horizontalAdvance(b)
-        x = head.center().x() - (aw + bw) / 2
-        base = head.top() + head.height() * 0.5 + QFontMetricsF(big).ascent() * 0.36
-        p.setFont(big)
-        p.setPen(QColor(255, 255, 255))
-        p.drawText(QPointF(x, base), a)
-        p.setFont(small)
-        p.setPen(QColor(217, 217, 217))
-        p.drawText(QPointF(x + aw, base), b)
-
-    def _draw_course_row(self, p, cy, s):
-        mark_d = 78 * s
-        name = SLOT_NAMES.get(self.course, self.course)
-        nf = title_font(40 * s)
-        star = "★%d" % self.level if self.level is not None else "★—"
-        sfnt = thin_font(38 * s, QFont.Bold)
-        bfnt = thin_font(19 * s, QFont.Bold)
-        # 自分で叩くとき(難易度設定のオート演奏 OFF。プレイリストはいつもオート)は札を出さない。
-        auto = self.playlist is not None or bool(self.cfg.get("player_auto", True))
-        badge = "オート演奏" if auto else ""
-        gap = 26 * s
-        name_w = QFontMetricsF(nf).horizontalAdvance(name)
-        star_w = QFontMetricsF(sfnt).horizontalAdvance(star)
-        badge_w = (QFontMetricsF(bfnt).horizontalAdvance(badge) + 30 * s) if badge else -gap
-        badge_h = 38 * s
-        total = mark_d + gap + name_w + gap + star_w + gap + badge_w
-        x = self._cx() - total / 2
-
-        # マーク(背景なしの絵があればそのまま。古いキャッシュではカードの絵を丸く)
-        mr = QRectF(x, cy - mark_d / 2, mark_d, mark_d)
-        pm = course_mark(self.course)
-        if pm is not None and pm.width() == pm.height():
-            p.drawPixmap(mr.adjusted(-8 * s, -8 * s, 8 * s, 8 * s), pm, QRectF(pm.rect()))
-        elif pm is not None:
-            src_side = min(pm.width(), pm.height()) * 0.94
-            src = QRectF((pm.width() - src_side) / 2, pm.height() * 0.545 - src_side / 2,
-                         src_side, src_side)
-            clip = QPainterPath()
-            clip.addEllipse(mr)
-            p.save()
-            p.setClipPath(clip)
-            p.drawPixmap(mr, pm, src)
-            p.restore()
-            p.setPen(QPen(QColor(255, 255, 255, 140), 1.5 * s))
-            p.setBrush(Qt.NoBrush)
-            p.drawEllipse(mr)
-        x += mark_d + gap
-        fm = QFontMetricsF(nf)
-        draw_outlined(p, name, nf, x, cy + (fm.ascent() - fm.descent()) / 2, 6 * s)
-        x += name_w + gap
-        p.setFont(sfnt)
-        p.setPen(QColor(255, 255, 255))
-        p.drawText(QRectF(x, cy - 30 * s, star_w + 4, 60 * s), Qt.AlignLeft | Qt.AlignVCenter, star)
-        x += star_w + gap
-        if not badge:
-            return
-        br = QRectF(x, cy - badge_h / 2, badge_w, badge_h)
-        # 難易度選択・結果と同じ細枠の札(#a1a1a1)。
-        p.setPen(QPen(QColor(161, 161, 161, 130), max(1.0, 1.0 * s)))
-        p.setBrush(QColor(31, 31, 31, 200))
-        p.drawRoundedRect(br, 3 * s, 3 * s)
-        p.setFont(bfnt)
-        p.setPen(QColor("#a1a1a1"))
-        p.drawText(br, Qt.AlignCenter, badge)
+            x = r.right() + 40
+            look.draw_song(p, x, 230, LEFT_X + LEFT_W - x, 270, self.title, self.subtitle, 96, 36, 1)
+            paint_course(p, x, r.bottom() - 46, self.course, self.level)

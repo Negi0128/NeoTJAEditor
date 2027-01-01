@@ -811,6 +811,8 @@ class PlayerHost(QWidget):
         core = self._ensure_core()
         self.intro.clear_playlist()
         self.intro.set_song(path, course, self.difficulty.levels.get(course))
+        from neotja.player import play_options
+        self.intro.icons = play_options.icons(self.cfg)
         # 背景動画は止めずに曲名表示へ引き継ぐ(難易度選択・結果画面で流して
         # いたもの)。流していなければ、ここから無音で流す。
         prev_clear = self._video_handoff(path, self.intro.set_video_frame,
@@ -1331,6 +1333,8 @@ class PlayerHost(QWidget):
         self.start_intro(str(tja), "Oni")
         # start_intro の中で前の再生を片付ける(_end_play が _calib を消す)ので後で入れる。
         self._calib = back
+        self.intro.icons = []       # 判定の調整には演奏オプションが効かない
+        self.intro.touch()
 
     def _ask_calibration(self, current, value, mean, n, sd):
         """結果の窓を出す。「反映」なら True。試験はここを差し替える。"""
@@ -1438,7 +1442,7 @@ class PlayerHost(QWidget):
         self._end_play()
         self._pl_session = {"pid": pid, "items": items, "index": 0,
                             "auto": bool(auto), "wait": wait,
-                            "range": (max(0, int(start)), stop)}
+                            "range": (max(0, int(start)), stop), "picked": {}}
         self.play_page.menu.set_playlist_mode(True)
         # 最初にプレイリストの照会画面(自動でも自分では進まない。利用者の指定)。
         self._stop_demo_video()
@@ -1453,7 +1457,7 @@ class PlayerHost(QWidget):
         from neotja.player.playlist_view import playlist_jacket_pixmap
         entries = entries_of(pl["items"][start:stop], start + 1)
         self.playlist_overview.set_playlist(pl, entries,
-                                            playlist_jacket_pixmap(pl, self.cfg, px=360))
+                                            playlist_jacket_pixmap(pl, self.cfg, px=520))
         self.playlist_overview.set_finished(finished)
         self._set_page(self.playlist_overview, fade="black" if finished else "cross",
                        done=lambda: self.playlist_overview.setFocus(Qt.OtherFocusReason))
@@ -1492,7 +1496,14 @@ class PlayerHost(QWidget):
         sess["course"] = course
         self.intro.set_song(path, course, levels.get(course))
         self.intro.set_course(course, levels.get(course))
-        self.intro.set_playlist(index + 1, len(items), courses, auto=sess.get("auto", False))
+        from neotja.player.playlist_overview import entries_of
+        pl = self.library.playlist_store().get(sess["pid"]) or {}
+        # 終わった曲は、そのとき選んだコースで出す。
+        order = [dict(i, course=sess["picked"].get(n, i.get("course")) if n < index
+                      else course if n == index else i.get("course"))
+                 for n, i in enumerate(items)]
+        self.intro.set_playlist(index + 1, len(items), courses, auto=sess.get("auto", False),
+                                title=pl.get("title", ""), entries=entries_of(order))
         core = self._ensure_core()
         self.apply_audio_settings()
         try:
@@ -1531,6 +1542,7 @@ class PlayerHost(QWidget):
     def _playlist_course_changed(self, course):
         if self._pl_session is not None and self._seq is None:
             self._pl_session["course"] = course
+            self._pl_session["picked"][self._pl_session["index"]] = course
 
     def _playlist_play(self):
         """曲名表示の「再生する」(Enter も)。試聴を短く下げてから本編へ。"""

@@ -95,8 +95,8 @@ class OpenedTests(unittest.TestCase):
             op = host.opened
             self.assertEqual(op.title, 'a')
             self.assertEqual(op.subtitle, '副題')
-            self.assertEqual([c for c, _l in op.courses], ['Oni', 'Hard'])
-            self.assertEqual([t for _n, t, _r in op.chip_rects()], ['おに 9', 'むずかしい 6'])
+            self.assertEqual([c for c, _l in op.courses], ['Hard', 'Oni'])
+            self.assertEqual([t for _n, t, _r in op.chips()], ['★6', '★9'])
             self.assertTrue(op.btn_add.isEnabled())
             self.assertEqual(op.btn_add.text(), op.ADD_TEXT)
             # 保存済みに追加 → 「保存済み」・押せない・この画面のまま。
