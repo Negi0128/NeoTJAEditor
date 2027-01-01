@@ -96,6 +96,26 @@ def paint_seal(p, cx, cy, size, seal, sheet):
     _kantei(p, cx, cy, "合格", size * .36, size * .05, GOLD if grade == 2 else RED, .5)
 
 
+def paint_tab(p, r, name, sheet):
+    """札1枚(枠と合格の印は別)。"""
+    kind = BLACK if name in (None, MAKE, EXPORT) else tab_kind(name)
+    _board(p, r, kind, sheet)
+    # 字は AC と同じ黒。黒い札だけ白。
+    _vertical(p, r.adjusted(10, 58, -10, -18), "戻る" if name is None else short(name),
+              43, 0, WHITE if kind == BLACK else "#121213")
+
+
+def paint_frame(p, r, sheet):
+    """選んでいる札の枠。"""
+    _board(p, r.adjusted(-2, -2, 2, 2), FRAME, sheet)
+
+
+def tab_row(n, pos):
+    """n 枚の札の置き方 (0 枚目の左の端, 左の端に見える番目)。pos は選んでいる所(途中でもよい)。"""
+    first = max(0.0, min(pos - SHOWN // 2, float(n - SHOWN)))
+    return 960 - PITCH * min(n, SHOWN) / 2 + (PITCH - TAB_W) / 2 - first * PITCH, first
+
+
 def paint_tabs(p, names, index, seals, art):
     """上の段位の札。None は「戻る」。札の (番目, 矩形) を返す。"""
     n = len(names)
@@ -109,13 +129,9 @@ def paint_tabs(p, names, index, seals, art):
         on = k == index
         r = QRectF(left + i * PITCH + (PITCH - TAB_W) / 2, TAB_Y + (12 if on else 0), TAB_W, TAB_H)
         rects.append((k, r))
-        kind = BLACK if name in (None, MAKE, EXPORT) else tab_kind(name)
-        _board(p, r, kind, sheet)
-        # 字は AC と同じ黒。黒い札だけ白。
-        _vertical(p, r.adjusted(10, 58, -10, -18), "戻る" if name is None else short(name),
-                  43, 0, WHITE if kind == BLACK else "#121213")
+        paint_tab(p, r, name, sheet)
         if on:
-            _board(p, r.adjusted(-2, -2, 2, 2), FRAME, sheet)
+            paint_frame(p, r, sheet)
         paint_seal(p, r.center().x(), r.y() + 30, 84, seals[k], art.get("seals"))
     return rects
 

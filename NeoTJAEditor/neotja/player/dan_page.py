@@ -2,6 +2,7 @@
 
 絵は dan_view。札は左端が「戻る」で、端まで行くと反対側へ回る。
 """
+import math
 import time
 
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
@@ -13,8 +14,10 @@ from neotja.player import dan_view, look
 MAKE, EXPORT = dan_view.MAKE, dan_view.EXPORT
 MOVE = {Qt.Key_D: -1, Qt.Key_Left: -1, Qt.Key_K: 1, Qt.Key_Right: 1}
 DECIDE = (Qt.Key_F, Qt.Key_J, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space)
-#: 段位を替えたとき、右と左の中身が出てくる動き(秒)と横のずれ。
-SHOW_SEC, SHIFT = 0.12, 46
+#: 段位を替えたときの動きの長さ(秒)。
+SHOW_SEC = 0.2
+#: 焼いておく中身の数(1080p で1枚 8MB ほど)。
+KEEP = 7
 
 
 class DanPage(QWidget):
@@ -46,12 +49,20 @@ class DanPage(QWidget):
         self._path = ""
         self._records = []
         self._rects = []
-        self._top = self._body = None
-        self._dir, self._t0 = 0, 0.0
+        #: 替わる前の中身・焼いた中身 {番目: 絵}・焼いた札。
+        self._old, self._bodies, self._tabs = None, {}, {}
+        #: 動き始めの所・いまの所・離れた所へ飛んだか。
+        self._from = self._pos = 0.0
+        self._jump, self._t0 = False, None
         self._timer = QTimer(self)
         self._timer.setTimerType(Qt.PreciseTimer)
         self._timer.setInterval(6)
         self._timer.timeout.connect(self._tick)
+        # 中身は字が重い(1枚 50〜100ms)ので、止まっているあいだに隣を焼いておく。
+        self._ahead = QTimer(self)
+        self._ahead.setSingleShot(True)
+        self._ahead.setInterval(60)
+        self._ahead.timeout.connect(self._bake_ahead)
 
     def set_dans(self, dan_set, own=False):
         """own は NeoTJAEditor で作ったパック(右端に「作る」「書き出し」が付く)。"""
@@ -69,14 +80,15 @@ class DanPage(QWidget):
         self._records = [(self.record_of(d) if d and not isinstance(d, str) else None) or {}
                          for d in self.dans]
         self._nameplate = nameplate_pixmap(self.cfg)
-        self._top = self._body = None
+        self._old, self._bodies, self._tabs = None, {}, {}
         self.update()
 
     def select(self, index):
         """音も動きもなしで選ぶ。"""
         self.index = max(0, min(index, len(self.dans) - 1))
         self._seen[self._path] = self.index
-        self._top = self._body = None
+        self._timer.stop()
+        self._old = None
         self.update()
 
     def current(self):
@@ -85,20 +97,33 @@ class DanPage(QWidget):
         return None if isinstance(d, str) else d
 
     # --- 選ぶ ------------------------------------------------------------
-    def move_to(self, index, way=0):
+    def _shown(self):
+        """いま見えている中身(動いている途中なら、混ざったまま)。"""
+        ease, body = self._ease(), self._bodies.get(self.index)
+        if ease >= 1 or self._old is None or body is None:
+            return body if body is not None else self._old
+        pm = QPixmap(self._old)
+        p = QPainter(pm)
+        p.setOpacity(ease)
+        p.drawPixmap(0, 0, body)
+        p.end()
+        return pm
+
+    def move_to(self, index):
         if index == self.index:
             return
-        self._dir = way or (1 if index > self.index else -1)
+        self._old = self._shown()
+        self._jump = abs(index - self.index) > 1
+        self._from = float(self.index) if self._jump or not self._timer.isActive() else self._pos
         self.index = index
         self._seen[self._path] = index
         self.sound_requested.emit("ka")
-        self._top = self._body = None
-        self._t0 = self._clock()
+        self._t0 = None             # 次に描いた時から動かす
         self._timer.start()
         self.update()
 
     def move_by(self, n):
-        self.move_to((self.index + n) % len(self.dans), n)
+        self.move_to((self.index + n) % len(self.dans))
 
     def decide(self):
         dan = self.current()
@@ -128,8 +153,9 @@ class DanPage(QWidget):
         self.update()
 
     def _tick(self):
-        if self._clock() - self._t0 >= SHOW_SEC:
+        if self._t0 is not None and self._clock() - self._t0 >= SHOW_SEC:
             self._timer.stop()
+            self._old = None
         self.update()
 
     def keyPressEvent(self, ev):
@@ -173,7 +199,7 @@ class DanPage(QWidget):
     # --- 描く ------------------------------------------------------------
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
-        self._top = self._body = None
+        self._old, self._bodies, self._tabs = None, {}, {}
 
     def _layer(self, paint, fill):
         s, dpr = self._s(), self.devicePixelRatioF()
@@ -188,30 +214,129 @@ class DanPage(QWidget):
         p.end()
         return pm
 
+    def _body_pm(self, k, art):
+        """k 番目の中身(地まで塗ってある)。"""
+        pm = self._bodies.pop(k, None)
+        if pm is None:
+            d, rec = self.dans[k], self._records[k]
+
+            def body(q):
+                dan_view.paint_nameplate(q, self._nameplate)
+                if d and not isinstance(d, str):
+                    dan_view.paint_body(q, d, rec.get("seal"), rec.get("best"), art)
+            pm = self._layer(body, look.BASE)
+            while len(self._bodies) >= KEEP:
+                self._bodies.pop(next(iter(self._bodies)))
+        self._bodies[k] = pm            # 最後に使ったものほど後ろ
+        return pm
+
+    def _next_bake(self):
+        """先に焼いておく番目(隣の2つずつ)。揃っていれば None。"""
+        n = len(self.dans)
+        return next((k for k in ((self.index + d) % n for d in (1, -1, 2, -2))
+                     if k not in self._bodies), None)
+
+    def _bake_ahead(self):
+        k = self._next_bake()
+        if k is None or self._timer.isActive() or not self.isVisible():
+            return
+        from neotja.player.results import _skin_pm
+        self._body_pm(k, {"plates": _skin_pm("Dan_Select_Plate.png"),
+                          "seals": _skin_pm("Result_DanRank.png")})
+        self._ahead.start()
+
+    def _tab_pm(self, k, sheet):
+        """札1枚を焼いたもの(字が重いので、動かすあいだに描き直さない)。"""
+        pm = self._tabs.get(k)
+        if pm is None:
+            s, d = self._s() * self.devicePixelRatioF(), self.dans[k]
+            pm = QPixmap(math.ceil(dan_view.TAB_W * s), math.ceil(dan_view.TAB_H * s))
+            pm.fill(Qt.transparent)
+            q = QPainter(pm)
+            q.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+            q.scale(s, s)
+            dan_view.paint_tab(q, QRectF(0, 0, dan_view.TAB_W, dan_view.TAB_H),
+                               d if d is None or isinstance(d, str) else d.title, sheet)
+            q.end()
+            self._tabs[k] = pm
+        return pm
+
+    def _paint_tabs(self, p, ease, seals, art):
+        """上の札。隣へ動くときは枠が滑り、離れた所へは枠が入れ替わる。"""
+        V, n, s = dan_view, len(self.dans), self._s()
+        self._pos = pos = self._from + (self.index - self._from) * ease
+        left, first = V.tab_row(n, pos)
+        # 押せる場所は、動き終わった所で見る。
+        home, at = V.tab_row(n, self.index)
+        self._rects = [(k, QRectF(home + k * V.PITCH, V.TAB_Y + 12 * (k == self.index),
+                                  V.TAB_W, V.TAB_H))
+                       for k in range(int(at), min(n, int(at) + V.SHOWN))]
+        if self._jump:
+            on = {int(round(self._from)): 1 - ease, self.index: ease}
+        else:
+            on = {k: 1 - abs(k - pos) for k in (math.floor(pos), math.ceil(pos))}
+        ox, dpr = (self.width() - 1920 * s) / 2, self.devicePixelRatioF()
+        p.save()
+        p.translate(ox, -look.BAND_H * s)
+        p.scale(s, s)
+        seen = []
+        for k in range(max(0, math.floor(first)), min(n, math.ceil(first) + V.SHOWN)):
+            # 端から出入りする札は、端で薄くする。
+            a = min(1.0, k - first + 1, first + V.SHOWN - k)
+            if a <= 0:
+                continue
+            x, y = left + k * V.PITCH, V.TAB_Y + 12 * max(0.0, on.get(k, 0.0))
+            pm = self._tab_pm(k, art["plates"])
+            if ease >= 1:           # 止まっているときは画素に合わせる(字がにじまない)
+                x = (round((ox + x * s) * dpr) / dpr - ox) / s
+                y = round((y - look.BAND_H) * s * dpr) / dpr / s + look.BAND_H
+            r = QRectF(x, y, V.TAB_W, V.TAB_H)
+            p.setOpacity(a)
+            p.drawPixmap(QRectF(x, y, pm.width() / dpr / s, pm.height() / dpr / s), pm,
+                         QRectF(pm.rect()))
+            seen.append((k, r, a))
+        if self._jump:
+            for k, r, a in seen:
+                if on.get(k, 0) > 0:
+                    p.setOpacity(a * on[k])
+                    V.paint_frame(p, r, art["plates"])
+        else:
+            p.setOpacity(1.0)
+            V.paint_frame(p, QRectF(left + pos * V.PITCH, V.TAB_Y + 12, V.TAB_W, V.TAB_H),
+                          art["plates"])
+        for k, r, a in seen:
+            p.setOpacity(a)
+            V.paint_seal(p, r.center().x(), r.y() + 30, 84, seals[k], art["seals"])
+        p.restore()
+
+    def _ease(self):
+        """動きの進み(0〜1)。"""
+        if not self._timer.isActive():
+            return 1.0
+        if self._t0 is None:
+            return 0.0
+        t = max(0.0, min(1.0, (self._clock() - self._t0) / SHOW_SEC))
+        return 1 - (1 - t) ** 3
+
     def paintEvent(self, ev):
         from neotja.player.results import _skin_pm
         art = {"plates": _skin_pm("Dan_Select_Plate.png"), "seals": _skin_pm("Result_DanRank.png")}
         seals = [r.get("seal") for r in self._records]
-        if self._top is None:
-            def top(p):
-                self._rects = dan_view.paint_tabs(
-                    p, [d if d is None or isinstance(d, str) else d.title for d in self.dans], self.index, seals, art)
-                dan_view.paint_nameplate(p, self._nameplate)
-            self._top = self._layer(top, look.BASE)
-        dan = self.current()
-        if self._body is None:
-            self._body = self._layer(
-                lambda p: dan and dan_view.paint_body(
-                    p, dan, seals[self.index], self._records[self.index].get("best"), art), Qt.transparent)
+        body = self._body_pm(self.index, art)
+        if self._t0 is None:
+            self._t0 = self._clock()
+        ease = self._ease()
+        if ease >= 1 and self._next_bake() is not None:
+            self._ahead.start()
         p = QPainter(self)
-        p.drawPixmap(0, 0, self._top)
-        t = 1.0
-        if self._timer.isActive():
-            t = min(1.0, (self._clock() - self._t0) / SHOW_SEC)
-        ease = 1 - (1 - t) ** 3
-        p.setOpacity(ease)
-        p.drawPixmap(QRectF(self._dir * SHIFT * self._s() * (1 - ease), 0, self.width(),
-                            self.height()), self._body, QRectF(self._body.rect()))
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        # どちらも地まで塗ってあるので、重ねるだけで前の段位から溶けるように替わる。
+        if ease < 1 and self._old is not None:
+            p.drawPixmap(0, 0, self._old)
+            p.setOpacity(ease)
+        p.drawPixmap(0, 0, body)
+        p.setOpacity(1.0)
+        self._paint_tabs(p, ease, seals, art)
         if self.recording is not None:
             s = self._s()
             p.setOpacity(1.0)

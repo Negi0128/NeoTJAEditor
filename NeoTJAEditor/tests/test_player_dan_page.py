@@ -134,6 +134,30 @@ class DanFlow(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
+    def test_moves_smoothly(self):
+        """札の枠は隣へ滑り、隣の中身は先に焼いてある。"""
+        page = self._open()
+        now = [0.0]
+        page._clock = lambda: now[0]
+        page.grab()
+        while page._next_bake() is not None:
+            page._bake_ahead()
+        page.select(0)
+        with mock.patch.object(page, "_layer") as bake:
+            page.move_to(1)
+            page.grab()                             # ここから動き出す
+            now[0] = .05
+            page.grab()
+            self.assertTrue(0 < page._pos < 1)
+            page.move_to(0)                         # 途中で戻っても、その場から
+            self.assertTrue(0 < page._from < 1)
+            page.grab()
+            now[0] = 1.0
+            page._tick()
+            page.grab()
+        bake.assert_not_called()
+        self.assertEqual((page._pos, page._old), (0, None))
+
     def _start(self, page):
         """段位を決めて、板の「演奏」を選ぶ。"""
         QTest.keyClick(page, Qt.Key_F)

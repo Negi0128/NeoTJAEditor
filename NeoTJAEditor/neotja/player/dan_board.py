@@ -196,7 +196,9 @@ class DanBoard:
             _round(p, x + w / 2, y + h / 2, "%d曲目  %d曲" % (part + 1, total))
 
     # --- 下 -----------------------------------------------------------
-    def paint(self, p, rows, part, now):
+    def paint(self, p, rows, part, now, old=None):
+        """old は (見分ける鍵, 前の曲の rows, 前の曲の番目, 濃さ)。曲が替わったとき、
+        曲ごとの条件だけ、前の見た目を上に重ねて薄くしていく。"""
         p.save()
         p.setClipRect(QRectF(0, 360, 1280, 360), Qt.IntersectClip)
         bg = self.art.get("Background")
@@ -206,7 +208,14 @@ class DanBoard:
             p.fillRect(QRectF(0, 360, 1280, 360), QColor("#efe0cf"))
         step = ROW_STEP3 if len(rows) >= 3 else ROW_STEP
         for i, row in enumerate(rows[:3]):
-            self._row(p, ROW_Y + step * i, row, part, now, len(rows) >= 3)
+            y = ROW_Y + step * i
+            self._row(p, y, row, part, now, len(rows) >= 3)
+            if old is not None and row.per_song:
+                key, was, at, rate = old
+                p.setOpacity(rate)
+                _ink(p, ("old", key, i), QRectF(78, (y - 2) // 2 * 2, 1018, 100),
+                     lambda q: self._row(q, y, was[i], at, now, len(rows) >= 3))
+                p.setOpacity(1.0)
         self._plate(p)
         p.restore()
 

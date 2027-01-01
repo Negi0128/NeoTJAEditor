@@ -20,6 +20,8 @@ CLOSE, SWITCH, OPEN_AT, OPEN = 1.0, 1.8, 3.3, 0.25
 TITLE, FADE_AT, FADE = 2.9, 2.0, 0.51
 #: 音源が鳴り始める時刻と、それに合わせて右上の曲名が出てくる長さ。
 MUSIC_AT, INFO_IN = 7.2, 0.5
+#: 曲が替わったとき、曲ごとの条件が前の曲から入れ替わる長さ。
+ROWS = 0.45
 #: 最後の曲が終わってから出ていくまで(終わりの演出を見せるあいだ)。
 ENDING = 6.0
 #: 閉まるときの隙間(1/30 秒ごと、237 で全開)。勢いよく寄って、最後にゆっくり。
@@ -95,6 +97,8 @@ class DanStage:
         self.song_done = self.all_done = False
         #: 前の曲から続くもの。
         self.carry = {"combo": 0, "max_combo": 0, "score": 0, "gauge": 0.0}
+        #: 前の曲の条件の見た目 [rows, 何曲目, 薄くし始めた時刻]。消えたら None。
+        self._old = None
         #: もう落とした条件 {(番目, 曲ごとなら何曲目か)}。
         self.lost = set()
         self._t0 = time.perf_counter()
@@ -208,6 +212,7 @@ class DanStage:
     def next_song(self, screen):
         """いまの曲の結果をしまって、次の曲の番にする。"""
         play, c = screen.chart_preview.play_state(), self.carry
+        self._old = [self.rows(screen, None), self.part, None]
         now = self.song_values(screen)
         self.past.append(now)
         if play is not None:
@@ -291,7 +296,17 @@ class DanStage:
         _text(p, LANE.center().x(), cy, text, px * k, edge * k, "#ffffff", .5)
 
     def paint_board(self, screen, p, now):
-        self.board.paint(p, self.rows(screen, now), self.part, self.clock())
+        t, old = self.clock(), None
+        if self._old is not None:
+            rows, part, t0 = self._old
+            if t0 is None:          # 次の曲を読む時間を数えないように、初めて描いた時から
+                t0 = self._old[2] = t
+            u = (t - t0) / ROWS
+            if u < 1:
+                old = (id(self), part, t0), rows, part, 1 - u * u * (3 - 2 * u)
+            else:
+                self._old = None
+        self.board.paint(p, self.rows(screen, now), self.part, t, old)
 
 
 class DanSession(QObject):
