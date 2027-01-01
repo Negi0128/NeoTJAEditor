@@ -135,7 +135,7 @@ class PlateWarning(QWidget):
                 else "「%s」の段位パネルの画像がありません" % self.name)
         px, _ = look.fit_text(head, look.ui_font, 36 * s, room, 50 * s)
         look.text_mid(p, cx, r.top() + 82 * s, head, px, QColor(245, 245, 245))
-        look.text_mid(p, cx, r.top() + 144 * s, "このまま始めると、無地のパネルで表示します",
+        look.text_mid(p, cx, r.top() + 144 * s, "このまま始めると、デフォルトのパネルで表示します",
                       25 * s, QColor(190, 190, 190))
         self._rects = []
         bw, gap = 296 * s, 20 * s
