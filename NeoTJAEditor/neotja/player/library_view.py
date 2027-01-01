@@ -3405,7 +3405,7 @@ class LibraryView(QWidget):
             wait_range=self.PLAYLIST_WAIT_RANGE, parent=self,
             rec_mode=self.cfg.get("player_playlist_rec_mode", "both"),
             rec_quality=self.cfg.get("player_playlist_rec_quality"))
-        panel.set_record_enabled(not self.playlist_recording())
+        panel.set_record_enabled(not (self.playlist_recording() or self.dan_recording()))
         pid = pl["id"]
         panel.started.connect(lambda opts: self._on_play_panel_start(pid, opts))
         panel.record_requested.connect(lambda opts: self.start_playlist_record(pid, opts))
@@ -3423,6 +3423,9 @@ class LibraryView(QWidget):
         self.playlist_play_requested.emit(pid, dict(opts))
 
     # --- 録画 ---------------------------------------------------------------
+    #: 段位を録画しているか(host が入れる)。2本同時には走らせない。
+    dan_recording = staticmethod(lambda: False)
+
     def playlist_recording(self):
         return self._plrec is not None and self._plrec.is_running()
 
@@ -3431,7 +3434,7 @@ class LibraryView(QWidget):
         ユーザーデータ/録画/<プレイリストの題>。始めたら PlaylistRecorder。"""
         from neotja.dialogs.record_dialog import QUALITY_PRESETS
         from neotja.player import playlist_record
-        if self.playlist_recording():
+        if self.playlist_recording() or self.dan_recording():
             return None
         pl = self.playlist_store().get(pid)
         if pl is None:

@@ -272,7 +272,7 @@ class Flow(Base):
         self.assertEqual(page.dans[2:], ["作る", "書き出し"])
         QTest.keyClick(page, Qt.Key_F)
         menu = host.dan_menu
-        self.assertEqual([k for k, _t in menu.items], ["play", "edit", "export", "delete", ""])
+        self.assertEqual([k for k, _t in menu.items], ["play", "record", "edit", "export", "delete", ""])
         menu.grab()
         QTest.keyClick(menu, Qt.Key_Escape)
         self.assertFalse(menu.isVisible())
@@ -291,6 +291,60 @@ class Flow(Base):
             QTest.keyClick(menu, Qt.Key_F)
             gone.assert_called_once()
         self.assertEqual(page.dans, [None, "作る"])
+
+    def test_record(self):
+        from neotja.player import dan_record
+        host, page = self.host, self._pack()
+        dan, made = page.current(), []
+
+        class Fake(dan_record.DanRecorder):
+            def start(self):
+                self.running = True
+                made.append(self)
+
+            def cancel(self):
+                self._done(cancelled=True)
+        with mock.patch.object(dan_record, "DanRecorder", Fake), \
+                mock.patch("neotja.notify.tell_if_away"):
+            host._on_dan_menu("record", dan)
+            QTest.keyClick(host.dan_menu, Qt.Key_F)
+            self.assertEqual(made, [])                          # 札が無いので、先に知らせる
+            host._on_plate_warning("start")
+            self.assertEqual(made[0].quality["canvas"], "1080p")
+            self.assertTrue(host.library.dan_recording())
+            page.set_recording(.4)
+            page.grab()
+            host._on_dan_menu("record", dan)                    # もう一度で中止
+            self.assertEqual((host._dan_rec, page.recording), (None, None))
+            host.record_dan(dan, made[0].quality)
+            made[1]._done(path=os.path.join(self.tmp, "a.mp4"))
+            self.assertEqual(host.dan_menu.title, "録画しました")
+            with mock.patch.object(host, "open_folder") as show:
+                QTest.keyClick(host.dan_menu, Qt.Key_F)
+            show.assert_called_once_with(os.path.join(self.tmp, "a.mp4"))
+
+    def test_record_show(self):
+        """仮の時計を進めると、選択 → 3曲 → 成績の2ページになる。"""
+        from neotja.player import dan_record
+        host, page = self.host, self._pack()
+        show = dan_record.DanShow(host.cfg, page.current(), "", "大会")
+        plan = show.plan
+        self.assertEqual(len(plan.parts), 3)
+        self.assertLess(plan.parts[2].over, plan.result_at)
+        self.assertEqual(plan.cues[0][1], "ka")
+        self.assertEqual(sum(k == "pom" for _t, k in plan.cues), 3)
+        show.begin_offline_render()
+        seen = []
+        for t in (0, 2, plan.parts[0].music, plan.parts[1].music, plan.parts[2].music,
+                  plan.result_at + 1, plan.page2 - .01, plan.page2 + .01, plan.end):
+            show.set_render_time(t)
+            self.assertFalse(show.grab().isNull())
+            seen.append((show._at, show._turned))
+        self.assertEqual(seen, [(-1, False)] * 2 + [(0, False), (1, False)] + [(2, False)] * 3
+                         + [(2, True)] * 2)
+        self.assertTrue(show.result._veil.isHidden())           # 1枚目が残らない
+        show.end_offline_render()
+        show.dispose()
 
     def test_export_pack(self):
         host, page = self.host, self._pack()

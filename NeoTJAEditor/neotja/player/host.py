@@ -171,6 +171,7 @@ class PlayerHost(QWidget):
         self.library.sound_requested.connect(self.sounds.play)
         self.library.jump_seconds = lambda: self.sounds.seconds("jump")
         self.library.record_finished.connect(self._on_list_recorded)
+        self.library.dan_recording = lambda: self._dan_rec is not None
         self.library.file_opened.connect(self.show_opened)
         self.library.list_switched.connect(self._on_list_switched)
         self.library.preview_toggled.connect(self._on_preview_toggled)
@@ -370,7 +371,8 @@ class PlayerHost(QWidget):
     def _open_dan_menu(self, dan):
         """段位を決めた。演奏・編集などを選ぶ板を出す。"""
         from neotja.player import dan_make, dan_plate
-        items = [("play", "演奏"), ("edit", "編集"), ("export", "書き出し")]
+        rec = "録画" if self._dan_rec is None else "録画を中止"
+        items = [("play", "演奏"), ("record", rec), ("edit", "編集"), ("export", "書き出し")]
         if dan_make.is_own(dan.path):
             items.append(("delete", "削除"))
         self.dan_menu.open(dan_plate.name_of(dan), items,
@@ -381,6 +383,8 @@ class PlayerHost(QWidget):
         name = dan_plate.name_of(dan)
         if key == "play":
             self._on_dan_chosen(dan)
+        elif key == "record":
+            self._ask_dan_record(dan)
         elif key == "edit":
             self.edit_dan(dan)
         elif key == "export":
@@ -403,6 +407,61 @@ class PlayerHost(QWidget):
         self.dan_page.select(at)
         self.library.find_dans()
         self._dan_toast(self.dan_page, "%s をごみ箱へ移しました" % dan_plate.name_of(dan))
+
+    #: 段位を録画している係(dan_record.DanRecorder)。
+    _dan_rec = None
+
+    def _ask_dan_record(self, dan):
+        """画質を選んで録画を始める。録画中なら中止。"""
+        from neotja.dialogs.record_dialog import DEFAULT_QUALITY, QUALITY_PRESETS
+        if self._dan_rec is not None:
+            self._dan_rec.cancel()
+            return
+        if self.library.playlist_recording():
+            self.sounds.play("error")
+            self._dan_toast(self.dan_page, "プレイリストの録画が終わってから録画できます")
+            return
+        self.dan_menu.open("録画", [(str(i), q[0]) for i, q in enumerate(QUALITY_PRESETS)],
+                           lambda i: self._with_plate(
+                               dan, lambda: self.record_dan(dan, QUALITY_PRESETS[int(i)][1])),
+                           self.dan_page, index=DEFAULT_QUALITY)
+
+    def record_dan(self, dan, quality):
+        """段位を1本の動画にする。置き場所は ユーザーデータ/録画/<段位道場の名前>。"""
+        from neotja import recorder
+        from neotja.player import dan_plate, playlist_record
+        from neotja.player.dan_record import DanRecorder
+        if self._dan_rec is not None:
+            return
+        title, name = self._dan_set.name, dan_plate.name_of(dan)
+        out = playlist_record.unique_path(os.path.join(
+            playlist_record.playlist_out_dir(title), recorder.safe_file_stem(name, "段位") + ".mp4"))
+        rec = self._dan_rec = DanRecorder(
+            self.cfg, dan, dan_plate.find(self.cfg, dan), title, out, dans=list(self._dan_set.dans),
+            record_of=self.dan_records.get, quality=quality, parent=self)
+        rec.busy = lambda: self.body.currentWidget() is self.play_page
+        rec.progress.connect(self.dan_page.set_recording)
+        rec.finished.connect(lambda r: self._on_dan_recorded(name, r))
+        self.dan_page.set_recording(0.0)
+        rec.start()
+
+    def _on_dan_recorded(self, name, result):
+        rec, self._dan_rec = self._dan_rec, None
+        if rec is not None:
+            rec.deleteLater()
+        if self._shutting_down:
+            return
+        self.dan_page.set_recording(None)
+        path = result["combined"]
+        if path and self.body.currentWidget() is self.dan_page and not self.dan_menu.isVisible():
+            from neotja import notify
+            notify.tell_if_away(self.window(), "NeoTJAPlayer", "「%s」の録画が終わりました" % name)
+            self.sounds.play("pom")
+            self.dan_menu.open("録画しました", [("play", "再生"), ("open", "フォルダを開く")],
+                               lambda k: self.open_folder(
+                                   path if k == "play" else os.path.dirname(path)), self.dan_page)
+        else:
+            self._on_list_recorded(name, result)
 
     #: 書き出している係(dan_menu.Exporter)。
     _exporter = None
@@ -449,11 +508,19 @@ class PlayerHost(QWidget):
             pass
 
     def _on_dan_chosen(self, dan):
-        """段位を始める。札の画像が無ければ、始める前に知らせる。"""
+        """段位を始める。"""
+        self._with_plate(dan, lambda: self.start_dan(dan))
+
+    #: 札の知らせのあとにすること。
+    _plate_then = None
+
+    def _with_plate(self, dan, then):
+        """then() をする。札の画像が無ければ、その前に知らせる。"""
         from neotja.player import dan_plate
         if dan_plate.find(self.cfg, dan):
-            self.start_dan(dan)
+            then()
         else:
+            self._plate_then = then
             self.plate_warning.open_for(dan)
 
     def _on_plate_warning(self, kind):
@@ -466,7 +533,9 @@ class PlayerHost(QWidget):
                 self.plate_warning.open_for(dan, broken=True)
                 return
             self.plate_warning.close_warning()
-        self.start_dan(dan)
+        then, self._plate_then = self._plate_then, None
+        if then is not None:
+            then()
 
     # --- 段位を作る ---------------------------------------------------------
     #: 開いている段位のまとまり / 作っている段位を入れるパック("" = 保存するときに
@@ -1130,6 +1199,8 @@ class PlayerHost(QWidget):
         self._warm_timer.stop()
         self._reload_timer.stop()
         self.changes.shutdown()
+        if self._dan_rec is not None:
+            self._dan_rec.cancel()
         if self._exporter is not None:      # 走ったまま壊すと落ちる
             self._exporter.wait(60000)
         cancel_slide()

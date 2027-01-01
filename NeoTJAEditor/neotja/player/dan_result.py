@@ -337,6 +337,9 @@ class _Veil(QWidget):
 
 class DanResultPage(QWidget):
     """段位の成績。1枚目 → F・J → 2枚目 → ボタン。"""
+    #: 時計(録画では、仮の時計に差し替える)。
+    _clock = staticmethod(time.perf_counter)
+
 
     sound_requested = Signal(str)
     retry_requested = Signal()
@@ -389,12 +392,12 @@ class DanResultPage(QWidget):
 
     def start(self):
         """画面が明けた。数を1曲ずつ出す。"""
-        self._started, self._t0, self._shown = True, time.perf_counter(), 0
+        self._started, self._t0, self._shown = True, self._clock(), 0
         self._timer.start(8)
         self.update()
 
     def _now(self):
-        return time.perf_counter() - self._t0 if self._started else 0.0
+        return self._clock() - self._t0 if self._started else 0.0
 
     def _length(self):
         """いまのページの動きが終わる時刻。"""
@@ -408,7 +411,7 @@ class DanResultPage(QWidget):
     def next_page(self):
         """合計のページへ。"""
         self._veil.cover(self.grab())
-        self.page, self._t0, self._sounded = 1, time.perf_counter(), False
+        self.page, self._t0, self._sounded = 1, self._clock(), False
         for b in (self.btn_retry, self.btn_back):
             b.show()
         self.btn_retry.setFocus(Qt.OtherFocusReason)
@@ -417,7 +420,7 @@ class DanResultPage(QWidget):
 
     def finish(self):
         """残りの動きをとばす。"""
-        self._t0 = min(self._t0, time.perf_counter() - self._length())
+        self._t0 = min(self._t0, self._clock() - self._length())
         self._pom()
         self._seal_sound()
         self.update()
@@ -437,7 +440,7 @@ class DanResultPage(QWidget):
 
     def _tick(self):
         self._pom()
-        if self._veil.isVisible():
+        if not self._veil.isHidden():           # 録画では画面に出ていない
             self._veil.fade(1 - self._now() / TURN)
         if self.page and self._now() >= SEAL_AT:
             self._seal_sound()

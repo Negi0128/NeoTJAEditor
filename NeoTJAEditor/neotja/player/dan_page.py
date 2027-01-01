@@ -5,7 +5,7 @@
 import time
 
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QPainter, QPixmap
+from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import QWidget
 
 from neotja.player import dan_view, look
@@ -18,6 +18,9 @@ SHOW_SEC, SHIFT = 0.12, 46
 
 
 class DanPage(QWidget):
+    #: 時計(録画では、仮の時計に差し替える)。
+    _clock = staticmethod(time.perf_counter)
+
     back_requested = Signal()
     #: 決めた段位(dan.Dan)。
     chosen = Signal(object)
@@ -90,7 +93,7 @@ class DanPage(QWidget):
         self._seen[self._path] = index
         self.sound_requested.emit("ka")
         self._top = self._body = None
-        self._t0 = time.perf_counter()
+        self._t0 = self._clock()
         self._timer.start()
         self.update()
 
@@ -117,8 +120,15 @@ class DanPage(QWidget):
         self.sound_requested.emit("back")
         self.back_requested.emit()
 
+    #: 録画の進み具合(0〜1)。していなければ None。
+    recording = None
+
+    def set_recording(self, rate):
+        self.recording = rate
+        self.update()
+
     def _tick(self):
-        if time.perf_counter() - self._t0 >= SHOW_SEC:
+        if self._clock() - self._t0 >= SHOW_SEC:
             self._timer.stop()
         self.update()
 
@@ -197,9 +207,15 @@ class DanPage(QWidget):
         p.drawPixmap(0, 0, self._top)
         t = 1.0
         if self._timer.isActive():
-            t = min(1.0, (time.perf_counter() - self._t0) / SHOW_SEC)
+            t = min(1.0, (self._clock() - self._t0) / SHOW_SEC)
         ease = 1 - (1 - t) ** 3
         p.setOpacity(ease)
         p.drawPixmap(QRectF(self._dir * SHIFT * self._s() * (1 - ease), 0, self.width(),
                             self.height()), self._body, QRectF(self._body.rect()))
+        if self.recording is not None:
+            s = self._s()
+            p.setOpacity(1.0)
+            p.setRenderHint(QPainter.TextAntialiasing)
+            look.text_mid(p, self.width() / 2 + 830 * s, 40 * s,
+                          "● 録画 %d%%" % (self.recording * 100), 26 * s, QColor("#ff6b5a"))
         p.end()
