@@ -179,6 +179,13 @@ def _bg_frame(bg, at_sec, w, h, wait=True):
             src = _extract_video_frame(bg.path, at_sec)
     if src is None:
         return None
+    return _lay_bg(src, bg, w, h)
+
+
+def _lay_bg(src, bg, w, h):
+    """背景の絵 src を (w, h) に敷いて、暗さを掛ける。"""
+    img = QImage(w, h, QImage.Format_RGB32)
+    img.fill(Qt.black)
     # 本番と同じ「**上下を合わせて、余る左右は黒**」(利用者の指定
     # 2026-10-25)。録画の画面は 16:9 より横長なので、MV をそのまま
     # 敷き詰めると上下が大きく切れてしまう。高さをぴったり合わせて、
@@ -346,7 +353,7 @@ def _draw_wave(p, bg, song, at, w, h):
 
 
 def compose_check_frame(widget, bg, song_sec, canvas=None, song="",
-                        wait=True):
+                        wait=True, base=None):
     """背景の上に譜面画面を1コマ重ねた絵を作る。駄目なら None。
 
     song_sec は**音源の時刻**。背景の中の秒は offset + song_sec
@@ -359,6 +366,9 @@ def compose_check_frame(widget, bg, song_sec, canvas=None, song="",
 
     wait=False なら、背景の動画のコマがまだ取れていないとき PENDING を
     返す(_bg_frame)。画面は描かずに返すので、待つあいだ何も重くない。
+
+    base を渡せば、それを敷いた背景として使う(見本の再生。渡した絵の上に
+    そのまま描く)。
     """
     sw, sh = widget.width(), widget.height()
     if sw <= 0 or sh <= 0:
@@ -368,7 +378,8 @@ def compose_check_frame(widget, bg, song_sec, canvas=None, song="",
         return None
     if not bg:
         return _compose_plain_frame(widget, bg, song_sec, w, h)
-    base = _bg_frame(bg, bg.offset + float(song_sec), w, h, wait=wait)
+    if base is None:
+        base = _bg_frame(bg, bg.offset + float(song_sec), w, h, wait=wait)
     if base is None or base is PENDING:
         return base
     # 画面は背景を描かずに透明のまま。重ねるのはこちらでやる。

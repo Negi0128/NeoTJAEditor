@@ -132,15 +132,40 @@ def should_retry_video(height, remaining_clients):
     return int(height) < MIN_VIDEO_HEIGHT
 
 
-def video_format_options():
-    """背景動画の形式の指定。1080p を上限に解像度を最優先し、同じ高さなら
-    H.264 / AAC(m4a) を選ぶ(Qt のデコーダーで確実に再生できるため)。"""
+#: 背景の動画で選べる高さの上限(px)と、選ばないときの値。録画の書き出しは
+#: 1080p までなので、ふだんは 1080p で足りる。
+VIDEO_HEIGHTS = (2160, 1440, 1080, 720)
+DEFAULT_VIDEO_HEIGHT = 1080
+
+
+def video_format_options(height=DEFAULT_VIDEO_HEIGHT):
+    """背景動画の形式の指定。height を上限に解像度を最優先し、同じ高さなら
+    H.264 / AAC(m4a) を選ぶ(Qt のデコーダーで確実に再生できるため)。
+
+    1080p より上は H.264 で配られていない。同じ高さなら fps の高いほうを取り、
+    HDR は避ける(重ねると白っぽくなる)。"""
+    h = int(height)
+    if h > 1080:
+        return {
+            'format': ('bestvideo[height<=%d][dynamic_range=?SDR]+bestaudio'
+                       '/bestvideo[height<=%d]+bestaudio/best[height<=%d]/best'
+                       % (h, h, h)),
+            'format_sort': ['res:%d' % h, 'fps:60', 'vcodec:h264', 'acodec:m4a'],
+            'merge_output_format': 'mp4',
+        }
     return {
-        'format': ('bestvideo[height<=1080]+bestaudio'
-                   '/best[height<=1080]/best'),
-        'format_sort': ['res:1080', 'vcodec:h264', 'acodec:m4a'],
+        'format': ('bestvideo[height<=%d]+bestaudio'
+                   '/best[height<=%d]/best' % (h, h)),
+        'format_sort': ['res:%d' % h, 'vcodec:h264', 'acodec:m4a'],
         'merge_output_format': 'mp4',
     }
+
+
+def video_file_name(height=DEFAULT_VIDEO_HEIGHT):
+    """保存する名前。同じ名前があると yt-dlp は落とし直さないので、既定と
+    違う画質は名前を分ける。"""
+    return ('%(title)s.%(ext)s' if int(height) == DEFAULT_VIDEO_HEIGHT
+            else '%(title)s [%(height)sp].%(ext)s')
 
 
 class YtDlpDownloadWorker(QThread):
@@ -154,13 +179,16 @@ class YtDlpDownloadWorker(QThread):
     finished_ok = Signal(str, str, str, str)  # ogg_path, video_title, uploader, thumbnail_url
     failed = Signal(str)
 
-    def __init__(self, url: str, out_dir: str, parent=None, want="audio"):
+    def __init__(self, url: str, out_dir: str, parent=None, want="audio",
+                 max_height=DEFAULT_VIDEO_HEIGHT):
         super().__init__(parent)
         self.url = url
         self.out_dir = out_dir
         #: "audio" なら今までどおり OGG。"video" は録画の背景に敷く mp4
         #: (利用者の指定 2026-10-25)。音の道は何も変えていない。
         self.want = "video" if str(want) == "video" else "audio"
+        #: 背景の動画の高さの上限(VIDEO_HEIGHTS)。
+        self.max_height = int(max_height)
         self._cancelled = False
         #: 背景の動画を落としたときの映像の高さ(px)。分からなければ None。
         self.video_height = None
@@ -334,9 +362,9 @@ class YtDlpDownloadWorker(QThread):
 
     def video_options(self, player_client, hook=None, ffmpeg_path=None):
         """背景の動画を落とすときの yt-dlp の設定。"""
-        ydl_opts = dict(video_format_options())
+        ydl_opts = dict(video_format_options(self.max_height))
         ydl_opts.update({
-            'outtmpl': os.path.join(self.out_dir, '%(title)s.%(ext)s'),
+            'outtmpl': os.path.join(self.out_dir, video_file_name(self.max_height)),
             'ffmpeg_location': ffmpeg_path,
             'progress_hooks': [hook] if hook is not None else [],
             'noplaylist': True,
@@ -356,7 +384,8 @@ class YtDlpDownloadWorker(QThread):
         from neotja.child_env import child_env
         args = ytdlp_exe.build_args(ytdlp, self.url, self.out_dir, ffmpeg_path,
                                     want=self.want, player_client=player_client,
-                                    deno=ytdlp_exe.find_deno())
+                                    deno=ytdlp_exe.find_deno(),
+                                    max_height=self.max_height)
 
         def on_progress(pct):
             self.progress_pct.emit(pct)

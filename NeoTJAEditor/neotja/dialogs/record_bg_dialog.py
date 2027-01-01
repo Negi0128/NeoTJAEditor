@@ -323,6 +323,9 @@ class RecordBackgroundDialog(QDialog):
         self.sl_at.setValue(min(int(self._duration * 100), 200))
         self.sl_at.valueChanged.connect(self._schedule)
         self.lb_at = QLabel()
+        self.btn_play = QPushButton("再生")
+        self.btn_play.clicked.connect(self._toggle_play)
+        at_row.addWidget(self.btn_play)
         at_row.addWidget(QLabel("見る位置"))
         at_row.addWidget(self.sl_at, 1)
         at_row.addWidget(self.lb_at)
@@ -594,6 +597,8 @@ class RecordBackgroundDialog(QDialog):
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._render)
+        #: 見本の再生(BgPlayer)。止まっていれば None。
+        self._play = None
         # 背景の動画のコマが別のスレッドで取れたら描き直す(見本は ffmpeg を
         # 待たない — record_bg_check._FrameLoader)。窓が消えれば Qt が
         # このつなぎを外す。
@@ -616,6 +621,7 @@ class RecordBackgroundDialog(QDialog):
         閉じたらすぐ時計と見張りを止め、YouTube の係からも手を離す。"""
         try:
             self._closed = True
+            self._stop_play()
             self._timer.stop()
             self.view.removeEventFilter(self)
             try:
@@ -744,6 +750,7 @@ class RecordBackgroundDialog(QDialog):
                               or self._screen() is not None)
         # 見本が出せるときだけ押せる(出ないときに押しても書くものが無い)。
         self.btn_png.setEnabled(self.sl_at.isEnabled())
+        self.btn_play.setEnabled(self.sl_at.isEnabled())
         self.sp_in.setEnabled(on and self.chk_in.isChecked())
         self.sp_out.setEnabled(on and self.chk_out.isChecked())
         # 「音から推定」は動画(＝音が入りうるもの)で、曲の音源があるときだけ。
@@ -805,13 +812,10 @@ class RecordBackgroundDialog(QDialog):
 
         落とし屋は新規作成と同じ YtDlpDownloadWorker。あちらは音だけを
         取るので、こちらは want="video" で頼む。"""
-        from PySide6.QtWidgets import (QInputDialog, QMessageBox,
-                                       QProgressDialog)
+        from PySide6.QtWidgets import QMessageBox, QProgressDialog
         from neotja.ytdlp_worker import YtDlpDownloadWorker
-        url, okd = QInputDialog.getText(self, "YouTube から",
-                                        "動画の URL を貼ってください")
-        url = (url or "").strip()
-        if not okd or not url:
+        url, height = self._ask_youtube()
+        if not url or self._closed:
             return
         out_dir = self.youtube_dir()
         try:
@@ -826,7 +830,8 @@ class RecordBackgroundDialog(QDialog):
         # 親は付けない(_keep_worker が窓より長く持つ)。窓を親にすると、
         # 落としている最中に窓を閉じて消したとき、走っている係ごと消されて
         # 落ちる。
-        worker = YtDlpDownloadWorker(url, out_dir, parent=None, want="video")
+        worker = YtDlpDownloadWorker(url, out_dir, parent=None, want="video",
+                                     max_height=height)
         _keep_worker(worker)
         self._release_yt()                     # 前の係がいれば手を離す
         self._yt = worker
@@ -844,7 +849,7 @@ class RecordBackgroundDialog(QDialog):
             if self._closed:
                 return
             self.ed_path.setText(path)
-            self.show_youtube_height(getattr(worker, "video_height", None))
+            self.show_youtube_height(getattr(worker, "video_height", None), height)
             self.setWindowTitle("録画の背景 — %s" % (title or ""))
 
         @_guarded
@@ -867,10 +872,51 @@ class RecordBackgroundDialog(QDialog):
         prog.canceled.connect(worker.cancel)
         worker.start()
 
-    def show_youtube_height(self, height):
-        """落とした動画が低い解像度(720p 未満)なら、その値だけ出す。"""
+    #: 前に選んだ画質(アプリを閉じるまで)。
+    _yt_height = 1080
+
+    def _ask_youtube(self):
+        """URL と画質を聞く。やめたら ("", 0)。"""
+        from neotja.ytdlp_worker import VIDEO_HEIGHTS
+        dlg = QDialog(self)
+        dlg.setObjectName("RecordBackgroundDialog")   # この窓と同じ見た目に
+        dlg.setWindowTitle("YouTube から")
+        dlg.setMinimumWidth(460)
+        form = QFormLayout(dlg)
+        form.setContentsMargins(20, 18, 20, 16)
+        form.setHorizontalSpacing(14)
+        form.setVerticalSpacing(12)
+        url = QLineEdit()
+        url.setClearButtonEnabled(True)
+        quality = QComboBox()
+        for h in VIDEO_HEIGHTS:
+            quality.addItem("4K" if h == 2160 else "%dp" % h, h)
+        quality.setCurrentIndex(max(0, quality.findData(type(self)._yt_height)))
+        form.addRow("URL", url)
+        form.addRow("画質", _tight(quality))
+        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        ok = box.button(QDialogButtonBox.Ok)
+        ok.setText("ダウンロード")
+        box.button(QDialogButtonBox.Cancel).setText("キャンセル")
+        ok.setDefault(True)
+        ok.setEnabled(False)
+        url.textChanged.connect(lambda t: ok.setEnabled(bool(t.strip())))
+        box.accepted.connect(dlg.accept)
+        box.rejected.connect(dlg.reject)
+        form.addRow(box)
+        got = dlg.exec() == QDialog.Accepted
+        text, height = url.text().strip(), int(quality.currentData())
+        dlg.deleteLater()
+        if not got:
+            return "", 0
+        type(self)._yt_height = height
+        return text, height
+
+    def show_youtube_height(self, height, want=0):
+        """落とした動画が低い解像度(720p 未満)か、選んだ画質に届かなければ、
+        その値だけ出す。"""
         from neotja.ytdlp_worker import MIN_VIDEO_HEIGHT
-        if height and int(height) < MIN_VIDEO_HEIGHT:
+        if height and int(height) < max(MIN_VIDEO_HEIGHT, int(want or 0)):
             self.lb_yt_res.setText("%dp" % int(height))
             self.lb_yt_res.show()
         else:
@@ -914,7 +960,56 @@ class RecordBackgroundDialog(QDialog):
         self._sync_enabled()
         at = self.sl_at.value() / 100.0
         self.lb_at.setText("%6.2f 秒" % at)
+        if self._play is not None:
+            # 再生したまま、いまの設定・位置へ合わせる。
+            self._play.change(self._shown_background(), at)
+            return
         self._timer.start(PREVIEW_MS)
+
+    # ---- 見本の再生(利用者の指定 2026-12-30) ----------------------------
+    @_guarded
+    def _toggle_play(self):
+        if self._play is not None:
+            self._stop_play()
+            self._schedule()
+            return
+        from neotja.dialogs.record_bg_play import BgPlayer
+        at = self.sl_at.value() / 100.0
+        if at >= self._duration - 0.05:
+            at = 0.0
+        self._timer.stop()
+        self._play = BgPlayer(self._shown_background(), at, self._screen(),
+                              self._canvas_wh, parent=self)
+        self._play.shown.connect(self._play_frame)
+        self.btn_play.setText("停止")
+        self._play.start()
+
+    def _stop_play(self):
+        play, self._play = self._play, None
+        if play is not None:
+            play.stop()
+            play.deleteLater()
+            self.btn_play.setText("再生")
+
+    @_guarded
+    def _play_frame(self, img, at):
+        if self._closed or self._play is None:
+            return
+        self.sl_at.blockSignals(True)
+        self.sl_at.setValue(int(at * 100))
+        self.sl_at.blockSignals(False)
+        self.lb_at.setText("%6.2f 秒" % at)
+        self._show_image(img, Qt.FastTransformation)
+        if at >= self._duration:
+            self._stop_play()
+
+    def _shown_background(self):
+        """見本に出す背景(「表示しない」のジャケットは外す)。"""
+        bg = self.background()
+        if self.jacket_hidden():
+            bg.art = ""
+            bg.art_track = None
+        return bg
 
     def _screen(self):
         """重ねる画面(無ければ作る)。まとめ録画から開いたときは None。"""
@@ -930,11 +1025,7 @@ class RecordBackgroundDialog(QDialog):
 
         wait=False(見本)は背景の動画のコマを待たない。まだ取れていなければ
         (PENDING, "") を返す。"""
-        bg = self.background()
-        if self.jacket_hidden():
-            # 見本も「表示しない」に合わせる(返す値の道はそのまま)。
-            bg.art = ""
-            bg.art_track = None
+        bg = self._shown_background()
         # 背景が空なら「いつもの見た目(+あればジャケット)」の経路。
         # ジャケットが無くても、画面があればサムネは描ける(_sync_enabled)。
         plain = not bg and (recorder.wants_art_only(bg)
@@ -967,7 +1058,7 @@ class RecordBackgroundDialog(QDialog):
     @_guarded
     def _render(self):
         # 閉じた窓・隠れた窓では描かない(done の説明)。
-        if self._closed or not self.isVisible():
+        if self._closed or not self.isVisible() or self._play is not None:
             return
         img, msg = self._frame(wait=False)
         if img is PENDING:
@@ -977,6 +1068,9 @@ class RecordBackgroundDialog(QDialog):
         if img is None:
             self.view.setText(msg)
             return
+        self._show_image(img)
+
+    def _show_image(self, img, how=Qt.SmoothTransformation):
         # **入る大きさに収める。** 幅だけで縮めていたので、窓が低いと
         # 下が切れて「レーンの所だけ」に見えていた(利用者の報告
         # 2026-10-26「全部プレビューしてほしい」)。
@@ -984,7 +1078,7 @@ class RecordBackgroundDialog(QDialog):
         bw = max(160, min(self.MAX_VIEW_W, box.width()))
         bh = max(120, box.height())
         pm = QPixmap.fromImage(img).scaled(bw, bh, Qt.KeepAspectRatio,
-                                           Qt.SmoothTransformation)
+                                           how)
         self.view.setPixmap(pm)
 
     # ------------------------------------------------------------------
@@ -1017,6 +1111,7 @@ class RecordBackgroundDialog(QDialog):
         """見ているコマを出来上がりの大きさで焼いて PNG に保存する。
 
         欄も見本も触らない(焼くだけ)。保存の窓でやめたら何もしない。"""
+        self._stop_play()
         img, msg = self._frame()
         if img is None:
             self.lbl_def.setText(msg)

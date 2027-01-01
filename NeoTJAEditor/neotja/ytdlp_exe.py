@@ -66,13 +66,15 @@ def find_deno():
 
 
 def build_args(ytdlp, url, out_dir, ffmpeg_path, want="audio",
-               player_client=None, deno=None):
+               player_client=None, deno=None, max_height=1080):
     """yt-dlp.exe に渡す引数の並び。"""
+    from neotja.ytdlp_worker import video_file_name, video_format_options
     args = [
         ytdlp, "--ignore-config", "--no-update", "--no-playlist",
         "--newline", "--windows-filenames", "--socket-timeout", "30",
         "--encoding", "utf-8",
-        "-o", os.path.join(out_dir, "%(title)s.%(ext)s"),
+        "-o", os.path.join(out_dir, video_file_name(max_height)
+                           if want == "video" else "%(title)s.%(ext)s"),
         # --print は静かに(-q)なるので、進み具合だけは出させる。
         "--progress", "--no-simulate",
         "--progress-template",
@@ -91,9 +93,9 @@ def build_args(ytdlp, url, out_dir, ffmpeg_path, want="audio",
         args += ["--extractor-args", "youtube:player_client=%s" % player_client]
     if want == "video":
         # 中の yt_dlp で落としていたときと同じ選び方(video_format_options)。
-        args += ["-f", "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
-                 "-S", "res:1080,vcodec:h264,acodec:m4a",
-                 "--merge-output-format", "mp4"]
+        o = video_format_options(max_height)
+        args += ["-f", o["format"], "-S", ",".join(o["format_sort"]),
+                 "--merge-output-format", o["merge_output_format"]]
     else:
         args += ["-f", "bestaudio/best", "-x", "--audio-format", "vorbis",
                  "--audio-quality", "5"]
