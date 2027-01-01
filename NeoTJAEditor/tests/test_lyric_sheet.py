@@ -158,7 +158,7 @@ class WindowTest(unittest.TestCase):
                     warn.assert_not_called()
                 return dlg.result()
             with mock.patch.object(mod.LyricSheetDialog, "exec", act):
-                self.assertTrue(win.open_lyric_sheet())
+                win.btn_lyrics.click()              # 上の段のボタンから
             after = before.replace("あ", "か")
             self.assertEqual(win.editor.toPlainText(), after)
             self.assertTrue(win.isWindowModified())

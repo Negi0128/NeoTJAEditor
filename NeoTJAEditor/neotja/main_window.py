@@ -695,6 +695,9 @@ class MainWindow(QMainWindow):
         # — どちらも「いま見ているコースを別窓で眺める」道具なので。
         self._toolbar_button(self.toolbar_top, "密度グラフ",
                              self.open_density_graph)
+        # キーだけでは見つけられなかった(利用者の指摘 2027-01-02)。
+        self.btn_lyrics = self._toolbar_button(
+            self.toolbar_top, "歌詞の一覧", self.open_lyric_sheet)
         # 合作中だけ右端に出す。押すとルームの窓を出す/しまう。
         # 手前のすき間には、まだ見ていないいちばん新しいチャットを1行出す
         # (利用者の指定 2026-12-24)。
