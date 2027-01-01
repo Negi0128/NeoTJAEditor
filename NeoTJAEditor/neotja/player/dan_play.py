@@ -451,6 +451,10 @@ class DanSession(QObject):
         self._timer.start()
         return not self.playing
 
+    def stop(self):
+        """進めるのをやめる(画面はそのまま)。"""
+        self._timer.stop()
+
     def end(self):
         """画面をふつうの演奏へ戻す。"""
         self._timer.stop()

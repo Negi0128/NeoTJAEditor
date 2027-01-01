@@ -21,8 +21,6 @@ class DanPage(QWidget):
     #: 決めた段位(dan.Dan)。
     chosen = Signal(object)
     sound_requested = Signal(str)
-    #: 選んでいる段位が替わった。
-    moved = Signal()
 
     #: 段位 → {"seal": (合格, 輪), "best": {条件: 値}}。PlayerHost が入れる。
     record_of = staticmethod(lambda _dan: None)
@@ -54,10 +52,6 @@ class DanPage(QWidget):
         self._timer.stop()
         self.refresh()
 
-    def caption_fits(self):
-        """題が札の右に収まるか(札が多いと入らない)。"""
-        return bool(dan_view.caption_px(self.current().caption, dan_view.tabs_right(len(self.dans))))
-
     def refresh(self):
         """合格の印・自己ベスト・名札を読み直す。"""
         from neotja.player.results import nameplate_pixmap
@@ -77,7 +71,6 @@ class DanPage(QWidget):
         self._dir = way or (1 if index > self.index else -1)
         self.index = index
         self._seen[self._path] = index
-        self.moved.emit()
         self.sound_requested.emit("ka")
         self._top = self._body = None
         self._t0 = time.perf_counter()
@@ -169,9 +162,6 @@ class DanPage(QWidget):
                 self._rects = dan_view.paint_tabs(
                     p, [d.title if d else None for d in self.dans], self.index, seals, art)
                 dan_view.paint_nameplate(p, self._nameplate)
-                if self.current():
-                    dan_view.paint_caption(p, self.current().caption,
-                                           dan_view.tabs_right(len(self.dans)))
             self._top = self._layer(top, look.BASE)
         dan = self.current()
         if self._body is None:

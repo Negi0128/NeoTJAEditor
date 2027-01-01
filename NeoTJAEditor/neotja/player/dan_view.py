@@ -116,6 +116,10 @@ def paint_tabs(p, names, index, seals, art):
     return rects
 
 
+#: 段位の題のブロックの右の端と、真ん中の高さ(1曲目の右上に重なる)。
+CAPTION = 1862, 345
+
+
 def _songs(p, dan, x, y, w):
     for i, s in enumerate(dan.songs[:3]):
         cy = y + 41 + i * 90
@@ -130,7 +134,10 @@ def _songs(p, dan, x, y, w):
             p.drawEllipse(QPointF(mx, my), 23, 23)
         if s.level is not None:
             _kantei(p, mx, cy + 26, "★%d" % s.level, 24, 4.5, align=.5)
-        look.draw_song(p, x + 236, cy, w - 270, 76, "？？？" if s.hidden else s.title, "",
+        wide = w - 270
+        if dan.caption and not i:       # 題のブロックの手前まで
+            wide = caption_box(dan.caption, *CAPTION)[0].x() - 20 - (x + 236)
+        look.draw_song(p, x + 236, cy, wide, 76, "？？？" if s.hidden else s.title, "",
                        45, 22, 1., 1.5)
 
 
@@ -244,22 +251,21 @@ def _conditions(p, dan, best, x, y, w, h):
                   "未満" if e.less else "以上", value(e.kind, i), i if e.per_song else None)
 
 
-def caption_px(text, left):
-    """帯の線の下、右端に出す題の字の大きさ。left より右に収まらなければ 0。"""
-    wide = QFontMetricsF(look.song_font(32)).horizontalAdvance(text)
-    px = 32 * min(1.0, (1880 - left) / max(1.0, wide))
-    return px if px >= 22 else 0
+def caption_box(text, right, y):
+    """段位の題のブロック。(矩形, 字の大きさ)。y は真ん中。"""
+    px = 28.0
+    wide = QFontMetricsF(look.song_font(px)).horizontalAdvance(text)
+    k = min(1.0, 700 / max(1.0, wide))          # 省略はせず、縮める
+    return QRectF(right - wide * k - 52, y - 21, wide * k + 52, 42), px * k
 
 
-def paint_caption(p, text, left=480):
-    px = caption_px(text, left) if text else 0
-    if px:
-        _kantei(p, 1880, 122, text, px, 0, "#e6e6e7", 1)
-
-
-def tabs_right(count):
-    """札の列の右の端(題はこれより右に置く)。"""
-    return 960 + PITCH * min(count, SHOWN) / 2 + 20
+def paint_caption(p, text, right, y):
+    """右上に重ねる、段位の題。白いブロックに黒い縁。"""
+    if text:
+        r, px = caption_box(text, right, y)
+        _round(p, r.adjusted(-5, -5, 5, 5), QColor("#0c0c0d"), 26)
+        _round(p, r, look.SELECT, 21)
+        _kantei(p, r.center().x(), y, text, px, 0, "#121213", .5)
 
 
 def paint_nameplate(p, pm):
@@ -279,4 +285,5 @@ def paint_body(p, dan, seal, best, art):
     paint_plate(p, QRectF(107.5, 322, 225, 513), dan.title)
     paint_seal(p, 220, 722, 252, seal, art.get("seals"))
     _songs(p, dan, r.x() + 20, r.y() + 20, r.width() - 40)
+    paint_caption(p, dan.caption, *CAPTION)
     _conditions(p, dan, best, r.x() + 20, r.y() + 300, r.width() - 40, r.height() - 318)

@@ -79,8 +79,24 @@ def song_cards(dan):
             for i in range(len(dan.songs))]
 
 
+def paint_numbers(p, dan, songs):
+    """1枚目の、曲ごとの数だけ。"""
+    for got, c in zip(songs, song_cards(dan)):
+        for key, b in _cells(c):
+            k = c.height() / 285
+            _kantei(p, b.right() - 20, b.center().y(), "{:,}".format(got[key]), 46 * k, 9 * k,
+                    align=1)
+
+
+def _cells(c):
+    k, x0 = c.height() / 285, c.x() + 142
+    w = (c.right() - 24 - x0 - 3 * 14) / 4
+    return [(key, QRectF(x0 + j * (w + 14), c.y() + 178 * k, w, 68 * k))
+            for j, key in enumerate(("good", "ok", "bad", "rolls"))]
+
+
 def paint_songs(p, dan, songs):
-    """1枚目の中身。songs は曲ごとの数(叩いていない曲は短いまま)。"""
+    """1枚目の中身(数は paint_numbers)。songs は叩いていない曲のぶん短いまま。"""
     for i, (s, c) in enumerate(zip(dan.songs, song_cards(dan))):
         k = c.height() / 285
         _round(p, c, CARD, 18)
@@ -99,14 +115,11 @@ def paint_songs(p, dan, songs):
         got = songs[i] if i < len(songs) else None
         look.draw_song(p, c.x() + 262, cy, c.width() - 300, 104 * k,
                        "？？？" if got is None else s.title, "", 58 * k, 22, 1., 1.5)
-        x0 = c.x() + 142
-        w = (c.right() - 24 - x0 - 3 * 14) / 4
-        for j, key in enumerate(("good", "ok", "bad", "rolls")):
-            b = QRectF(x0 + j * (w + 14), c.y() + 178 * k, w, 68 * k)
+        for j, (_key, b) in enumerate(_cells(c)):
             _round(p, b, CELL, 12)
             _label(p, j, b.x() + 18, b.center().y(), 1.7 * k)
-            _kantei(p, b.right() - 20, b.center().y(), "－" if got is None else "{:,}".format(got[key]),
-                    46 * k, 9 * k, align=1)
+            if got is None:
+                _kantei(p, b.right() - 20, b.center().y(), "－", 46 * k, 9 * k, align=1)
 
 
 def _bar(p, board, r, row, now, move, grow):
@@ -237,6 +250,7 @@ def paint_total(p, dan, board, result, soul=(None, None), now=0.0, move=False, g
     grow は棒の伸び(0〜1)。"""
     if not move:
         _round(p, TOTAL, look.PLANE, 18)
+        paint_caption(p, dan.caption, *CAPTION)
     p.save()
     p.translate(TOTAL.topLeft())
     p.scale(TOTAL.height() / AC.height(), TOTAL.height() / AC.height())
@@ -280,8 +294,12 @@ def paint_total(p, dan, board, result, soul=(None, None), now=0.0, move=False, g
     p.restore()
 
 
-#: 1枚目: 曲ごとの板が出る時刻(音の3つの山に合わせる)と、出てくる長さ。
-CARD_AT, CARD_IN = (0.0, 0.4, 1.0), 0.18
+#: 段位の題のブロックの右の端と、真ん中の高さ(パネルの右上に重なる)。
+CAPTION = 1868, 151
+#: 1枚目: 最初の曲の数が出る時刻・次の曲までの間・出てくる長さ。
+FIRST, EVERY, POP = 0.6, 2.0, 0.12
+#: 出そろってから、この間の入力は受けない(続けて叩いた面で先へ進まないように)。
+REST = 0.35
 #: 2枚目: 出てくる長さ・棒が伸び始める時刻と長さ・印の音・音から印が押されるまで。
 TURN, GROW_AT, GROW, SEAL_AT, LAND = 0.15, 0.25, 0.8, 1.45, 0.2
 STAMP = 0.14
@@ -304,6 +322,8 @@ class DanResultPage(QWidget):
         #: 0 = 曲ごと、1 = 合計。
         self.page = 0
         self._t0, self._started, self._sounded = 0.0, False, False
+        #: 1枚目で、数を出し終えた曲の数。
+        self._shown = 0
         self._layers = {}
         self.btn_retry, self.btn_back = FlatButton("もう一度"), FlatButton("段位選択へ")
         for b in (self.btn_retry, self.btn_back):
@@ -336,9 +356,8 @@ class DanResultPage(QWidget):
         self.update()
 
     def start(self):
-        """画面が明けた。1曲ずつ出す。"""
-        self._started, self._t0 = True, time.perf_counter()
-        self.sound_requested.emit("dan_result")
+        """画面が明けた。数を1曲ずつ出す。"""
+        self._started, self._t0, self._shown = True, time.perf_counter(), 0
         self._timer.start(8)
         self.update()
 
@@ -349,7 +368,7 @@ class DanResultPage(QWidget):
         """いまのページの動きが終わる時刻。"""
         if self.page:
             return SEAL_AT + LAND + STAMP
-        return CARD_AT[min(len(self.dan.songs), len(CARD_AT)) - 1] + CARD_IN
+        return FIRST + EVERY * (len(self.result["songs"]) - 1) + POP
 
     def moving(self):
         return self._now() < self._length()
@@ -366,8 +385,17 @@ class DanResultPage(QWidget):
     def finish(self):
         """残りの動きをとばす。"""
         self._t0 = min(self._t0, time.perf_counter() - self._length())
+        self._pom()
         self._seal_sound()
         self.update()
+
+    def _pom(self):
+        """1枚目: 新しく数が出た曲の音。"""
+        n = 0 if self.page else sum(self._now() >= FIRST + EVERY * i
+                                    for i in range(len(self.result["songs"])))
+        if n > self._shown:
+            self._shown = n
+            self.sound_requested.emit("pom")
 
     def _seal_sound(self):
         if self.page and not self._sounded:
@@ -375,6 +403,7 @@ class DanResultPage(QWidget):
             self.sound_requested.emit(("dan_fail", "dan_red", "dan_gold")[self.result["seal"][0]])
 
     def _tick(self):
+        self._pom()
         if self.page and self._now() >= SEAL_AT:
             self._seal_sound()
         if not self.moving():
@@ -427,6 +456,8 @@ class DanResultPage(QWidget):
         """F・J。動いているあいだは残りを出すだけ。"""
         if self.moving():
             self.finish()
+        elif self._now() < self._length() + REST:
+            return
         elif not self.page:
             self.sound_requested.emit("don")
             self.next_page()
@@ -469,20 +500,18 @@ class DanResultPage(QWidget):
             self._layers[key] = pm
         return pm
 
-    def _paint_songs(self, p, t):
+    def _paint_numbers(self, p, t):
         s, ox, oy = self._place()
-        cards = self._layer("songs", lambda q: paint_songs(q, self.dan, self.result["songs"]))
-        dpr = cards.devicePixelRatio()
-        for i, c in enumerate(song_cards(self.dan)):
-            u = (t - CARD_AT[min(i, len(CARD_AT) - 1)]) / CARD_IN if self._started else 0.0
+        pm = self._layer("numbers", lambda q: paint_numbers(q, self.dan, self.result["songs"]))
+        for i, c in enumerate(song_cards(self.dan)[:len(self.result["songs"])]):
+            u = (t - FIRST - EVERY * i) / POP if self._started else 0.0
             if u <= 0:
                 continue
-            ease = 1 - (1 - min(1.0, u)) ** 3
-            r = QRectF(ox + c.x() * s, oy + c.y() * s, c.width() * s, c.height() * s)
-            p.setOpacity(ease)
-            p.drawPixmap(r.translated(46 * s * (1 - ease), 0), cards,
-                         QRectF(r.x() * dpr, r.y() * dpr, r.width() * dpr, r.height() * dpr))
+            p.setOpacity(min(1.0, u))
+            p.setClipRect(QRectF(ox + c.x() * s, oy + c.y() * s, c.width() * s, c.height() * s))
+            p.drawPixmap(0, 0, pm)
         p.setOpacity(1.0)
+        p.setClipping(False)
 
     def paintEvent(self, _ev):
         p = QPainter(self)
@@ -495,12 +524,13 @@ class DanResultPage(QWidget):
 
         def base(q):
             paint_left(q, self.dan, self._plate, self._nameplate)
-            paint_caption(q, self.dan.caption)
             if not self.page:
                 _round(q, SONGS, look.PLANE, 18)
+                paint_songs(q, self.dan, self.result["songs"])
+                paint_caption(q, self.dan.caption, *CAPTION)
         p.drawPixmap(0, 0, self._layer(("base", self.page), base, look.BASE))
         if not self.page:
-            self._paint_songs(p, t)
+            self._paint_numbers(p, t)
             return
         p.setOpacity(min(1.0, t / TURN))
         p.drawPixmap(0, 0, self._layer("total", lambda q: paint_total(

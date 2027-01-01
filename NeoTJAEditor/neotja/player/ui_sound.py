@@ -26,8 +26,7 @@ FILES = {
     "error": "Error.ogg",                       # できない操作
     "pom": "Result_Pom.ogg",                    # 結果: 数字が出る
     "dan_door": "Dan/Section.ogg",              # 段位: ふすまが閉まって開く
-    "dan_result": "Dan/ResultIn.ogg",           # 段位の成績: 1曲ずつ出る(3つ続けて鳴る)
-    "dan_red": "Dan/Result_Red.ogg",
+    "dan_red": "Dan/Result_Red.ogg",            # 段位の成績: 合格・金合格・不合格の印
     "dan_gold": "Dan/Result_Golden.ogg",
     "dan_fail": "Dan/Result_Failed.ogg",
     "crown_silver": "CrownIn_Clear.ogg",

@@ -207,6 +207,7 @@ class DanPlayTests(unittest.TestCase):
         ses._tick()
         host.body._finish_now()
         page = host.dan_result
+        self.assertIsNone(host._core.dock.game_screen._dan)
         self.assertIs(host.body.currentWidget(), page)
         self.assertEqual([len(page.result["songs"]), page.result["seal"]], [2, (0, 0)])
         self.assertEqual([r and r.value for r in page.result["rows"][1]], [26, 0])

@@ -79,15 +79,24 @@ class DanResultTests(unittest.TestCase):
         QTest.keyClick(page, Qt.Key_F)              # 画面が明ける前は効かない
         self.assertEqual((page.page, heard), (0, []))
         page.start()
+        self._later(page, 1)
+        self._later(page, 2.7)
+        self.assertEqual(heard, ["pom", "pom"])     # 2秒ごと
+        self._later(page, 60)
+        self.assertEqual(page.page, 0)              # 放っておいても進まない
+        page.start()
         QTest.keyClick(page, Qt.Key_F)              # 出ている途中は、残りを出すだけ
+        QTest.keyClick(page, Qt.Key_J)              # 続けて叩いた面では進まない
         self.assertEqual((page.page, page.moving()), (0, False))
+        heard.clear()
+        self._later(page, 60)
         QTest.keyClick(page, Qt.Key_J)
         self.assertEqual((page.page, page.btn_back.isHidden()), (1, False))
         self._later(page, .5)
         self.assertNotIn("dan_red", heard)
         self._later(page, dan_result.SEAL_AT + .05)
         self._later(page, 5)
-        self.assertEqual(heard, ["dan_result", "don", "dan_red"])
+        self.assertEqual(heard, ["don", "dan_red"])
         QTest.keyClick(page.btn_retry, Qt.Key_K)
         self.assertTrue(page._timer.isActive())
         page.btn_back.setFocus()
