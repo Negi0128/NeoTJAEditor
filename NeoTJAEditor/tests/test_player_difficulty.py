@@ -110,7 +110,7 @@ class DifficultyPageTests(unittest.TestCase):
             sw = page.btn_swap.geometry()
             self.assertGreaterEqual(min(sw.width(), sw.height()), 48)
             self.assertGreater(sw.right(), geo.right() - 8)
-            self.assertLess(sw.top(), geo.top() + 8)
+            self.assertLess(sw.center().y(), geo.top() + 40)
             page.btn_swap.click()
             self.assertEqual(page.current_course(), 'Oni')
             self.assertEqual(card.level_text(), '★9')
@@ -138,13 +138,14 @@ class DifficultyPageTests(unittest.TestCase):
             page, cfg, saves = self._page({'player_show_bg': False})
             page.set_song(path)
             page.show()
+            oni_w = page.cards['Oni'].width()
             page.open_settings()
             QTest.qWait(250)
             self.assertTrue(page.settings_open())
             self.assertFalse(page.settings.switches['player_show_bg'].isChecked())
             self.assertTrue(page.settings.switches['player_show_jacket'].isChecked())
             # 後ろの並びは縮めない。
-            self.assertEqual(page.cards['Oni'].width(), int(236))
+            self.assertEqual(page.cards['Oni'].width(), oni_w)
             page.settings.switches['player_show_jacket'].click()
             page.settings.switches['player_show_lyric'].click()
             self.assertIs(cfg['player_show_jacket'], False)
@@ -174,14 +175,10 @@ class DifficultyPageTests(unittest.TestCase):
             self.assertEqual(page.jacket_rect(), jr)
             cfg['player_show_bg'] = False
             img2 = page.grab().toImage()
-            c1 = img.pixelColor(800, 420)
-            c2 = img2.pixelColor(800, 420)
+            c1 = img.pixelColor(1500, 20)
+            c2 = img2.pixelColor(1500, 20)
             self.assertNotEqual(c1.name(), c2.name())
             self.assertLess(abs(c2.red() - 28) + abs(c2.green() - 28) + abs(c2.blue() - 29), 20)
-            # 背景が無いときは 曲名〜帯 を寄せる(真ん中を空けない)。
-            page._layout()
-            self.assertGreater(page.jacket_rect().top(), jr.top())
-            self.assertLess(page.panel_bottom(), page.height())
             cfg['player_show_bg'] = True
             # 題の位置はジャケットの有無で変わらない。
             sl.set_chart_art(cfg, path, jacket=_png(Path(d) / 'j.png', '#ff0000'))
@@ -213,10 +210,9 @@ class DifficultyKeysTests(unittest.TestCase):
             page.setFocus()
             QTest.keyClick(page, Qt.Key_Return)
             self.assertEqual(got, ['Oni'])
-            # 設定を開いているあいだは録画を隠し、Enter でも始めない。
+            # 設定を開いているあいだは Enter でも始めない。
             page.open_settings()
             self.assertFalse(hasattr(page, 'btn_play'))
-            self.assertFalse(page.btn_record.isVisible())
             QTest.keyClick(page, Qt.Key_Return)
             self.assertEqual(got, ['Oni'])
             # 設定の中: ↑↓ で行を移り、←→ でスイッチを切る/入れる(表裏は変えない)。
@@ -289,7 +285,7 @@ class HostFlowTests(unittest.TestCase):
             host.library._last_select = 0.0
             host.library.saved_list.rows()[0].chosen.emit(path)
             self.assertIs(host.body.currentWidget(), host.difficulty)
-            self.assertFalse(host.top_bar.isVisible())
+            self.assertFalse(host.library.search_box.isVisible())
             self.assertEqual(host.difficulty.current_course(), 'Oni')
             host.difficulty.btn_back.click()
             self.assertIs(host.body.currentWidget(), host.library)

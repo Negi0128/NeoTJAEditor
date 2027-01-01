@@ -230,6 +230,7 @@ class PlayerHost(QWidget):
         self._leaving = False
         self.sync_exclusive()
         self.sounds.preload()
+        self.library.prepare()
         # 音声のコールバックが GUI の描画に待たされないように(core の説明)。
         from neotja.player.core import audio_friendly_gil
         audio_friendly_gil(True)
@@ -462,15 +463,14 @@ class PlayerHost(QWidget):
     def _set_page(self, page, fade=None, done=None, ms=None):
         """画面を替える。fade は None(すぐ)/ "cross"(進むと右から、戻ると
         左から滑ってくる)/ "black"。"""
-        full = page in (self.difficulty, self.intro, self.play_page, self.results,
+        full = page in (self.intro, self.play_page, self.results,
                         self.opened, getattr(self, "playlist_overview", None))
 
         def bars():
             self.top_bar.setVisible(not full)
             self.top_rule.setVisible(not full)
-            if page is self.home:
-                self.library.search_box.hide()
-            else:
+            self.library.show_search(page is self.library)
+            if page is self.library:
                 self.library.stage.touch()
             self.layout().activate()
         if fade == "cross":

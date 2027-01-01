@@ -19,7 +19,9 @@ FOT-大江戸勘亭流 Std E(System の Kanteiryu.otf)。★・ボタンは細�
 いまは音を出さない(DEMOSTART の試聴は次の段)。プレイ/録画は合図を出すだけ。
 """
 
+import math
 import os
+import time
 
 from PySide6.QtCore import (QEasingCurve, QEvent, QPoint, QPointF, QPropertyAnimation,
                             QRect, QRectF, QSize, Qt, QTimer, Signal)
@@ -68,6 +70,8 @@ HAIRLINE = QColor(255, 255, 255, 26)
 
 #: 設計の基準の大きさ。窓がこれより小さければ全体を縮める。
 BASE_W, BASE_H = 1600, 900
+#: 難易度選択は上の帯を出すので、そのぶん低い(設定の板の倍率)。
+PANEL_BASE_H = 830
 
 _font_cache = {}
 
@@ -550,6 +554,27 @@ class SwapButton(GlassCircle):
         super().__init__("swap", parent)
         self.setToolTip("おに / 裏")
         self.setFocusPolicy(Qt.NoFocus)
+
+    def paintEvent(self, ev):
+        from neotja.player import look
+        s, on = self.scale, self.hasFocus()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = self.inner().adjusted(1, 1, -1, -1)
+        p.setPen(QPen(look.SELECT if not on else QColor(28, 28, 29), max(1.5, 3 * s)))
+        p.setBrush(look.SELECT if on else QColor(70, 70, 71) if self.lit() else QColor(36, 36, 37))
+        p.drawEllipse(r)
+        ink = look.TEXT_ON if on else QColor(240, 240, 241)
+        p.setPen(QPen(ink, max(2.0, 4 * s), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(Qt.NoBrush)
+        c, u = r.center(), r.width() * .27
+        for d in (-1, 1):       # 上は左向き、下は右向きの矢印
+            y = c.y() + d * u * .48
+            p.drawLine(QPointF(c.x() - u, y), QPointF(c.x() + u, y))
+            p.drawPolyline(QPolygonF([QPointF(c.x() + d * u * .5, y - u * .42),
+                                      QPointF(c.x() + d * u, y),
+                                      QPointF(c.x() + d * u * .5, y + u * .42)]))
+        p.end()
 
 
 class ActionButton(_GlassButton):
@@ -1118,6 +1143,119 @@ class SettingsPanel(QFrame):
 
 
 # ----------------------------------------------------------------------
+#: 難易度の札の上の線の色。
+COURSE_COLOR = {"Easy": "#d9472b", "Normal": "#5c9c34", "Hard": "#2f7f88",
+                "Oni": "#c2187a", "Edit": "#6a3fc0"}
+
+
+class StageCard(CourseCard):
+    """難易度選択の札。選んでいるものは上へ伸びて白くなる。
+
+    部品は伸びきった大きさのまま動かさず、中の絵だけを t(0〜1)で変える。"""
+
+    #: 札の高さ(普段・選んだとき)と、選んだときに下へ出る長さ。
+    LOW, HIGH, DOWN = 280, 360, 10
+
+    def __init__(self, slot, parent=None):
+        super().__init__(slot, parent)
+        #: 伸び具合と、白さ(コース以外のボタンへ移っているあいだは薄い)。
+        self.t = self.lit = 0.0
+
+    def box(self):
+        """いまの札の四角(部品の中での場所)。"""
+        s = self.scale
+        top = (self.HIGH - self.DOWN - self.LOW) * (1.0 - self.t) * s
+        h = (self.LOW + (self.HIGH - self.LOW) * self.t) * s
+        return QRectF(0, top, self.width(), h)
+
+    def mousePressEvent(self, ev):
+        if not self.box().contains(ev.position()):
+            ev.ignore()
+            return
+        super().mousePressEvent(ev)
+
+    def paintEvent(self, ev):
+        from neotja.player import look
+        s, t = self.scale, self.t
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        r = self.box()
+        base = QColor(62, 62, 63) if self._hover and self.available else QColor(48, 48, 49)
+        ink = look.mix(QColor(225, 225, 226), look.TEXT_ON, self.lit)
+        if not self.available:
+            base, ink = QColor(36, 36, 37), QColor(110, 110, 111)
+        p.fillRect(r, look.mix(base, look.SELECT, self.lit))
+        line = QColor(COURSE_COLOR.get(self.key, "#888"))
+        if not self.available:
+            line = look.mix(line, QColor(36, 36, 37), 0.65)
+        p.fillRect(QRectF(r.left(), r.top(), r.width(), 12 * s), line)
+        q = (104 + 26 * t) * s
+        mr = QRectF(r.center().x() - q / 2, r.top() + 34 * s, q, q)
+        pm = course_mark(self.key)
+        p.save()
+        if not self.available:
+            p.setOpacity(0.3)
+        if pm is not None:
+            p.drawPixmap(mr, pm, QRectF(pm.rect()))
+        else:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(FALLBACK_MARK.get(self.key, "#888")))
+            p.drawEllipse(mr.center(), q * .4, q * .4)
+        p.restore()
+        y = mr.bottom()
+        name = SLOT_NAMES.get(self.key, self.key)
+        for text, px, cy in ((name, 38 + 8 * t, y + 42 * s),
+                             (self.level_text(), 34 + 10 * t, y + (96 + 6 * t) * s)):
+            f = look.ui_font(px * s)
+            w = QFontMetricsF(f).horizontalAdvance(text)
+            look.text_at(p, r.center().x() - w / 2, cy, text, px * s, ink)
+        p.end()
+
+
+class FlatButton(_GlassButton):
+    """下の段のボタン(戻る・設定・録画)。選んでいるものは白。"""
+
+    def __init__(self, text, back=False, parent=None):
+        super().__init__(parent)
+        self.setText(text)
+        self.back = back
+
+    def paintEvent(self, ev):
+        from neotja.player import look
+        s, on = self.scale, self.hasFocus()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect())
+        fill = QColor(0x24, 0x50, 0x6a) if self.back else QColor(36, 36, 37)
+        if on:
+            fill = look.SELECT
+        elif self.lit():
+            fill = look.mix(fill, QColor(255, 255, 255), .1)
+        if self.isDown():
+            fill = look.mix(fill, QColor(0, 0, 0), .15)
+        p.fillRect(r, fill)
+        if not self.back and not on:
+            p.setPen(QPen(QColor(110, 110, 111), max(1.0, 2 * s)))
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(r.adjusted(1, 1, -1, -1))
+        ink = look.TEXT_ON if on else QColor(235, 235, 236)
+        if not self.isEnabled():
+            ink = QColor(110, 110, 111)
+        px = 34 * s
+        w = QFontMetricsF(look.ui_font(px)).horizontalAdvance(self.text())
+        cx, cy = r.center().x(), r.center().y()
+        x = cx - w / 2
+        if self.back:
+            x += 20 * s
+            p.setPen(QPen(ink, 6 * s, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.setBrush(Qt.NoBrush)
+            a = x - 40 * s
+            p.drawPolyline(QPolygonF([QPointF(a + 14 * s, cy - 16 * s), QPointF(a - 3 * s, cy),
+                                      QPointF(a + 14 * s, cy + 16 * s)]))
+        look.text_at(p, x, cy, self.text(), px, ink)
+        p.end()
+
+
 class DifficultyPage(QWidget):
     """難易度選択。set_song で曲を流し込む。"""
 
@@ -1146,23 +1284,23 @@ class DifficultyPage(QWidget):
         self.scale = 1.0
         self.setFocusPolicy(Qt.StrongFocus)
 
-        self.btn_back = GlassPill("戻る", "back", self)
+        self.btn_back = FlatButton("戻る", True, self)
         self.btn_back.clicked.connect(lambda: self.sound_requested.emit("back"))
         self.btn_back.clicked.connect(self.back_requested)
-        self.btn_settings = GlassPill("設定", "gear", self)
+        self.btn_settings = FlatButton("設定", parent=self)
         self.btn_settings.clicked.connect(lambda: self.sound_requested.emit("don"))
         self.btn_settings.clicked.connect(self.toggle_settings)
 
         self.cards = {}
         for slot in SLOTS:
-            c = CourseCard(slot, self)
+            c = StageCard(slot, self)
             # 押せるのは譜面にあるコースだけ(無いカードは clicked を出さない)。
             c.clicked.connect(self._card_clicked)
             self.cards[slot] = c
         self.btn_swap = SwapButton(self)
         self.btn_swap.clicked.connect(lambda: self.sound_requested.emit("swap"))
         self.btn_swap.clicked.connect(self.toggle_ura)
-        self.btn_record = ActionButton("録画", "record", self)
+        self.btn_record = FlatButton("録画", parent=self)
         self.btn_record.clicked.connect(lambda: self.sound_requested.emit("don"))
         self.btn_record.clicked.connect(
             lambda: self.current_course() and self.record_requested.emit(self.path, self.current_course()))
@@ -1192,7 +1330,64 @@ class DifficultyPage(QWidget):
         self._number_save.setInterval(400)
         self._number_save.timeout.connect(self._flush_number_save)
 
+        #: 札の伸び縮み。
+        self._last = 0.0
+        self._move = QTimer(self)
+        self._move.setTimerType(Qt.PreciseTimer)
+        self._move.setInterval(6)
+        self._move.timeout.connect(self._tick)
+        for b in (self.btn_swap, self.btn_back, self.btn_settings, self.btn_record):
+            b.installEventFilter(self)
+
         self.setStyleSheet(self._qss(1.0))
+
+    def eventFilter(self, obj, ev):
+        if ev.type() in (QEvent.FocusIn, QEvent.FocusOut):
+            self._start_move()
+        return super().eventFilter(obj, ev)
+
+    def _targets(self, slot):
+        """札の (伸び具合, 白さ) の行き先。"""
+        if slot != self.selected:
+            return 0.0, 0.0
+        off = any(b.hasFocus() for b in (self.btn_swap, self.btn_back, self.btn_settings, self.btn_record))
+        return 1.0, 0.25 if off else 1.0
+
+    def _place_swap(self):
+        """⇔ を、おにの札の右上の角へ(札の伸び縮みに付いて動く)。"""
+        c, k, d = self.cards["Oni"], self._k(), self.btn_swap.width()
+        r = c.geometry()
+        self.btn_swap.move(int(r.right() - d / 2 - 14 * k),
+                           int(r.top() + c.box().top() - d / 2 + 18 * k))
+
+    def _start_move(self):
+        if not self._move.isActive():
+            self._last = time.perf_counter()
+            self._move.start()
+
+    def _tick(self):
+        now = time.perf_counter()
+        self.step(min(0.05, now - self._last))
+        self._last = now
+
+    def step(self, dt, jump=False):
+        """札を行き先へ寄せる。jump ならすぐに。"""
+        e = 0.0 if jump else math.exp(-18.0 * dt)
+        busy = False
+        for slot, c in self.cards.items():
+            t, lit = self._targets(slot)
+            if c.t == t and c.lit == lit:
+                continue
+            c.t = t + (c.t - t) * e
+            c.lit = lit + (c.lit - lit) * e
+            if abs(c.t - t) < .004 and abs(c.lit - lit) < .004:
+                c.t, c.lit = t, lit
+            else:
+                busy = True
+            c.update()
+        self._place_swap()
+        if not busy:
+            self._move.stop()
 
     # ------------------------------------------------------------------
     # 曲
@@ -1217,6 +1412,7 @@ class DifficultyPage(QWidget):
         self._load_art()
         self.settings.set_values(self.cfg)
         self._sync()
+        self.step(0, jump=True)
         self._layout()
         self.update()
 
@@ -1311,13 +1507,14 @@ class DifficultyPage(QWidget):
         self.btn_swap.setVisible(self.has_ura_toggle())
         ok = self.current_course() is not None
         self.btn_record.setEnabled(ok)
+        self._start_move()
 
     def keyPressEvent(self, ev):
         k = ev.key()
         if k == Qt.Key_Escape:
-            if self.settings.isVisible():
-                self.close_settings()
-            else:
+            if self.settings_open():
+                self.settings.closed.emit()     # 戻る音と、閉じる動き
+            elif not self.settings.isVisible():
                 self.sound_requested.emit("back")
                 self.back_requested.emit()
             return
@@ -1356,10 +1553,10 @@ class DifficultyPage(QWidget):
         super().keyPressEvent(ev)
 
     def _pad_items(self):
-        """太鼓のキーでたどる順。戻る・設定・コース・表裏・録画。"""
-        return ([self.btn_back, self.btn_settings]
-                + [s for s in SLOTS if self.slot_available(s)]
-                + [b for b in (self.btn_swap, self.btn_record)
+        """太鼓のキーでたどる順(見た目の左から、上の段・下の段)。
+        コース・表裏・戻る・設定・録画。端まで行ったら反対の端へ。"""
+        return ([s for s in SLOTS if self.slot_available(s)]
+                + [b for b in (self.btn_swap, self.btn_back, self.btn_settings, self.btn_record)
                    if b.isVisible() and b.isEnabled()])
 
     def _pad_key(self, ev):
@@ -1376,7 +1573,7 @@ class DifficultyPage(QWidget):
                 cur.click()
             return
         i = items.index(cur) if cur in items else 0
-        j = max(0, min(len(items) - 1, i + MOVE[ev.key()]))
+        j = (i + MOVE[ev.key()]) % len(items)
         if j == i:
             return
         self.sound_requested.emit("ka")
@@ -1404,9 +1601,6 @@ class DifficultyPage(QWidget):
         self.settings.setGeometry(r)
         self.settings.show()
         self.settings.raise_()
-        # 板の後ろに「設定」・録画が透けないように(押せもしない)。
-        self.btn_settings.hide()
-        self.btn_record.hide()
         self._anim.stop()
         self._anim.setStartValue(QPoint(self.width(), 0))
         self._anim.setEndValue(r.topLeft())
@@ -1426,8 +1620,6 @@ class DifficultyPage(QWidget):
         if self._closing:
             self.settings.hide()
             self._closing = False
-            self.btn_settings.show()
-            self.btn_record.show()
             self.setFocus(Qt.OtherFocusReason)
 
     def _on_setting(self, key, value):
@@ -1444,6 +1636,7 @@ class DifficultyPage(QWidget):
     def _sync_auto_badge(self):
         """「オート演奏」の札はオートのときだけ。"""
         self.lbl_auto.setVisible(bool(self.cfg.get("player_auto", True)))
+        self.update()
 
     def _on_number_setting(self, key, value):
         """数の設定(連打秒速)。保存だけして、効くのは次に譜面を読むとき。
@@ -1469,37 +1662,20 @@ class DifficultyPage(QWidget):
     # ------------------------------------------------------------------
     # 配置
     def _s(self):
-        return max(0.55, min(self.width() / BASE_W, self.height() / BASE_H))
+        return max(0.55, min(self.width() / BASE_W, self.height() / PANEL_BASE_H))
 
-    #: 下の帯の高さ(倍率 1 のとき)。
-    BAND_H = 278
+    def _k(self):
+        """1920x1080 の絵の数に掛ける倍率(上の帯のぶんを除いた高さで)。"""
+        from neotja.player import look
+        return max(0.3, min(self.width() / 1920.0, self.height() / (1080.0 - look.BAND_H)))
 
-    def has_backdrop(self):
-        return bool(getattr(self, "_has_bg_art", False)) and self.show_bg()
-
-    def _header_top(self):
-        """ジャケットの上端。背景が見えるときは上に置き、真ん中は背景に空ける。
-        背景が無いときは 曲名〜帯 をひとかたまりにして、上のボタンより下の
-        真ん中へ寄せる(真ん中に何も無い所を作らない)。"""
-        s = self._s()
-        if self.has_backdrop():
-            return 112 * s
-        nav = 92 * s
-        group = (190 + 64 + self.BAND_H) * s
-        return nav + max(20 * s, (self.height() - nav - group) / 2)
-
-    def panel_top(self):
-        s = self._s()
-        if self.has_backdrop():
-            return self.height() - self.BAND_H * s
-        return self._header_top() + (190 + 64) * s
-
-    def panel_bottom(self):
-        return self.panel_top() + self.BAND_H * self._s()
+    def _left(self):
+        """絵の左の端。横に余る窓では真ん中へ寄せる。"""
+        return (self.width() - 1920 * self._k()) / 2
 
     def jacket_rect(self):
-        s = self._s()
-        return QRectF(80 * s, self._header_top(), 190 * s, 190 * s)
+        k = self._k()
+        return QRectF(self._left() + 110 * k, 48 * k, 360 * k, 360 * k)
 
     def _settings_rect(self):
         s = self._s()
@@ -1514,48 +1690,30 @@ class DifficultyPage(QWidget):
         s = self._s()
         self.scale = s
         w, h = self.width(), self.height()
-        top = self.panel_top()
-        ph = self.BAND_H * s
-        cw, ch = 236 * s, 232 * s
-        gap = 18 * s
-        x = 84 * s
-        y = top + (ph - ch) / 2 + 4 * s
+        k, x = self._k(), self._left() + 110 * self._k()
+        from neotja.player import look
+        dy = look.BAND_H
         for slot in SLOTS:
             c = self.cards[slot]
-            c.scale = s
-            c.setGeometry(QRect(int(x), int(y), int(cw), int(ch)))
-            x += cw + gap
+            c.scale = k
+            c.setGeometry(QRect(int(x), int((550 - dy) * k), int(410 * k), int(360 * k) + 1))
+            x += 430 * k
         oni = self.cards["Oni"].geometry()
-        d = max(48, int(56 * s))   # 押せる大きさは小さい窓でも 48px 以上
-        pad = 8 * s
-        cx = oni.right() - pad - 6 * s
-        cy = oni.top() + pad + 2 * s
-        self.btn_swap.scale = s
-        # 光のぶん外側に余白を足す(押せる範囲は丸の中 + 余白)。
-        gd = int(d + 2 * GLOW * s)
-        self.btn_swap.setGeometry(int(cx - gd / 2), int(cy - gd / 2), gd, gd)
+        # ⇔ は伸びた札の右上の角に。押せる大きさは小さい窓でも 48px 以上。
+        d = max(48, int(64 * k)) + int(2 * GLOW * k)
+        self.btn_swap.scale = k
+        self.btn_swap.resize(d, d)
+        self._place_swap()
         self.btn_swap.raise_()
-        # 録画。カードの見えている高さの真ん中にそろえる。光のぶんだけ
-        # ウィジェットを外へ広げる。始めるのはコースのカードから。
-        bw, h_rec = 260 * s, 68 * s
-        g = ActionButton.GLOW * s
-        bx = w - 70 * s - bw
-        card_mid = y + ch / 2
-        b = self.btn_record
-        b.scale = s
-        b.setGeometry(int(bx - g), int(card_mid - h_rec / 2 - g),
-                      int(bw + 2 * g), int(h_rec + 2 * g))
-        # 「オート演奏」は曲名・副題の下(ジャケットの右、副題と同じ左端)。
+        x, w3 = self._left() + 110 * k, (1700 - 40) / 3.0
+        for b in (self.btn_back, self.btn_settings, self.btn_record):
+            b.scale = k
+            b.setGeometry(int(x), int((950 - dy) * k), int(w3 * k), int(76 * k))
+            x += (w3 + 20) * k
+        # 「オート演奏」は曲名・副題の下(ジャケットの下の端にそろえる)。
         jr = self.jacket_rect()
-        self.lbl_auto.setFont(thin_font(17 * s, QFont.DemiBold))
-        self.lbl_auto.setGeometry(int(jr.right() + 36 * s), int(jr.top() + 160 * s),
-                                  int(108 * s), int(30 * s))
-        gl = GLOW * s
-        for b, align in ((self.btn_back, "left"), (self.btn_settings, "right")):
-            b.scale = s
-            hint = b.sizeHint()
-            bx2 = int(28 * s - gl) if align == "left" else int(w - 28 * s + gl - hint.width())
-            b.setGeometry(bx2, int(24 * s - gl), hint.width(), hint.height())
+        self.lbl_auto.setGeometry(int(jr.right() + 64 * k), int(jr.bottom() - 42 * k),
+                                  int(168 * k), int(42 * k))
         self.settings.apply_scale(s)
         qss = self._qss(s)
         if qss != self.styleSheet():        # 当て直しは 1 回 20ms かかる
@@ -1568,115 +1726,81 @@ class DifficultyPage(QWidget):
     # ------------------------------------------------------------------
     # 描画
     def _bg_pixmap(self):
-        source = self._video_bg if self._video_bg is not None else self._bg
-        if source is None:
+        """背景の絵を、面に合わせて切って暗くしたもの。"""
+        if self._bg is None:
             return None
         size = self.size()
         if self._bg_scaled is None or self._bg_scaled.size() != size:
-            scaled = source.scaled(size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+            scaled = self._bg.scaled(size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
             x = (scaled.width() - size.width()) // 2
             y = (scaled.height() - size.height()) // 2
             self._bg_scaled = scaled.copy(x, y, size.width(), size.height())
         return self._bg_scaled
 
-    #: 動かない絵(背景・帯・ジャケット・曲名)を1枚にしたもの (目印, 絵)。
+    #: 背景の上に載る動かない絵(下の面・ジャケット・曲名)を1枚にしたもの。
     _still = (None, None)
+    DIM = QColor(18, 18, 19, 150)
 
     def paintEvent(self, ev):
-        """選ぶ印が動くたびに全部描くと 1 回 30ms かかる(曲名の縁取りが重い)
-        ので、背景が動画でないあいだは1枚に描いたものを使い回す。"""
-        if self._video_bg is not None and self.show_bg():
-            self._still = (None, None)
-            p = QPainter(self)
-            self._paint_page(p)
-            p.end()
-            return
+        """曲名の縁取りが重いので、背景より上は1枚に描いたものを使い回す。"""
         dpr = self.devicePixelRatioF()
-        bg = self._bg_pixmap() if self.show_bg() else None
         jacket = self._jacket if self.show_jacket() else None
+        vid = self._video_bg if self.show_bg() else None
+        bg = self._bg_pixmap() if self.show_bg() and vid is None else None
         key = (self.width(), self.height(), dpr, self.title, self.subtitle,
-               bg.cacheKey() if bg is not None else None,
-               jacket.cacheKey() if jacket is not None else None)
+               self.lbl_auto.isHidden(), jacket.cacheKey() if jacket is not None else None)
         if self._still[0] != key:
             pm = QPixmap(max(1, round(key[0] * dpr)), max(1, round(key[1] * dpr)))
             pm.setDevicePixelRatio(dpr)
-            p = QPainter(pm)
-            self._paint_page(p)
-            p.end()
+            pm.fill(Qt.transparent)
+            q = QPainter(pm)
+            self._paint_front(q)
+            q.end()
             self._still = (key, pm)
         p = QPainter(self)
+        w, h = self.width(), self.height()
+        if vid is not None:
+            k = max(w / float(vid.width()), h / float(vid.height()))
+            sw, sh = w / k, h / k
+            p.drawImage(QRectF(0, 0, w, h), vid,
+                        QRectF((vid.width() - sw) / 2, (vid.height() - sh) / 2, sw, sh))
+            p.fillRect(self.rect(), self.DIM)
+        elif bg is not None:
+            p.drawPixmap(0, 0, bg)
+            p.fillRect(self.rect(), self.DIM)
+        else:
+            p.fillRect(self.rect(), NAVY)       # 選曲と同じ黒
         p.drawPixmap(0, 0, self._still[1])
         p.end()
 
-    def _paint_page(self, p):
-        s = self._s()
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setRenderHint(QPainter.SmoothPixmapTransform)
-        w, h = self.width(), self.height()
-        vid = self._video_bg if self.show_bg() else None
-        bg = None if vid is not None else (self._bg_pixmap() if self.show_bg() else None)
-        if vid is not None:
-            iw, ih = vid.width(), vid.height()
-            k = max(w / float(iw), h / float(ih))
-            sw, sh = w / k, h / k
-            p.setRenderHint(QPainter.SmoothPixmapTransform, False)
-            p.drawImage(QRectF(0, 0, w, h), vid, QRectF((iw - sw) / 2, (ih - sh) / 2, sw, sh))
-            p.setRenderHint(QPainter.SmoothPixmapTransform)
-            bg = vid
-        elif bg is not None:
-            p.drawPixmap(0, 0, bg)
-        else:
-            p.fillRect(self.rect(), NAVY)       # 選曲と同じ黒
-        # 上は文字が読めるよう少し暗く
-        if bg is not None:
-            top = QLinearGradient(0, 0, 0, 360 * s)
-            top.setColorAt(0, QColor(0, 0, 0, 120))
-            top.setColorAt(1, QColor(0, 0, 0, 0))
-            p.fillRect(QRectF(0, 0, w, 360 * s), QBrush(top))
-
-        # 下の帯
-        pt, pb = self.panel_top(), self.panel_bottom()
-        p.fillRect(QRectF(0, pt, w, pb - pt), QColor(31, 31, 31, 240))
-        # 細い区切り線(選曲の表と同じ)。帯が下端まで届かないときは下にも。
-        p.setPen(QPen(HAIRLINE, 1))
-        p.drawLine(QPointF(0, pt + 0.5), QPointF(w, pt + 0.5))
-        if pb < h - 1:
-            p.drawLine(QPointF(0, pb - 0.5), QPointF(w, pb - 0.5))
-
-        # ジャケット
+    def _paint_front(self, p):
+        from neotja.player import look
+        k, left = self._k(), self._left()
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        # 下の面(コースとボタンの段)
+        y = (580 - look.BAND_H) * k
+        p.fillRect(QRectF(0, y, self.width(), self.height() - y), QColor(28, 28, 29, 235))
         jr = self.jacket_rect()
-        # ジャケット OFF も、絵が無いときと同じ No Image の枠(利用者の指定)。
         if self._jacket is not None and self.show_jacket():
-            shadow = QColor(0, 0, 0, 90)
-            p.setPen(Qt.NoPen)
-            p.setBrush(shadow)
-            p.drawRoundedRect(jr.translated(0, 6 * s), 6 * s, 6 * s)
-            p.drawPixmap(jr, self._jacket, QRectF(self._jacket.rect()))
-            p.setPen(QPen(QColor(255, 255, 255, 90), 1.2))
+            pm = self._jacket
+            side = min(pm.width(), pm.height())
+            p.drawPixmap(jr, pm, QRectF((pm.width() - side) / 2, (pm.height() - side) / 2,
+                                        side, side))
+            p.setPen(QPen(QColor(255, 255, 255, 120), 2 * k))
             p.setBrush(Qt.NoBrush)
             p.drawRect(jr)
-        else:
-            p.setPen(QPen(QColor(255, 255, 255, 150), 1.6 * s))
-            p.setBrush(QColor(28, 28, 28, 150))
+        else:                   # 絵が無いとき(利用者の指定)
+            p.setPen(QPen(QColor(110, 110, 111), 2 * k))
+            p.setBrush(QColor(36, 36, 37))
             p.drawRect(jr)
-            p.setFont(thin_font(30 * s, QFont.DemiBold))
-            p.setPen(QColor(239, 239, 239))
+            p.setFont(look.ui_font(44 * k))
+            p.setPen(QColor(150, 150, 151))
             p.drawText(jr, Qt.AlignCenter, "No\nImage")
-
-        # 曲名・副題(ジャケットの有無で位置を変えない)
-        tx = jr.right() + 36 * s
-        avail = w - tx - 60 * s
-        size = 64 * s
-        f = title_font(size)
-        while QFontMetricsF(f).horizontalAdvance(self.title) > avail and size > 30 * s:
-            size -= 2 * s
-            f = title_font(size)
-        text = QFontMetricsF(f).elidedText(self.title, Qt.ElideRight, avail)
-        draw_outlined(p, text, f, tx, jr.top() + 92 * s, 9 * s)
-        if self.subtitle:
-            sf = title_font(28 * s)
-            sub = QFontMetricsF(sf).elidedText(self.subtitle, Qt.ElideRight, avail)
-            draw_outlined(p, sub, sf, tx, jr.top() + 142 * s, 5 * s)
+        x = jr.right() + 64 * k
+        foot = 0 if self.lbl_auto.isHidden() else 56 * k
+        high = jr.height() - foot
+        look.draw_song(p, x, jr.top() + high / 2, left + 1810 * k - x, high,
+                       self.title, self.subtitle, 120 * k, 38 * k, k)
 
     @staticmethod
     def _qss(s):
@@ -1684,9 +1808,9 @@ class DifficultyPage(QWidget):
         px = lambda v: max(8, int(round(v * s)))
         fam = ('font-family: "%s";' % ui) if ui else ""
         return f"""
-        QLabel#autoBadge {{ background-color: rgba(31, 31, 31,200); color: #a1a1a1;
-                           border: 1px solid rgba(161, 161, 161,130); border-radius: {px(3)}px; {fam}
-                           font-size: {px(15)}px; font-weight: bold; }}
+        QLabel#autoBadge {{ background-color: #3e3e3f; color: #e6e6e7; border: none; {fam}
+                           font-size: {px(20)}px;
+                           font-weight: 600; }}
         QFrame#diffSettings QLabel {{ color: #ffffff; background: transparent; {fam}
                                      font-size: {px(24)}px; font-weight: 600; }}
         QLabel#setHead {{ font-size: {px(30)}px; letter-spacing: 2px; }}

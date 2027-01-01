@@ -76,9 +76,9 @@ class _ArtWorker(QThread):
 
 
 class _CountWorker(QThread):
-    """フォルダの中の曲の数を、裏で数える。"""
+    """フォルダの中の曲の数を裏で数え、全部そろってから1度に渡す。"""
 
-    counted = Signal(str, int)
+    counted = Signal(object)
 
     def __init__(self, paths, parent=None):
         super().__init__(parent)
@@ -88,17 +88,24 @@ class _CountWorker(QThread):
     def cancel(self):
         self._stop = True
 
-    def run(self):
-        for path in self.paths:
-            n = 0
+    def _count(self, root):
+        n, left = 0, [root]
+        while left and not self._stop:
             try:
-                for _p in song_lists.walk_tjas(path, lambda: self._stop):
-                    n += 1
-            except Exception:  # noqa: BLE001 — 読めないフォルダは数えない
+                with os.scandir(left.pop()) as it:
+                    for e in it:
+                        if e.name[-4:].lower() == ".tja":
+                            n += 1
+                        elif e.is_dir(follow_symlinks=False):
+                            left.append(e.path)
+            except OSError:
                 continue
-            if self._stop:
-                return
-            self.counted.emit(path, n)
+        return n
+
+    def run(self):
+        out = {path: self._count(path) for path in self.paths if not self._stop}
+        if not self._stop:
+            self.counted.emit(out)
 
 
 def _plain(text):
@@ -151,7 +158,7 @@ class SongStage(QWidget):
         self._art_timer.setInterval(ART_DELAY_MS)
         self._art_timer.timeout.connect(self._load_art)
         self._counts = {}
-        self._counting = set()
+        self._want_counts = set()
         self._count_worker = None
         self._left = None               # 左の面を描いた絵
         self._left_key = None
@@ -297,30 +304,33 @@ class SongStage(QWidget):
         self.touch()
 
     def _count(self):
-        want = [p for p in (self._folder_of(w) for w in self.items)
-                if p and p not in self._counts and p not in self._counting]
-        if not want:
+        """いまの一覧のフォルダで、まだ数えていないもの。"""
+        self.count_folders([p for p in (self._folder_of(w) for w in self.items)
+                            if p and p not in self._counts])
+
+    def count_folders(self, paths):
+        """数える。数え直しのあいだは前の数を出したままにする。"""
+        self._want_counts.update(p for p in paths if p)
+        if self._count_worker is not None or not self._want_counts:
             return
-        self._counting.update(want)
-        if self._count_worker is not None:
-            self._count_worker.paths.extend(want)
-            if self._count_worker.isRunning():
-                return
-            want = [p for p in self._count_worker.paths if p not in self._counts]
-        w = _CountWorker(want, self)
-        w.counted.connect(self._on_count)
+        w = _CountWorker(self._want_counts, self)
+        self._want_counts = set()
+        w.counted.connect(self._on_counts)
+        w.finished.connect(self._count_done)
         self._count_worker = w
         w.start()
 
-    def _on_count(self, path, n):
-        self._counts[path] = n
-        self._counting.discard(path)
+    def _on_counts(self, got):
+        self._counts.update(got)
         self._desc = {}
         self.update()
 
-    def forget_counts(self):
-        self._counts = {}
-        self._counting = set()
+    def _count_done(self):
+        w, self._count_worker = self._count_worker, None
+        if w is not None:
+            w.deleteLater()
+        self._want_counts -= set(self._counts)
+        self.count_folders(())
 
     def shutdown(self):
         from neotja.player.library_view import detach_worker
@@ -328,7 +338,8 @@ class SongStage(QWidget):
         self._sync_timer.stop()
         self._art_timer.stop()
         if self._count_worker is not None:
-            self._count_worker.cancel()
+            self._count_worker.finished.disconnect()
+            self._count_worker.counted.disconnect()
             detach_worker(self._count_worker)
             self._count_worker = None
         if self._art_worker is not None:
@@ -749,20 +760,8 @@ class SongStage(QWidget):
             p.setBrush(Qt.NoBrush)
             p.drawRect(r)
             self._jacket_rect = r
-        # 曲名・副題は省略しない。長ければ縮め、それでも入らなければ折る。
-        room = 690 * s
-        high = (208 if small is not None else 560) * s
-        sub = row.info.get("subtitle") or ""
-        spx, subs = look.fit_text(sub, look.song_font, 32 * s, room, min(high * .4, 130 * s),
-                                  keep=0.85) if sub else (0, ())
-        gap = 8 * s if subs else 0
-        sub_h = len(subs) * spx * look.LINE + gap
-        px, lines = look.fit_text(row.info.get("title"), look.song_font, 112 * s, room,
-                                  min(high - sub_h, 300 * s))
-        top = (yt - 10 - dy) * s - (len(lines) * px * look.LINE + sub_h) / 2
-        top = look.draw_lines(p, 82 * s, top, lines, px, look.song_font,
-                              outline=max(8 * s, px * .2))
-        look.draw_lines(p, x, top + gap, subs, spx, look.song_font, outline=spx * .34)
+        look.draw_song(p, x, (yt - 10 - dy) * s, 690 * s, (208 if small is not None else 560) * s,
+                       row.info.get("title"), row.info.get("subtitle"), 112 * s, 32 * s, s)
         c = row.course_cell
         if c.course and not row.missing:
             mark = course_mark(c.course)
@@ -771,7 +770,7 @@ class SongStage(QWidget):
                              QRectF(mark.rect()))
             if c.level is not None:
                 draw_outlined(p, "★%d" % c.level, look.song_font(76 * s),
-                              206 * s, (890 - dy) * s, 15 * s)
+                              206 * s, (890 - dy) * s, 76 * look.EDGE_LEVEL * s)
         if getattr(row, "btn_star", None) is not None:
             self._paint_save(p, s, row)
         color = genre_color(row.path)

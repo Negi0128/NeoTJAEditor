@@ -1898,7 +1898,6 @@ class LibraryView(QWidget):
         sv.setSpacing(2)
         #: フォルダの一覧の「戻る」。
         self.side_back = BackRow()
-        self.side_back.opened.connect(lambda: self.sound_requested.emit("back"))
         self.side_back.opened.connect(self._side_go_back)
         sv.addWidget(self.side_back)
         # 上の4つは見出しなしの1つのまとまり(選んだものは塗り)。その下に細い線、
@@ -2143,7 +2142,6 @@ class LibraryView(QWidget):
         self.side_pad.moved = lambda _w: self.stage.touch()
         self._on_side = False
         for lst in self._song_lists() + (self.playlists_list,):
-            lst.back.opened.connect(lambda *_a: self.sound_requested.emit("back"))
             lst.back.opened.connect(self.pad_back)
             lst.changed.connect(self.stage.touch)
         self.pages.currentChanged.connect(lambda _i: self.stage.touch())
@@ -2185,11 +2183,18 @@ class LibraryView(QWidget):
         if getattr(page, "search", None) is not None and not self._on_side:
             page.search.setText(text)
 
+    #: 選曲の画面が前に出ているか(上の帯の検索欄は、ほかの画面では隠す)。
+    _search_front = True
+
+    def show_search(self, front):
+        self._search_front = bool(front)
+        self._sync_search_box()
+
     def _sync_search_box(self):
         page = self.pages.currentWidget()
         s = getattr(page, "search", None)
         on = s is not None and not self._on_side and not s.isHidden()
-        self.search_box.setVisible(on)
+        self.search_box.setVisible(on and self._search_front)
         if on and self.search_box.text() != s.text():
             self.search_box.blockSignals(True)
             self.search_box.setText(s.text())
@@ -2278,6 +2283,10 @@ class LibraryView(QWidget):
             w.opened.emit(getattr(w, "path", None) or getattr(w, "pid", ""))
         self.stage.touch()
 
+    def prepare(self):
+        """Player に入ったとき。フォルダの曲の数を先に数えておく。"""
+        self.stage.count_folders([b.path for b in self.folder_navs])
+
     def focus_current(self):
         if self._on_side:
             self.focus_side()
@@ -2337,7 +2346,15 @@ class LibraryView(QWidget):
             out += ([head] if len(heads) > 1 or head.collapsed else []) + head.navs
         return out + [self.btn_add_folder]
 
+    def go_back(self):
+        """Esc: いま出ている一覧の「戻る」と同じ。"""
+        if self._on_side or self.current_list() is None:
+            self._side_go_back()
+        else:
+            self.pad_back()
+
     def _side_go_back(self):
+        self.sound_requested.emit("back")
         if self._add_target:
             self.end_add_mode()
         else:
@@ -2353,6 +2370,7 @@ class LibraryView(QWidget):
     def pad_back(self):
         """一覧の「戻る」。一段上へ。フォルダのいちばん上ならフォルダの一覧へ、
         ほかの一覧なら入口へ。"""
+        self.sound_requested.emit("back")
         self._cursor = None
         page = self.pages.currentWidget()
         if page is self.page_playlist:
@@ -2446,6 +2464,9 @@ class LibraryView(QWidget):
         if key == Qt.Key_Escape and self._held is not None:
             self.drop_held(cancel=True)
             return True
+        if key == Qt.Key_Escape:
+            self.go_back()
+            return True
         lst = self.current_list()
         if key in MOVE or key in DECIDE:
             if lst is None or self._on_side:
@@ -2519,7 +2540,8 @@ class LibraryView(QWidget):
             self.drop_held()
             return
         row = self._cursor_row(self.current_list())
-        if row is None:
+        if row is None:         # まだ何も選んでいない: まず最初の行を選ぶ
+            self.pad_move(1)
             return
         if hasattr(row, "click"):       # 戻る・その画面のボタン
             self._by_pad = True

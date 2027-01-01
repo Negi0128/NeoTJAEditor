@@ -43,6 +43,8 @@ class StageTests(unittest.TestCase):
         self.lib.resize(1280, 658)
         self.lib.show()
         self.st = self.lib.stage
+        self.sounds = []
+        self.lib.sound_requested.connect(self.sounds.append)
 
     def tearDown(self):
         self.lib.shutdown()
@@ -88,8 +90,14 @@ class StageTests(unittest.TestCase):
         self.click(0)
         self.assertEqual(self.texts()[1], "ためし")
         self.assertEqual(home, [])
+        self.assertEqual(self.sounds[-1], "back")
+        n = self.sounds.count("back")
         self.click(0)
         self.assertEqual(home, [1])
+        self.assertEqual(self.sounds.count("back"), n + 1)      # 1回だけ
+        self.lib.pad_key(Qt.Key_Escape)
+        self.assertEqual(home, [1, 1])
+        self.assertEqual(self.sounds.count("back"), n + 2)
 
     def test_sort_row_and_wheel(self):
         from neotja.player import song_lists

@@ -526,12 +526,11 @@ class DifficultyPadTests(unittest.TestCase):
             page.sound_requested.connect(sounds.append)
             _tap(page, Qt.Key_F)
             self.assertEqual(got, ['play'])
-            for _ in range(6):
-                _tap(page, Qt.Key_K, 10)
+            _tap(page, Qt.Key_D, 10)                  # 左の端から反対の端へ
             self.assertTrue(page.btn_record.hasFocus())
             _tap(page, Qt.Key_J)
-            for _ in range(8):
-                _tap(page, Qt.Key_D, 10)
+            _tap(page, Qt.Key_D, 10)
+            _tap(page, Qt.Key_D, 10)
             self.assertTrue(page.btn_back.hasFocus())
             _tap(page, Qt.Key_J)
             self.assertEqual(got, ['play', 'record', 'back'])

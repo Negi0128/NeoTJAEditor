@@ -212,3 +212,22 @@ def draw_lines(p, x, top, lines, px, font, color=None, outline=0.0):
             p.drawText(QPointF(x, top + px * RISE), v)
         top += px * LINE
     return top
+
+
+#: 曲名・副題・★の縁取りの太さ(字の大きさに対する割合)。利用者の指定 2027-01-01。
+EDGE_TITLE, EDGE_SUB, EDGE_LEVEL = 0.15, 0.28, 0.165
+
+
+def draw_song(p, x, cy, room, high, title, sub, px, sub_px, s):
+    """曲名と副題のひとかたまりを、高さの真ん中を cy にして描く。
+
+    どちらも省略しない。長ければ縮め、それでも入らなければ折る。"""
+    spx, subs = fit_text(sub, song_font, sub_px, room, min(high * .4, sub_px * 4),
+                         keep=0.85) if sub else (0, ())
+    gap = 8 * s if subs else 0
+    sub_h = len(subs) * spx * LINE + gap
+    tpx, lines = fit_text(title, song_font, px, room, min(high - sub_h, px * 2.7))
+    top = cy - (len(lines) * tpx * LINE + sub_h) / 2
+    top = draw_lines(p, x - 2 * s, top, lines, tpx, song_font,
+                     outline=max(6 * s, tpx * EDGE_TITLE))
+    draw_lines(p, x, top + gap, subs, spx, song_font, outline=spx * EDGE_SUB)
