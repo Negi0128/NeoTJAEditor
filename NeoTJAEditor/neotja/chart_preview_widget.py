@@ -5132,12 +5132,16 @@ class ChartPreviewWidget(QWidget):
         note_draw = self._note_draw_times()
         for i in range(lo, hi):
             t = note_times[i]
-            if t > now:
+            if st is not None and st.hit_time(i) is not None:
+                # 叩いた音符は、判定線より手前でも(早めに叩いた)そこで流れを
+                # 止めて、飛ぶほうへ回す。
+                draw_items.append((t, "note", (i, None)))
+            elif t > now:
                 x = judge_x + (note_draw[i] - now) * note_speeds[i]
                 if x < -rb or x > lane_w + rb:
                     continue
                 draw_items.append((t, "note", (i, x)))
-            elif st is not None and st.hit_time(i) is None:
+            elif st is not None:
                 # 演奏モード: まだ叩いていない音符は飛ばない。判定線を通り
                 # 過ぎて左へ流れ去る(本家と同じ)。不可の窓を出たあとも消さ
                 # ない — 消すと「間に合わなかった」のか「叩けた」のかが
@@ -5419,8 +5423,9 @@ class ChartPreviewWidget(QWidget):
             _st = self._play_state
             for i in range(hi - 1, lo - 1, -1):
                 t = note_times[i]
-                if t <= now and (_st is None or _st.hit_time(i) is not None):
-                    # 叩いた(オートも)音符の文字は判定で消す。演奏モードで
+                if (t <= now if _st is None else _st.hit_time(i) is not None):
+                    # 叩いた(オートも)音符の文字は判定で消す(早めに叩いたら
+                    # 判定線の手前でも)。演奏モードで
                     # 叩かずに流れていく音符は、音符といっしょに文字も流す。
                     continue
                 if reveal_t is not None and t < reveal_t:
