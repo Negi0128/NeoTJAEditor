@@ -529,21 +529,45 @@ class DifficultyPadTests(unittest.TestCase):
             _tap(page, Qt.Key_D, 10)                  # 左の端から反対の端へ
             self.assertTrue(page.btn_record.hasFocus())
             _tap(page, Qt.Key_J)
-            _tap(page, Qt.Key_D, 10)
-            _tap(page, Qt.Key_D, 10)
+            for _ in range(3):
+                _tap(page, Qt.Key_D, 10)
             self.assertTrue(page.btn_back.hasFocus())
             _tap(page, Qt.Key_J)
             self.assertEqual(got, ['play', 'record', 'back'])
+            _tap(page, Qt.Key_K)
+            self.assertTrue(page.btn_options.hasFocus())
+            _tap(page, Qt.Key_F)
+            op = page.options
+            self.assertTrue(op.isVisible())
+            _tap(page, Qt.Key_J)                      # 一番上がオート
+            self.assertEqual(op.items[0].text, 'オート')
+            self.assertIs(cfg['player_auto'], False)
+            _tap(page, Qt.Key_F1)                     # 板を出していても F1 で切り替わる
+            self.assertIs(cfg['player_auto'], True)
+            self.assertEqual(op.items[0].index, 1)
+            _tap(page, Qt.Key_K)
+            _tap(page, Qt.Key_F)                      # はやさ: 決めてから D・K で変える
+            _tap(page, Qt.Key_K)
+            _tap(page, Qt.Key_K)
+            self.assertEqual(cfg['player_opt_speed'], 1.2)
+            _tap(page, Qt.Key_F)
+            _tap(page, Qt.Key_D)
+            _tap(page, Qt.Key_D)                      # 反対の端の「戻る」
+            _tap(page, Qt.Key_J)
+            self.assertFalse(op.isVisible())
+            self.assertTrue(page.btn_options.hasFocus())
+            _tap(page, Qt.Key_F1)                     # 板を開かなくても切り替わる
+            self.assertIs(cfg['player_auto'], False)
             _tap(page, Qt.Key_K)
             self.assertTrue(page.btn_settings.hasFocus())
             _tap(page, Qt.Key_F, 300)
             pn = page.settings
             self.assertTrue(page.settings_open())
-            sw = pn.switches['player_auto']
+            sw = pn.switches['player_show_jacket']
             self.assertTrue(sw.hasFocus())
             on = sw.isChecked()
             _tap(page, Qt.Key_J)
-            self.assertEqual(cfg['player_auto'], not on)
+            self.assertEqual(cfg['player_show_jacket'], not on)
             st = pn.steppers['roll_speed']
             for _ in range(20):
                 if st.hasFocus():

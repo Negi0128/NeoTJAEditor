@@ -230,7 +230,6 @@ class DifficultyKeysTests(unittest.TestCase):
             self.assertFalse(sw.isChecked())
             QTest.keyClick(sw, Qt.Key_Right)
             self.assertTrue(sw.isChecked())
-            self.assertEqual(panel.lbl_auto.text(), 'オート演奏')
             page.deleteLater()
 
 

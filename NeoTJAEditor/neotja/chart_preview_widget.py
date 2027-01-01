@@ -3048,6 +3048,9 @@ class ChartPreviewWidget(QWidget):
     # ------------------------------------------------------------------
     # 演奏モード
     # ------------------------------------------------------------------
+    #: 演奏オプションの「ドロン」(Player だけが立てる)。下の字だけを流す。
+    doron = False
+
     def set_play_state(self, state):
         """演奏モードの記録を差し込む。None で再生モードに戻る。
 
@@ -5135,6 +5138,11 @@ class ChartPreviewWidget(QWidget):
         sel_idx = self._sel_note_idx
         sel_boxes = [] if sel_idx else None
         for t0, kind, payload in draw_items:
+            if self.doron and not (kind == "note" and payload[1] is None):
+                # ドロン: 流れてくる音符を描かない(叩いて飛ぶ音符と、割っている
+                # 途中の風船は出す)。
+                if kind in ("roll", "note") or now < payload[0]:
+                    continue
             if kind == "roll":
                 x0, x1, r, r_start, r_end, heat = payload
                 if not self._draw_roll_sprite(painter, x0, x1, mid_y, r,

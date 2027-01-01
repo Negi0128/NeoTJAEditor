@@ -898,6 +898,10 @@ class PlayerHost(QWidget):
         if self._pl_session is not None:
             pl = self.library.playlist_store().get(self._pl_session["pid"])
         core.genre_name = (pl or {}).get("title", "")
+        # 演奏オプションは1曲ずつ遊ぶときだけ(連続再生・判定の調整では素のまま)。
+        from neotja.player import play_options
+        core.play_options = (play_options.chosen(self.cfg)
+                             if self._pl_session is None and self._calib is None else None)
         try:
             return bool(core.load(path, course_key=course, play_mode=mode))
         except Exception:  # noqa: BLE001

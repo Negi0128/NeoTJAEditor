@@ -29,6 +29,8 @@ OUT = 34
 #: 「戻る」の札。
 BACK = QColor(0x24, 0x50, 0x6a)
 ROW = QColor(40, 40, 41)
+#: 曲ではない行(並び替え)を選んだときの色。選ぶ板と同じ青。
+BLUE = QColor(0x1f, 0x6f, 0xc4)
 #: 色の無い一覧の、面の境の線。
 PLAIN = QColor(138, 138, 140)
 #: 送る動きのやわらかさ(大きいほど速い)。
@@ -362,7 +364,7 @@ class SongStage(QWidget):
                                                 SongRow)
         from neotja.player.playlist_view import PlaylistRow
         d = {"text": "", "right": "", "chip": None, "song": False, "back": False, "dim": False,
-             "num": "", "flash": False, "head": False}
+             "num": "", "flash": False, "head": False, "tool": False}
         if isinstance(w, BackRow):
             d.update(text="戻る", back=True)
         elif isinstance(w, SongRow):
@@ -382,7 +384,8 @@ class SongStage(QWidget):
             d.update(text=w.name)
         elif isinstance(w, QPushButton):
             d.update(text=_plain(w.text()), chip=getattr(w, "dot_color", None),
-                     right=getattr(w, "stage_right", ""))
+                     right=getattr(w, "stage_right", ""),
+                     tool=getattr(w, "stage_tool", False))
         folder = self._folder_of(w)
         if folder in self._counts:
             d["right"] = "%d曲" % self._counts[folder]
@@ -635,6 +638,8 @@ class SongStage(QWidget):
         on = t
         fill = look.mix(BACK if d["back"] else ROW, look.SELECT, on)
         ink = look.mix(QColor(225, 225, 226), look.TEXT_ON, on)
+        if d["tool"]:           # 曲ではない行: 塗らずに縁だけ。選ぶと青
+            fill, ink = look.mix(look.BASE, BLUE, on), QColor(235, 235, 236)
         if d["dim"]:
             ink = look.mix(ink, fill, 0.55)
         if d["flash"]:
@@ -645,6 +650,11 @@ class SongStage(QWidget):
             poly.addPolygon(QPolygonF([QPointF(x, y), QPointF(end, y),
                                        QPointF(end, y + h), QPointF(x - h * K, y + h)]))
             p.fillPath(poly, look.BASE if d["head"] and on < 0.01 else fill)
+            if d["tool"]:
+                p.setPen(QPen(look.mix(QColor(110, 110, 111), BLUE, on), max(1.0, 2.5 * s)))
+                p.setBrush(Qt.NoBrush)
+                p.drawPolyline(QPolygonF([QPointF(end, y + 1), QPointF(x, y + 1),
+                                          QPointF(x - h * K, y + h - 1), QPointF(end, y + h - 1)]))
         if part == "right":
             look.text_at(p, right - 60 * s, y + h / 2, d["right"],
                          (36 + 18 * t) * s * (.6 if d["dim"] else .85), ink, right=True)
@@ -666,6 +676,17 @@ class SongStage(QWidget):
             p.drawPolyline(QPolygonF([QPointF(ax + r, cy - r * 1.25), QPointF(ax - r * .3, cy),
                                       QPointF(ax + r, cy + r * 1.25)]))
             tx = ax + r + 26 * s
+        if d["tool"]:           # 上下の矢印
+            r = h * .2
+            p.setPen(QPen(ink, h * .05, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.setBrush(Qt.NoBrush)
+            for ax, e in ((tx + r * .5, -1), (tx + r * 1.7, 1)):
+                p.drawLine(QPointF(ax, cy - r), QPointF(ax, cy + r))
+                p.drawPolyline(QPolygonF([QPointF(ax - r * .45, cy + e * r * .5),
+                                          QPointF(ax, cy + e * r),
+                                          QPointF(ax + r * .45, cy + e * r * .5)]))
+            tx += r * 2.2 + 26 * s
+            px *= .84
         if d["num"]:
             look.text_at(p, tx, cy, d["num"], px * .62, look.mix(ink, fill, .35))
             tx += 64 * s

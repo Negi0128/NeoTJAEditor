@@ -63,6 +63,10 @@ class StageTests(unittest.TestCase):
         self.lib.show_folders()
         wait(300)
         self.assertEqual(self.texts(), ["戻る", "ためし", "フォルダを追加"])
+        for _ in range(60):                 # 曲の数は裏で数える
+            if self.st.describe(self.st.items[1])["right"]:
+                break
+            wait(50)
         self.assertEqual(self.st.describe(self.st.items[1])["right"], "6曲")
         self.assertEqual(self.st.describe(self.st.items[1])["chip"].name(), "#12484c")
         self.click(1)
@@ -70,7 +74,7 @@ class StageTests(unittest.TestCase):
 
     def test_click_selects_then_decides(self):
         self.open_folder()
-        self.assertEqual(self.texts(), ["戻る", "並べ替え"] + ["曲%d" % i for i in range(6)])
+        self.assertEqual(self.texts(), ["戻る", "並び替え"] + ["曲%d" % i for i in range(6)])
         self.assertEqual(self.st.index, -1)
         chosen = []
         self.lib.song_chosen.connect(chosen.append)
@@ -103,7 +107,14 @@ class StageTests(unittest.TestCase):
         from neotja.player import song_lists
         self.open_folder()
         before = self.st.describe(self.st.items[1])["right"]
-        self.click(1)
+        self.click(1)                       # 板が出て、選ぶと閉じる
+        wait(300)
+        pn = self.lib.sort_panel
+        self.assertTrue(pn.isVisible())
+        self.assertEqual([i.text for i in pn.items if i.picked], [before])
+        pn.move_by(1)
+        pn.decide()
+        self.assertFalse(pn.isVisible())
         wait(300)
         after = self.st.describe(self.st.items[1])["right"]
         self.assertNotEqual(before, after)

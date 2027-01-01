@@ -36,6 +36,8 @@ _SETTINGS_KEYS = (
     # 難易度選択: 譜面ごとのジャケット・背景(表示用)と、表示の ON/OFF。
     "player_chart_art", "player_show_jacket", "player_show_bg", "player_show_lyric",
     "player_wasapi_exclusive", "player_clear_voice", "player_window_mode",
+    # 演奏オプション(player/play_options.py)。
+    "player_opt_speed", "player_opt_doron", "player_opt_abekobe", "player_opt_random",
     # 連続再生の板(手動/自動・待ち・録画の仕方・画質)。default_settings() と
     # 両方に要る(片方だけだと再起動で戻る)。
     "player_playlist_auto", "player_playlist_wait",
@@ -386,6 +388,11 @@ def default_settings() -> dict:
         "player_wasapi_exclusive": False,
         # Player のクリアボイス。Editor の「クリアボイス」(clear_voice_enabled)とは別。
         "player_clear_voice": True,
+        # 演奏オプション: はやさ(HS に掛ける)・ドロン・あべこべ・ランダム(0=なし)。
+        "player_opt_speed": 1.0,
+        "player_opt_doron": False,
+        "player_opt_abekobe": False,
+        "player_opt_random": 0,
         # Player を窓のまま出す。False なら Player のあいだ枠の無い全画面。
         "player_window_mode": False,
         # 連続再生の板で最後に選んだもの。rec_quality が None なら録画の既定。

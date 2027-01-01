@@ -853,8 +853,8 @@ class SettingsPanel(QFrame):
                # 音に対する譜面の時刻のずれ(＋で音符が遅く来る)。オートにも効く。
                ("player_global_offset", "全体OFFSET", -200, 200, 0, "ms"))
 
-    ROWS = (("player_auto", "オート演奏"),
-            ("player_show_jacket", "ジャケット"),
+    #: オートとクリアボイスは演奏オプション(play_options)に置く。
+    ROWS = (("player_show_jacket", "ジャケット"),
             ("player_show_bg", "背景"),
             ("player_show_lyric", "LYRIC"),
             ("player_show_fps", "FPS表示"),
@@ -862,8 +862,7 @@ class SettingsPanel(QFrame):
     #: 既定が OFF の項目(ほかは ON)。
     DEFAULT_OFF = ("player_show_fps", "player_wasapi_exclusive", "player_window_mode")
     #: 音量の上に置く切り替え。
-    AUDIO_ROWS = (("player_wasapi_exclusive", "WASAPI Exclusive"),
-                  ("player_clear_voice", "クリアボイス"))
+    AUDIO_ROWS = (("player_wasapi_exclusive", "WASAPI Exclusive"),)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -875,13 +874,6 @@ class SettingsPanel(QFrame):
         self.lbl_head = QLabel("設定")
         self.lbl_head.setObjectName("setHead")
         head.addWidget(self.lbl_head)
-        # オート演奏は行(切り替え)にしたので、見出しの横の札は出さない。
-        self.lbl_auto = QLabel("オート演奏")
-        self.lbl_auto.setObjectName("panelBadge")
-        self.lbl_auto.setAlignment(Qt.AlignCenter)
-        head.addSpacing(14)
-        head.addWidget(self.lbl_auto, 0, Qt.AlignVCenter)
-        self.lbl_auto.hide()
         head.addStretch(1)
         self.btn_close = GlassPill("戻る", "back")
         self.btn_close.clicked.connect(self.closed)
@@ -1019,7 +1011,6 @@ class SettingsPanel(QFrame):
         self.grid.gap_rows = tuple(self._gap_rows)
         f = thin_font(30 * s, QFont.Bold)
         self.lbl_head.setFont(f)
-        self.lbl_auto.setFixedSize(int(104 * s), int(30 * s))
         for lbl in self.labels:
             lbl.setFont(thin_font(20 * s, QFont.DemiBold))
         self.btn_close.scale = s
@@ -1218,6 +1209,9 @@ class DifficultyPage(QWidget):
         self.btn_back = FlatButton("戻る", True, self)
         self.btn_back.clicked.connect(lambda: self.sound_requested.emit("back"))
         self.btn_back.clicked.connect(self.back_requested)
+        self.btn_options = FlatButton("演奏オプション", parent=self)
+        self.btn_options.clicked.connect(lambda: self.sound_requested.emit("don"))
+        self.btn_options.clicked.connect(self.open_options)
         self.btn_settings = FlatButton("設定", parent=self)
         self.btn_settings.clicked.connect(lambda: self.sound_requested.emit("don"))
         self.btn_settings.clicked.connect(self.toggle_settings)
@@ -1232,9 +1226,11 @@ class DifficultyPage(QWidget):
         self.btn_record.clicked.connect(lambda: self.sound_requested.emit("don"))
         self.btn_record.clicked.connect(
             lambda: self.current_course() and self.record_requested.emit(self.path, self.current_course()))
-        self.lbl_auto = QLabel("オート演奏", self)
-        self.lbl_auto.setObjectName("autoBadge")
-        self.lbl_auto.setAlignment(Qt.AlignCenter)
+        #: 演奏オプションの板。
+        from neotja.player.option_panel import OptionPanel
+        self.options = OptionPanel(self)
+        self.options.sound_requested.connect(self.sound_requested)
+        self.options.changed.connect(self._on_option)
 
         self.settings = SettingsPanel(self)
         self.settings.hide()
@@ -1264,7 +1260,7 @@ class DifficultyPage(QWidget):
         self._move.setTimerType(Qt.PreciseTimer)
         self._move.setInterval(6)
         self._move.timeout.connect(self._tick)
-        for b in (self.btn_back, self.btn_settings, self.btn_record):
+        for b in (self.btn_back, self.btn_options, self.btn_settings, self.btn_record):
             b.installEventFilter(self)
 
         self.setStyleSheet(self._qss(1.0))
@@ -1278,7 +1274,7 @@ class DifficultyPage(QWidget):
         """札の (伸び具合, 白さ) の行き先。"""
         if slot != self.selected:
             return 0.0, 0.0
-        off = any(b.hasFocus() for b in (self.btn_back, self.btn_settings, self.btn_record))
+        off = any(b.hasFocus() for b in (self.btn_back, self.btn_options, self.btn_settings, self.btn_record))
         return 1.0, 0.25 if off else 1.0
 
     def _start_move(self):
@@ -1312,10 +1308,7 @@ class DifficultyPage(QWidget):
     # ------------------------------------------------------------------
     # 曲
     def set_song(self, path):
-        self._sync_auto_badge()
-        self._set_song(path)
-
-    def _set_song(self, path):
+        self.options.close_panel()
         self.path = path
         info = song_lists.song_info(path)
         self.title = info.get("title", "")
@@ -1426,6 +1419,10 @@ class DifficultyPage(QWidget):
 
     def keyPressEvent(self, ev):
         k = ev.key()
+        if k == Qt.Key_F1 and not ev.modifiers():
+            if not ev.isAutoRepeat():
+                self.toggle_auto()
+            return
         if k == Qt.Key_Escape:
             if self.settings_open():
                 self.settings.closed.emit()     # 戻る音と、閉じる動き
@@ -1469,9 +1466,9 @@ class DifficultyPage(QWidget):
 
     def _pad_items(self):
         """太鼓のキーでたどる順(見た目の左から、上の段・下の段)。
-        コース・戻る・設定・録画。端まで行ったら反対の端へ。"""
+        コース・戻る・演奏オプション・設定・録画。端まで行ったら反対の端へ。"""
         return ([s for s in SLOTS if self.slot_available(s)]
-                + [b for b in (self.btn_back, self.btn_settings, self.btn_record)
+                + [b for b in (self.btn_back, self.btn_options, self.btn_settings, self.btn_record)
                    if b.isVisible() and b.isEnabled()])
 
     def _pad_key(self, ev):
@@ -1545,13 +1542,41 @@ class DifficultyPage(QWidget):
             pass
         if key == "player_show_bg":
             self._layout()
-        self._sync_auto_badge()
         self.update()
 
-    def _sync_auto_badge(self):
-        """「オート演奏」の札はオートのときだけ。"""
-        self.lbl_auto.setVisible(bool(self.cfg.get("player_auto", True)))
+    # ------------------------------------------------------------------
+    # 演奏オプション
+    def open_options(self):
+        from neotja.player import play_options as po
+        from neotja.player.option_panel import Item
+        self.options.open("演奏オプション", [
+            Item(key, name, values, next(i for i, v in enumerate(values)
+                                         if v[0] == po.value(self.cfg, key)))
+            for key, name, values, _d in po.ITEMS])
+
+    def _on_option(self, key, value):
+        self.cfg[key] = value
+        try:
+            self._save_cb()
+        except Exception:  # noqa: BLE001
+            pass
         self.update()
+
+    def toggle_auto(self):
+        """F1: 板を開かずにオートを切り替える。"""
+        from neotja.player import play_options as po
+        on = not po.value(self.cfg, "player_auto")
+        self.sound_requested.emit("don")
+        self._on_option("player_auto", on)
+        self.options.set_value("player_auto", on)
+
+    def event(self, ev):
+        # F1 は Editor の「打音の ON/OFF」(アプリ全体)なので、先に名乗る。
+        if (ev.type() == QEvent.ShortcutOverride and ev.key() == Qt.Key_F1
+                and not ev.modifiers()):
+            ev.accept()
+            return True
+        return super().event(ev)
 
     def _on_number_setting(self, key, value):
         """数の設定(連打秒速)。保存だけして、効くのは次に譜面を読むとき。
@@ -1615,15 +1640,11 @@ class DifficultyPage(QWidget):
             c.scale = k
             c.setGeometry(QRect(int(x), int((550 - dy) * k), int(cw * k), int(360 * k) + 1))
             x += (cw + 20) * k
-        x, w3 = self._left() + 110 * k, (1700 - 40) / 3.0
-        for b in (self.btn_back, self.btn_settings, self.btn_record):
+        x, bw = self._left() + 110 * k, (1700 - 60) / 4.0
+        for b in (self.btn_back, self.btn_options, self.btn_settings, self.btn_record):
             b.scale = k
-            b.setGeometry(int(x), int((950 - dy) * k), int(w3 * k), int(76 * k))
-            x += (w3 + 20) * k
-        # 「オート演奏」は曲名・副題の下(ジャケットの下の端にそろえる)。
-        jr = self.jacket_rect()
-        self.lbl_auto.setGeometry(int(jr.right() + 64 * k), int(jr.bottom() - 42 * k),
-                                  int(168 * k), int(42 * k))
+            b.setGeometry(int(x), int((950 - dy) * k), int(bw * k), int(76 * k))
+            x += (bw + 20) * k
         self.settings.apply_scale(s)
         qss = self._qss(s)
         if qss != self.styleSheet():        # 当て直しは 1 回 20ms かかる
@@ -1658,7 +1679,7 @@ class DifficultyPage(QWidget):
         vid = self._video_bg if self.show_bg() else None
         bg = self._bg_pixmap() if self.show_bg() and vid is None else None
         key = (self.width(), self.height(), dpr, self.title, self.subtitle,
-               self.lbl_auto.isHidden(), jacket.cacheKey() if jacket is not None else None)
+               tuple(self._badges()), jacket.cacheKey() if jacket is not None else None)
         if self._still[0] != key:
             pm = QPixmap(max(1, round(key[0] * dpr)), max(1, round(key[1] * dpr)))
             pm.setDevicePixelRatio(dpr)
@@ -1682,6 +1703,10 @@ class DifficultyPage(QWidget):
             p.fillRect(self.rect(), NAVY)       # 選曲と同じ黒
         p.drawPixmap(0, 0, self._still[1])
         p.end()
+
+    def _badges(self):
+        from neotja.player import play_options
+        return play_options.badges(self.cfg)
 
     def _paint_front(self, p):
         from neotja.player import look
@@ -1707,7 +1732,14 @@ class DifficultyPage(QWidget):
             p.setPen(QColor(150, 150, 151))
             p.drawText(jr, Qt.AlignCenter, "No\nImage")
         x = jr.right() + 64 * k
-        foot = 0 if self.lbl_auto.isHidden() else 56 * k
+        badges = self._badges()     # 効いている演奏オプション(ジャケットの下の端にそろえる)
+        foot = 56 * k if badges else 0
+        bx, by = x, jr.bottom() - 42 * k
+        for text in badges:
+            bw = QFontMetricsF(look.ui_font(24 * k)).horizontalAdvance(text) + 40 * k
+            p.fillRect(QRectF(bx, by, bw, 42 * k), QColor(232, 232, 233))
+            look.text_mid(p, bx + bw / 2, by + 21 * k, text, 24 * k, look.TEXT_ON)
+            bx += bw + 12 * k
         high = jr.height() - foot
         look.draw_song(p, x, jr.top() + high / 2, left + 1810 * k - x, high,
                        self.title, self.subtitle, 120 * k, 38 * k, k)
@@ -1718,14 +1750,8 @@ class DifficultyPage(QWidget):
         px = lambda v: max(8, int(round(v * s)))
         fam = ('font-family: "%s";' % ui) if ui else ""
         return f"""
-        QLabel#autoBadge {{ background-color: #3e3e3f; color: #e6e6e7; border: none; {fam}
-                           font-size: {px(20)}px;
-                           font-weight: 600; }}
         QFrame#diffSettings QLabel {{ color: #ffffff; background: transparent; {fam}
                                      font-size: {px(24)}px; font-weight: 600; }}
         QLabel#setHead {{ font-size: {px(30)}px; letter-spacing: 2px; }}
         QFrame#diffSettings QLabel#setLabel {{ font-size: {px(20)}px; }}
-        QFrame#diffSettings QLabel#panelBadge {{ background-color: rgba(31, 31, 31,200); color: #a1a1a1;
-                           border: 1px solid rgba(161, 161, 161,130); border-radius: {px(3)}px;
-                           font-size: {px(15)}px; font-weight: bold; }}
         """

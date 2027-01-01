@@ -2117,16 +2117,24 @@ class LibraryView(QWidget):
         self.page_folder.add_table(self.folder_stack)
         self.page_folder.search.textChanged.connect(lambda _t: self._search_timer.start())
         self.pages.addWidget(self.page_folder)
-        #: 一覧の「並べ替え」の行。押すたびに並べ方が替わる(右クリックで逆順)。
+        #: 一覧の「並び替え」の行。押すと選ぶ板が出る(右クリックで逆順)。
         self.sort_rows = {}
         for page in (self.page_recent, self.page_saved, self.page_folder):
-            b = QPushButton("並べ替え")
+            b = QPushButton("並び替え")
+            b.stage_tool = True
             b.setObjectName("quiet")
-            b.clicked.connect(lambda _=False, pg=page: self._next_sort(pg))
+            b.clicked.connect(lambda _=False, pg=page: self.open_sort(pg))
             b.setContextMenuPolicy(Qt.CustomContextMenu)
             b.customContextMenuRequested.connect(lambda _pos, pg=page: self._flip_sort(pg))
             page.tools.addWidget(b)
             self.sort_rows[page] = b
+        from neotja.player.option_panel import OptionPanel
+        self.sort_panel = OptionPanel(self)
+        self.sort_panel.sound_requested.connect(self.sound_requested)
+        self.sort_panel.picked.connect(self._on_sort_picked)
+        self.sort_panel.changed.connect(
+            lambda _k, v: self._on_sort_changed(self._sort_recent(), self._sort_mode(), v,
+                                                sound=False))
         self._sync_sort_bars()
         #: 検索の欄(PlayerHost が上の帯に置く)。いまの一覧の検索へ渡すだけ。
         self.search_box = TopSearch()
@@ -2166,11 +2174,30 @@ class LibraryView(QWidget):
             b.stage_right = song_lists.SORT_LABELS[m] + ("(逆)" if r else "")
         self.stage.touch()
 
-    def _next_sort(self, page):
+    def _sort_recent(self):
+        return self.pages.currentWidget() is self.page_recent
+
+    def _sort_mode(self):
+        return song_lists.sort_state(self.cfg, recent_view=self._sort_recent())[0]
+
+    def open_sort(self, page):
+        """並び替えの板。並べ方を選ぶと閉じる。"""
+        from neotja.player.option_panel import Item
+        from neotja.player.play_options import ON_OFF
         recent = page is self.page_recent
         modes = song_lists.SORT_MODES if recent else song_lists.SORT_MODES[1:]
-        m, _r = song_lists.sort_state(self.cfg, recent_view=recent)
-        self._on_sort_changed(recent, modes[(modes.index(m) + 1) % len(modes)], False)
+        m, r = song_lists.sort_state(self.cfg, recent_view=recent)
+        self._don()
+        self.sort_panel.open(
+            "並び替え",
+            [Item(k, song_lists.SORT_LABELS[k], picked=k == m) for k in modes]
+            + [Item("reverse", "逆順", ON_OFF, int(r))], modes.index(m))
+
+    def _on_sort_picked(self, mode):
+        recent = self._sort_recent()
+        r = song_lists.sort_state(self.cfg, recent_view=recent)[1]
+        self.sort_panel.close_panel()
+        self._on_sort_changed(recent, mode, r)
 
     def _flip_sort(self, page):
         recent = page is self.page_recent
@@ -2578,8 +2605,9 @@ class LibraryView(QWidget):
             self._cursor = new
         self.song_selected.emit(path)
 
-    def _on_sort_changed(self, recent_view, mode, reverse):
-        self._don()
+    def _on_sort_changed(self, recent_view, mode, reverse, sound=True):
+        if sound:
+            self._don()
         song_lists.set_sort_state(self.cfg, mode, reverse, recent_view=recent_view)
         self._save()
         self._sync_sort_bars()

@@ -54,7 +54,7 @@ class ManualPlayTests(unittest.TestCase):
             cfg['player_auto'] = False
             self.assertTrue(host.manual_play())
             host._begin_load('x.tja', 'Oni')
-            host._pl_session = {'index': 0}                 # プレイリストはいつもオート
+            host._pl_session = {'index': 0, 'pid': ''}                 # プレイリストはいつもオート
             self.assertFalse(host.manual_play())
             host._begin_load('x.tja', 'Oni')
             self.assertEqual(loads, [PLAY_MODE_WATCH, PLAY_MODE_PLAY, PLAY_MODE_WATCH])

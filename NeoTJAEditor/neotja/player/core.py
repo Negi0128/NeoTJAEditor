@@ -714,6 +714,9 @@ class PlayerCore:
     #: ジャンルの帯に出す名前。空なら置き場所から。連続再生ではプレイリストの題。
     genre_name = ""
 
+    #: 次の load() だけに効く演奏オプション(play_options.chosen の形)。
+    play_options = None
+
     def load(self, path, course_key=None, play_mode=PLAY_MODE_WATCH):
         """TJA を1つ読み込んで再生ウィンドウへ流す。成功したら True。
 
@@ -730,6 +733,11 @@ class PlayerCore:
         if course_key:
             self.course_override = course_key
         preview = self.build_preview(content)
+        opts, self.play_options = self.play_options, None
+        if opts:
+            from neotja.player import play_options
+            preview = play_options.apply(preview, opts)
+        self.dock.chart_preview.doron = bool(opts and opts.get("doron"))
         from neotja import genre
         preview["genre"] = self.genre_name or genre.for_path(path)
         clicks = self.analyzer.build_metronome_clicks(
