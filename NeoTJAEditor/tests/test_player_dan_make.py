@@ -229,6 +229,25 @@ class Flow(Base):
         self.assertEqual(got, ["cancel"])
         self.assertIs(self.host.body.currentWidget(), self.host.dan_page)
 
+    def test_type_numbers(self):
+        """打っている途中の数は入れない(「100」の「1」で、金合格が 1 にならない)。"""
+        page = self.page
+        page.set_draft(Draft(exams=[Exam("Good", ((50, 30),))]))
+        page.at = ("lim", 0, 0, 0)
+        QTest.keyClick(page, Qt.Key_Backspace)
+        self.assertEqual((page.editing, page._typed), (True, ""))
+        for k in (Qt.Key_1, Qt.Key_2, Qt.Key_0, Qt.Key_Backspace, Qt.Key_5):
+            QTest.keyClick(page, k)
+        self.assertEqual(page.draft.exams[0].limits, ((50, 30),))
+        QTest.keyClick(page, Qt.Key_F)
+        self.assertEqual((page.editing, page.draft.exams[0].limits), (False, ((125, 30),)))
+        QTest.keyClick(page, Qt.Key_Backspace)
+        QTest.keyClick(page, Qt.Key_Return)         # 空のまま決めたら、前の数
+        self.assertEqual(page.draft.exams[0].limits, ((125, 30),))
+        QTest.keyClick(page, Qt.Key_9)
+        QTest.keyClick(page, Qt.Key_Escape)
+        self.assertEqual((page.editing, page.draft.exams[0].limits), (False, ((125, 30),)))
+
     def test_pick_cancel_returns(self):
         self.lib.create_dan_pack()
         self.host.make_dan()

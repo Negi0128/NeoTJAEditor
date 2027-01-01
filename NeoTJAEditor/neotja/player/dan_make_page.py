@@ -39,11 +39,12 @@ class DanMakePage(QWidget):
         #: 保存してあるときの中身(違えば、やめるときに聞き直す)。
         self._saved = ""
         self.at = ("song", 0)
-        #: 直しているあいだか / 直す前の中身 / 続けて送った回数 / 打っている数字。
+        #: 直しているあいだか / 直す前の中身 / 続けて送った回数 / 打っている数字
+        #: (打っていなければ None。決めるまで中身には入れない)。
         self.editing = False
         self._before = None
         self._run = 0
-        self._typed = ""
+        self._typed = None
         #: 条件の種類で「外す」を出しているか / 「やめる」をもう一度待っているか。
         self._off = self._sure = False
         self._rects = {}
@@ -106,7 +107,7 @@ class DanMakePage(QWidget):
         if item == self.at:
             return
         self.at = item
-        self._typed, self._sure = "", False
+        self._typed, self._sure = None, False
         self.sound_requested.emit("ka")
         self.update()
 
@@ -142,7 +143,7 @@ class DanMakePage(QWidget):
             else:
                 d.turn_kind(j, n)
         else:
-            self._typed = ""
+            self._put_typed()
             v = self._value()
             step = (1 if self._run < 8 else 5 if self._run < 24 else 10 if self._run < 50 else 50)
             if self._kind_of_lim() == "Score":
@@ -169,8 +170,8 @@ class DanMakePage(QWidget):
         """直し終える。"""
         if not self.editing:
             return
+        self._put_typed()
         self.editing = False
-        self._typed = ""
         if self._off:
             self._off = False
             j = self.at[1]
@@ -183,7 +184,7 @@ class DanMakePage(QWidget):
         self.draft.rank, self.draft.gauge = self._before[0], self._before[1]
         self.draft.exams = copy.copy(self._before[2])
         self.editing = self._off = False
-        self._typed = ""
+        self._typed = None
         self.update()
 
     def decide(self):
@@ -291,12 +292,18 @@ class DanMakePage(QWidget):
         ev.accept()
 
     def _type(self, ch):
+        """数字を打つ。Backspace は、まず今の数を消して空にする。"""
         if not self.editing:
             self.decide()
-            self._typed = ""
-        self._typed = self._typed[:-1] if not ch else (self._typed + ch)[-7:]
-        self._set_value(int(self._typed or 0))
+        now = self._typed or ""
+        self._typed = now[:-1] if not ch else (now + ch).lstrip("0")[:7] or "0"
         self.update()
+
+    def _put_typed(self):
+        """打った数字を入れる。空のままなら、前の数に戻る。"""
+        text, self._typed = self._typed, None
+        if text:
+            self._set_value(int(text))
 
     def _s(self):
         return max(0.3, min(self.width() / 1920.0, self.height() / float(1080 - look.BAND_H)))
@@ -504,7 +511,7 @@ class DanMakePage(QWidget):
         off = self._off and self.at == ("kind", j)
         self._pill(p, ("kind", j), QRectF(r.x(), r.y(), 200, 30), "外す" if off else e.name)
         self._pill(p, ("per", j), QRectF(r.x() + 212, r.y(), 120, 30),
-                   "曲ごと" if e.per_song else "通し")
+                   "個別" if e.per_song else "共通")
         w = (r.width() - 20 - 36) / 3
         if off:
             p.setOpacity(.3)
@@ -531,4 +538,8 @@ class DanMakePage(QWidget):
                 look.text_at(p, q.right() - 8, cy, "▶", 17, QColor(INK), right=True)
             ink, edge = (INK, 0) if on else ("#ffffff", 1)
             _kantei(p, right, cy + 1, unit, 20, 4 * edge, ink, 1)
-            _kantei(p, right - 56, cy, "{:,}".format(lim[w]), 27, 5 * edge, ink, 1)
+            text = "{:,}".format(lim[w])
+            if on and self._typed is not None:
+                text = "{:,}".format(int(self._typed)) if self._typed else ""
+                p.fillRect(QRectF(right - 54, cy - 11, 2.5, 22), QColor(INK))
+            _kantei(p, right - 56, cy, text, 27, 5 * edge, ink, 1)
