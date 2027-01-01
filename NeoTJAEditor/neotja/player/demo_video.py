@@ -1,71 +1,68 @@
-"""Player の無音背景動画。
+"""Player の無音背景動画(難易度選択・曲名表示・結果画面)。
 
 - 難易度選択: 試聴の音源の時計に追従する(DEMOSTART・折り返しも音源に合わせる)。
 - 曲名表示: 難易度選択の動画をそのまま引き継ぎ(set_targets)、試聴が止まったら
   自分の時計で流し続ける(free_run。無音・ループ)。
 - 結果画面: 最初から自分の時計で流す(start(..., free=True))。
 
-音源への追従(2026-11-18 測り直し): QMediaPlayer は自分の時計で絵を出すので、
-頭出し(シーク)のあとに音源の時計から一定だけずれたまま走る。実測で、1080p・
-キーフレーム間隔 250 の H264 だと絵が常に 40〜45ms 先に出ていた(以前の
-「0.25 秒を超えたらシーク」では一度も直らない幅)。そこで:
-
-- ずれは**届いたフレームの時刻(startTime)と、その瞬間の音源の時計**の差で
-  測る(player.position() は粗く、出している絵と合わない)。音源の時計は
-  PlayerCore.demo_position() = 出力の遅れ(PortAudio の latency とワイヤレス調整)を
-  引いた「耳に届いている位置」。
-- 小さなずれ(DRIFT_START 以上)は再生速度を ±3% まで少し変えて寄せる
-  (シークすると絵が止まって見えるため)。DRIFT_STOP 未満で 1 倍へ戻す。
-- 大きなずれ(SEEK_SEC 超え)・折り返し・始めだけシークする。シークした直後は
-  追いつくまでフレームが続けて届くので、SETTLE_SEC のあいだは測らない。
+コマは再生画面の背景と同じ係(backdrop.FrameReader)で読む。別のプロセスが
+出す大きさへ縮めてから渡すので、GUI の手間は 1080p でも1秒あたり 65ms。
+前の QMediaPlayer + toImage は 1080p60 で 456ms かかり、遅い PC では画面が
+カクついた(2027-01-02)。音源の時計より前のコマのうち、いちばん新しいものを
+出すので、ずれは1コマに収まる。
 """
 import os
+import threading
 import time
 
-from PySide6.QtCore import QObject, QTimer, QUrl
-from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
+from PySide6.QtCore import QObject, QRectF, Qt, QTimer
+from PySide6.QtGui import QPainter
 
 VIDEO_EXTENSIONS = {'.mp4', '.webm', '.mov', '.mkv', '.avi', '.m4v'}
+
 
 def is_video_path(path):
     return os.path.splitext(str(path or ''))[1].lower() in VIDEO_EXTENSIONS
 
 
+def draw_cover(p, w, h, image):
+    """image を w x h の面いっぱいに敷く(はみ出しは切る)。"""
+    k = max(w / float(image.width()), h / float(image.height()))
+    sw, sh = w / k, h / k
+    p.save()
+    if abs(k * p.device().devicePixelRatioF() - 1.0) > 0.01:
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+    p.drawImage(QRectF(0, 0, w, h), image,
+                QRectF(round((image.width() - sw) / 2), round((image.height() - sh) / 2), sw, sh))
+    p.restore()
+
+
 class DemoVideo(QObject):
-    #: これを超えたらシークし直す(秒)。
-    SEEK_SEC = 0.4
-    #: 速度で寄せ始めるずれ / 1 倍へ戻すずれ(秒)。
-    DRIFT_START = 0.02
-    DRIFT_STOP = 0.008
-    #: 速度を変える上限(±)と、ずれ 1 秒あたりの変え方。
-    MAX_NUDGE = 0.03
-    GAIN = 0.6
-    #: シーク直後に測らない時間(秒)。
-    SETTLE_SEC = 0.35
-    #: ずれの平滑化(フレームごと)。
-    EMA = 0.2
+    #: 時計がこれより戻ったら / 先へ飛んだら、その位置から読み直す(秒)。
+    SEEK_BACK, SEEK_AHEAD = 0.15, 3.0
+    #: 読み直してから最初のコマが届くまで待つ上限(秒)。
+    GRACE = 5.0
 
     def __init__(self, core, frame_callback, clear_callback, parent=None):
         super().__init__(parent)
         self.core = core
         self._frame_callback = frame_callback
         self._clear_callback = clear_callback
-        self.player = self.sink = self.audio = None
         self.path = ""
         #: 音源の時計を見ずに、自分で流し続けているか(無音・ループ)。
         self.free = False
-        #: 最後に届いた絵(引き継ぎ先へすぐ渡すため)。
-        self.last_image = None
+        #: 最後に届いた絵(引き継ぎ先へすぐ渡すため)と、その時刻。
+        self.last_image, self._at = None, None
+        #: 動画の (幅, 高さ, fps, 長さ秒)。別のスレッドで調べ終わるまで None。
+        self._info = None
+        self._reader = None
+        #: 自分の時計が 0 だった時刻。最初のコマが届くまでは None(進めない)。
+        self._zero = None
         self._generation = 0
-        self._last_audio = None
-        self._loaded = False
-        #: 測ったずれ(動画 - 音源, 秒)。None はまだ測っていない。
-        self.drift = None
-        self._settle_until = 0.0
-        self._rate = 1.0
         self._timer = QTimer(self)
-        self._timer.setInterval(20)
-        self._timer.timeout.connect(self._sync)
+        self._timer.setTimerType(Qt.PreciseTimer)
+        self._timer.setInterval(10)
+        self._timer.timeout.connect(self._tick)
 
     def start(self, path, free=False):
         """path を読み込んで流す。free=True なら音源の時計を見ずに、
@@ -76,29 +73,15 @@ class DemoVideo(QObject):
         self.path = path
         self.free = bool(free)
         self._generation += 1
-        generation = self._generation
-        self.player = QMediaPlayer(self)
-        self.sink = QVideoSink(self)
-        self.audio = QAudioOutput(self)
-        self.audio.setVolume(0.0)
-        self.audio.setMuted(True)
-        self.player.setAudioOutput(self.audio)
-        self.player.setVideoSink(self.sink)
-        self.sink.videoFrameChanged.connect(
-            lambda frame: self._frame(generation, frame))
-        self.player.durationChanged.connect(
-            lambda ms: self._duration(generation, ms))
-        self.player.mediaStatusChanged.connect(
-            lambda status: self._status(generation, status))
-        self.player.errorOccurred.connect(
-            lambda *_: self._failed(generation))
-        if self.free:
-            self.player.setLoops(QMediaPlayer.Loops.Infinite)
-        self.player.setSource(QUrl.fromLocalFile(os.path.abspath(path)))
-        if self.free:
-            self.player.play()
-        else:
-            self._timer.start()
+        found = self._found = []
+
+        def probe():
+            from neotja.player.backdrop import probe_video
+            found.append(probe_video(path))
+        threading.Thread(target=probe, name="neotja-demoprobe", daemon=True).start()
+        self._timer.start()
+
+    _found = None
 
     def set_targets(self, frame_callback, clear_callback):
         """絵を渡す先を替える(難易度選択 → 曲名表示など)。最後の絵はすぐ渡す。"""
@@ -113,158 +96,95 @@ class DemoVideo(QObject):
         if self.free:
             return
         self.free = True
-        self._timer.stop()
-        player = self.player
-        if player is None:
-            return
-        player.setLoops(QMediaPlayer.Loops.Infinite)
-        self._set_rate(1.0)
-        if player.playbackState() != QMediaPlayer.PlayingState:
-            player.play()
+        if self._at is not None:
+            self._zero = time.monotonic() - self._at
 
     def stop(self):
         self._generation += 1
         self._timer.stop()
-        self._loaded = False
-        self._last_audio = None
-        self.last_image = None
-        self.drift = None
-        self._rate = 1.0
-        if self.player is not None:
-            self.player.stop()
-            self.player.setSource(QUrl())
-            self.player.deleteLater()
-        for obj in (self.sink, self.audio):
-            if obj is not None:
-                obj.deleteLater()
-        self.player = self.sink = self.audio = None
+        self._close()
+        self._found = self._info = self.last_image = None
         if self.core is not None and not self.free:
             self.core.set_demo_video_duration(None)
         self._clear_callback()
 
-    def _duration(self, generation, ms):
-        if (generation == self._generation and ms > 0 and not self.free
-                and self.core is not None):
-            self.core.set_demo_video_duration(ms / 1000.0)
+    # ------------------------------------------------------------------
+    def _close(self):
+        reader, self._reader = self._reader, None
+        self._at = self._zero = None
+        if reader is not None:
+            reader.close()
 
-    def _status(self, generation, status):
-        if generation != self._generation or self.player is None:
-            return
-        if self.free:
-            if status == QMediaPlayer.InvalidMedia:
-                self._failed(generation)
-            elif (status in (QMediaPlayer.LoadedMedia, QMediaPlayer.BufferedMedia)
-                  and self.player.playbackState() != QMediaPlayer.PlayingState):
-                self.player.play()
-            return
-        if status in (QMediaPlayer.LoadedMedia, QMediaPlayer.BufferedMedia):
-            self._loaded = True
-            self._sync()
-        elif status == QMediaPlayer.EndOfMedia and self.core.demo_ready():
-            self.core.restart_demo()
-            self._last_audio = None
-            self._sync()
-        elif status == QMediaPlayer.InvalidMedia:
-            self._failed(generation)
+    def _size(self):
+        """読む大きさ。画面いっぱいに敷いたときの実寸(元より大きくはしない)。"""
+        from neotja.player.backdrop import decode_size
+        w, h = self._info[0], self._info[1]
+        page = self.parent()
+        page = getattr(page, "body", page)
+        want = h
+        if page is not None and hasattr(page, "devicePixelRatioF"):
+            want = max(page.height(), page.width() * h / float(w)) * page.devicePixelRatioF()
+        return decode_size(w, h, round(want))
 
-    def _failed(self, generation):
-        if generation == self._generation:
+    def _open(self, at):
+        from neotja.player.backdrop import MAX_FPS, FrameReader
+        self._close()
+        w, h = self._size()
+        self._reader = FrameReader(self.path, at, w, h, min(self._info[2], MAX_FPS))
+
+    def _probed(self):
+        """動画を調べ終わったか。読めない動画なら、ここで止める。"""
+        if self._info is not None:
+            return True
+        if not self._found:
+            return False
+        self._info = self._found[0]
+        if self._info is None:
             self.stop()
+            return False
+        if not self.free and self.core is not None and self._info[3]:
+            self.core.set_demo_video_duration(self._info[3])
+        return True
 
-    def _frame(self, generation, frame):
-        if generation != self._generation or not frame.isValid():
-            return
-        self._measure(frame)
-        # 絵にする(toImage は 1080p で 1コマ約 10ms)のは、描けるときに
-        # いちばん新しいコマだけ。届くたびに直すと GUI がそれで埋まり、
-        # 画面を描けるのが毎秒 4〜7 コマに落ちていた。
-        self._pending_frame = frame
-        if not self._convert_queued:
-            self._convert_queued = True
-            QTimer.singleShot(0, lambda g=generation: self._convert(g))
+    def _now(self):
+        """いま出すべき動画の秒。まだ決まらなければ None。"""
+        if self.free:
+            if self._reader is None:
+                return 0.0
+            return self._reader.start if self._zero is None else time.monotonic() - self._zero
+        if self.core is None or not self.core.demo_ready():
+            return None
+        return max(0.0, self.core.demo_position())
 
-    _pending_frame = None
-    _convert_queued = False
-
-    def _convert(self, generation):
-        self._convert_queued = False
-        frame, self._pending_frame = self._pending_frame, None
-        if frame is None or generation != self._generation:
+    def _tick(self):
+        if not self._probed():
             return
-        image = frame.toImage()
-        if not image.isNull():
-            self.last_image = image
-            self._frame_callback(image)
-
-    def _measure(self, frame):
-        """届いたフレームの時刻と音源の時計の差を、平らにして持つ。"""
-        if self.free or self.core is None or self.player is None:
+        t, end = self._now(), self._info[3]
+        if t is None:
             return
-        if time.monotonic() < self._settle_until:
-            return
-        try:
-            if not self.core.demo_playing():
+        r = self._reader
+        if end and t >= end - 0.5 / self._info[2]:      # 終わりまで来た。頭へ
+            if self.free:
+                t, r = 0.0, None
+            elif t >= end:
+                self.core.restart_demo()
                 return
-            pts = frame.startTime()
-            if pts is None or pts < 0:
-                return
-            err = pts / 1e6 - float(self.core.demo_position())
-        except Exception:  # noqa: BLE001
+        head = None if r is None else r.start if self._at is None else self._at
+        if (r is None or t < head - self.SEEK_BACK
+                or t > head + self.SEEK_AHEAD
+                and (self._at is not None or time.monotonic() - r.started_at > self.GRACE)):
+            if r is not None and r.eof and self._at is not None and t > head:
+                if self.free:                           # 長さの分からない動画の終わり
+                    self._open(0.0)
+                return                                  # 音源だけ先へ。最後の絵のまま
+            self._open(t)
+            r = self._reader
+        got = r.take(t)
+        if got is None:
             return
-        if abs(err) > 5.0:
-            return                     # 折り返しの境目など。_sync に任せる
-        self.drift = err if self.drift is None else (
-            self.drift + (err - self.drift) * self.EMA)
-
-    def _seek(self, position):
-        self.player.setPosition(round(position * 1000))
-        self.drift = None
-        self._settle_until = time.monotonic() + self.SETTLE_SEC
-        self._set_rate(1.0)
-
-    def _set_rate(self, rate):
-        rate = round(float(rate) / 0.005) * 0.005
-        if abs(rate - self._rate) < 1e-6:
-            return
-        self._rate = rate
-        player = self.player
-        if player is not None:
-            try:
-                player.setPlaybackRate(rate)
-            except Exception:  # noqa: BLE001
-                pass
-
-    def _nudge(self):
-        """測ったずれを速度で寄せる(先なら少し遅く、後なら少し速く)。"""
-        d = self.drift
-        if d is None:
-            return
-        if abs(d) < self.DRIFT_STOP:
-            self._set_rate(1.0)
-        elif abs(d) >= self.DRIFT_START or self._rate != 1.0:
-            k = max(-self.MAX_NUDGE, min(self.MAX_NUDGE, d * self.GAIN))
-            self._set_rate(1.0 - k)
-
-    def _sync(self):
-        player = self.player
-        if player is None or not self._loaded or self.free:
-            return
-        if not self.core.demo_ready():
-            player.pause()
-            return
-        position = max(0.0, self.core.demo_position())
-        wrapped = self._last_audio is not None and position < self._last_audio - .05
-        coarse = abs(player.position() / 1000.0 - position)
-        far = (self.drift is not None and abs(self.drift) > self.SEEK_SEC) or (
-            self.drift is None and coarse > self.SEEK_SEC
-            and time.monotonic() >= self._settle_until)
-        if self._last_audio is None or wrapped or far:
-            self._seek(position)
-        else:
-            self._nudge()
-        self._last_audio = position
-        if self.core.demo_playing():
-            if player.playbackState() != QMediaPlayer.PlayingState:
-                player.play()
-        elif player.playbackState() == QMediaPlayer.PlayingState:
-            player.pause()
+        self._at, image, buf = got
+        image._keep = buf           # 絵は buf の中身を指すだけ。絵より先に消さない
+        if self.free and self._zero is None:
+            self._zero = time.monotonic() - self._at
+        self.last_image = image
+        self._frame_callback(image)

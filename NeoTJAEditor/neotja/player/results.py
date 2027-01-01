@@ -417,7 +417,7 @@ class ResultsPage(QWidget):
         """背景動画の1コマ(PlayerHost の DemoVideo から。無音・ループ)。"""
         if image is None or image.isNull():
             return
-        self._video_bg = QPixmap.fromImage(image)
+        self._video_bg = image      # QPixmap へ直さずに、そのまま敷く(demo_video.draw_cover)
         self._bg_scaled = None
         self.update()
 
@@ -502,7 +502,7 @@ class ResultsPage(QWidget):
             self.update(self._map(self.GAUGE_AREA).toAlignedRect())
 
     def _bg_pixmap(self):
-        source = self._video_bg if self._video_bg is not None else self._bg
+        source = self._bg
         if source is None:
             return None
         size = self.size()
@@ -519,12 +519,20 @@ class ResultsPage(QWidget):
         s, ox, oy = self._place()
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        bg = self._bg_pixmap() if self.cfg.get("player_show_bg", True) else None
-        p.fillRect(self.rect(), NAVY)
-        if bg is not None:
+        show = self.cfg.get("player_show_bg", True)
+        vid = self._video_bg if show else None
+        bg = self._bg_pixmap() if show and vid is None else None
+        if vid is not None:
+            from neotja.player.demo_video import draw_cover
+            draw_cover(p, self.width(), self.height(), vid)
+        elif bg is not None:
             p.drawPixmap(0, 0, bg)
+        else:
+            p.fillRect(self.rect(), NAVY)
+        over = vid is not None or bg is not None
+        if over:
             p.fillRect(self.rect(), QColor(18, 18, 19, 140))
-        p.drawPixmap(0, 0, self._still_pixmap(bg is not None))
+        p.drawPixmap(0, 0, self._still_pixmap(over))
         p.translate(ox, oy)
         p.scale(s, s)
         self._paint_gauge(p)

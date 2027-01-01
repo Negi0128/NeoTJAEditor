@@ -1868,7 +1868,7 @@ class DifficultyPage(QWidget):
         if self._still[0] != key:
             pm = QPixmap(max(1, round(key[0] * dpr)), max(1, round(key[1] * dpr)))
             pm.setDevicePixelRatio(dpr)
-            pm.fill(NAVY if vid is None else Qt.transparent)        # 選曲と同じ黒
+            pm.fill(NAVY if vid is None else self.DIM)      # 選曲と同じ黒・動画を暗くする分
             q = QPainter(pm)
             if bg is not None:
                 q.drawPixmap(0, 0, bg)
@@ -1879,11 +1879,8 @@ class DifficultyPage(QWidget):
         p = QPainter(self)
         w, h = self.width(), self.height()
         if vid is not None:
-            k = max(w / float(vid.width()), h / float(vid.height()))
-            sw, sh = w / k, h / k
-            p.drawImage(QRectF(0, 0, w, h), vid,
-                        QRectF((vid.width() - sw) / 2, (vid.height() - sh) / 2, sw, sh))
-            p.fillRect(self.rect(), self.DIM)
+            from neotja.player.demo_video import draw_cover
+            draw_cover(p, w, h, vid)
         p.drawPixmap(0, 0, self._still[1])
         # 効いている演奏オプション(ジャケットの下の端にそろえる)。
         k, jr = self._k(), self.jacket_rect()

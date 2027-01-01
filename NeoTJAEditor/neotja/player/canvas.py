@@ -113,7 +113,7 @@ class Canvas(QWidget):
         """背景動画の1コマ(PlayerHost の DemoVideo から)。静止画より優先する。"""
         if image is None or image.isNull():
             return
-        self._video_bg = QPixmap.fromImage(image)
+        self._video_bg = image      # QPixmap へ直さずに、そのまま敷く(demo_video.draw_cover)
         self._bg_scaled = None
         if self.cfg.get("player_show_bg", True):
             self.update()
@@ -132,7 +132,7 @@ class Canvas(QWidget):
         """ボタンなどを置く。"""
 
     def _bg_pixmap(self):
-        source = self._video_bg if self._video_bg is not None else self._bg
+        source = self._bg
         if source is None or not self.cfg.get("player_show_bg", True):
             return None
         size = self.size()
@@ -144,15 +144,24 @@ class Canvas(QWidget):
         return self._bg_scaled
 
     def paintEvent(self, ev):
-        bg = self._bg_pixmap()
-        over = bg is not None
+        from neotja.player import look
+        look.own_all(self)
+        vid = self._video_bg if self.cfg.get("player_show_bg", True) else None
+        bg = self._bg_pixmap() if vid is None else None
+        over = bg is not None or vid is not None
         dpr = self.devicePixelRatioF()
-        key = (self.width(), self.height(), dpr, over)
+        key = (self.width(), self.height(), dpr, vid is not None,
+               bg.cacheKey() if bg is not None else None)
         if self._still[0] != key:
             pm = QPixmap(max(1, round(key[0] * dpr)), max(1, round(key[1] * dpr)))
             pm.setDevicePixelRatio(dpr)
-            pm.fill(Qt.transparent)
+            # 選曲と同じ黒か、背景を暗くしたもの。動画なら暗くする分だけ入れておく。
+            dim = QColor(18, 18, 19, self.DIM)
+            pm.fill(dim if vid is not None else NAVY)
             q = QPainter(pm)
+            if bg is not None:
+                q.drawPixmap(0, 0, bg)
+                q.fillRect(self.rect(), dim)
             q.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
             s, ox, oy = self.place()
             q.translate(ox, oy)
@@ -161,11 +170,9 @@ class Canvas(QWidget):
             q.end()
             self._still = (key, pm)
         p = QPainter(self)
-        if over:
-            p.drawPixmap(0, 0, bg)
-            p.fillRect(self.rect(), QColor(18, 18, 19, self.DIM))
-        else:
-            p.fillRect(self.rect(), NAVY)       # 選曲と同じ黒
+        if vid is not None:
+            from neotja.player.demo_video import draw_cover
+            draw_cover(p, self.width(), self.height(), vid)
         p.drawPixmap(0, 0, self._still[1])
         p.end()
 
