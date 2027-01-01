@@ -97,10 +97,27 @@ class ScoreStore:
         self._save()
         return rank + 1, best
 
+    def link(self, sig, path, course):
+        """読み込んだ譜面が何だったかを索引へ。移した・名前を変えた譜面はここで
+        成績とつながり、音符を直した譜面からは前の成績が外れる。"""
+        data, key = self._load(), _index_key(path, course)
+        now = sig if self.plays(sig) else None
+        if data["index"].get(key) == now:
+            return
+        if now is None:
+            del data["index"][key]
+        else:
+            data["index"][key] = now
+        self._save()
+
     def best(self, path, course):
-        """一覧用: その譜面の自己ベスト。まだなら None。"""
+        """一覧用: (自己ベストの点, いちばん良い王冠か None)。まだなら None。
+        王冠は点とは別に数える(フルコンボのあとで点だけ上がっても金のまま)。"""
+        from neotja.player.results import CROWNS, crown_kind
         plays = self.plays(self._load()["index"].get(_index_key(path, course), ""))
-        return plays[0] if plays else None
+        if not plays:
+            return None
+        return plays[0]["score"], max((crown_kind(e) for e in plays), key=CROWNS.index)
 
 
 def table(plays, mine=None):

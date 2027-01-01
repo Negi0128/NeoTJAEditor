@@ -41,6 +41,9 @@ ART_KEEP = 16
 #: 覚えておく曲名の絵の数。
 TEXT_KEEP = 24
 
+#: 自己ベストの点の右の端と、王冠の真ん中(窓の右の端から)。
+SCORE_X, CROWN_X = 322, 245
+
 
 class _ArtWorker(QThread):
     """選んだ曲の背景とジャケットを読む(絵だけ)。"""
@@ -405,13 +408,17 @@ class SongStage(QWidget):
             return getattr(w, "path", "") or ""
         return ""
 
+    #: (道, コース) → (自己ベストの点, 王冠) か None。PlayerHost が入れる。
+    best_of = staticmethod(lambda _path, _course: None)
+
     def describe(self, w):
         """行の部品 → 描くもの。"""
         from neotja.player.library_view import (BackRow, CategoryHead, GenreRow, PlaylistSongRow,
                                                 SongRow)
         from neotja.player.playlist_view import PlaylistRow
         d = {"text": "", "right": "", "chip": None, "song": False, "back": False, "dim": False,
-             "num": "", "flash": False, "head": False, "tool": False}
+             "num": "", "flash": False, "head": False, "tool": False, "score": "",
+             "crown": None}
         if isinstance(w, BackRow):
             d.update(text="戻る", back=True)
         elif isinstance(w, SongRow):
@@ -421,6 +428,9 @@ class SongStage(QWidget):
                      ("★%d" % c.level if c.level is not None else ""),
                      flash=w._flash or w.held,
                      num=str(w.index + 1) if isinstance(w, PlaylistSongRow) else "")
+            best = self.best_of(w.path, c.course) if c.course and not w.missing else None
+            if best is not None:
+                d.update(score="{:,}".format(best[0]), crown=best[1])
         elif isinstance(w, PlaylistRow):
             d.update(text=w.pl.get("title") or "", right="%d曲" % len(w.pl.get("items") or ()))
         elif isinstance(w, CategoryHead):
@@ -669,7 +679,7 @@ class SongStage(QWidget):
         room = self.width() - x
         out = []
         for part, width in (("left", self.width() - (ROW_X - K * 1080 - OUT - 150) * s + pad),
-                            ("right", 420 * s)):
+                            ("right", (620 if d["score"] else 420) * s)):
             if part == "right" and not d["right"]:
                 out.append(None)
                 continue
@@ -712,6 +722,7 @@ class SongStage(QWidget):
         if part == "right":
             look.text_at(p, right - 60 * s, y + h / 2, d["right"],
                          (36 + 18 * t) * s * (.6 if d["dim"] else .85), ink, right=True)
+            self._draw_best(p, s, d, y + h / 2, t, right, ink, fill)
             return
         if d["chip"] is not None:
             w = 16 * s
@@ -750,6 +761,10 @@ class SongStage(QWidget):
                 rx -= QFontMetricsF(look.ui_font(rpx)).horizontalAdvance(d["right"]) + 40 * s
             else:
                 rx -= look.text_at(p, rx, cy, d["right"], rpx, ink, right=True) + 40 * s
+                self._draw_best(p, s, d, cy, t, right, ink, fill)
+            if d["score"]:
+                rx = right - (SCORE_X + 30) * s - QFontMetricsF(
+                    look.ui_font(self._score_px(t) * s)).horizontalAdvance(d["score"])
         font = look.song_font if d["song"] else look.ui_font
         size, lines = look.fit_text(d["text"], font, px if d["song"] else px * .94,
                                     max(20.0, rx - tx), h * .9)
@@ -757,6 +772,20 @@ class SongStage(QWidget):
             look.text_at(p, tx, cy, lines[0], size, ink, font=font)
         else:
             look.draw_lines(p, tx, cy - len(lines) * size * look.LINE / 2, lines, size, font, ink)
+
+    @staticmethod
+    def _score_px(t):
+        return 27 + 13 * t
+
+    def _draw_best(self, p, s, d, cy, t, right, ink, fill):
+        """自己ベストの点と王冠(★の左。桁や王冠の有無で動かない列)。"""
+        if not d["score"]:
+            return
+        from neotja.player.results import paint_crown
+        look.text_at(p, right - SCORE_X * s, cy, d["score"], self._score_px(t) * s,
+                     look.mix(ink, fill, .3 * (1 - t)), right=True)
+        w = (62 + 48 * t) * s
+        paint_crown(p, QRectF(right - CROWN_X * s - w / 2, cy - w * .455, w, w * .91), d["crown"])
 
     def _paint_drop(self, p, s):
         if self._drag is None:
@@ -842,6 +871,14 @@ class SongStage(QWidget):
             if c.level is not None:
                 draw_outlined(p, "★%d" % c.level, look.song_font(76 * s),
                               206 * s, (890 - dy) * s, 76 * look.EDGE_LEVEL * s)
+        d = self._described(row)
+        if d["score"]:
+            from neotja.player.results import paint_crown
+            cy = (990 - dy) * s
+            if d["crown"]:
+                paint_crown(p, QRectF(78 * s, cy - 47 * s, 104 * s, 94 * s), d["crown"])
+            draw_outlined(p, d["score"], look.song_font(60 * s), (206 if d["crown"] else 84) * s,
+                          cy + 22 * s, 60 * look.EDGE_LEVEL * s)
         if getattr(row, "btn_star", None) is not None:
             self._paint_save(p, s, row)
         color = genre_color(row.path)

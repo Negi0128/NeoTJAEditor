@@ -1083,6 +1083,8 @@ class StageCard(CourseCard):
         super().__init__(slot, parent)
         #: 伸び具合と、白さ(コース以外のボタンへ移っているあいだは薄い)。
         self.t = self.lit = 0.0
+        #: 自己ベスト (点, 王冠)。選んでいるあいだだけ、いちばん下に出す。
+        self.best = None
 
     def box(self):
         """いまの札の四角(部品の中での場所)。"""
@@ -1132,6 +1134,16 @@ class StageCard(CourseCard):
             f = look.ui_font(px * s)
             w = QFontMetricsF(f).horizontalAdvance(text)
             look.text_at(p, r.center().x() - w / 2, cy, text, px * s, ink)
+        if self.best is not None and t > .3:
+            from neotja.player.results import paint_crown
+            score, crown = "{:,}".format(self.best[0]), self.best[1]
+            w = QFontMetricsF(look.ui_font(32 * s)).horizontalAdvance(score)
+            cw = 64 * s if crown else 0
+            x, cy = r.center().x() - (w + cw) / 2, y + 154 * s
+            p.setOpacity((t - .3) / .7)
+            if crown:
+                paint_crown(p, QRectF(x - 6 * s, cy - 28 * s, 60 * s, 55 * s), crown)
+            look.text_at(p, x + cw, cy, score, 32 * s, ink)
         p.end()
 
 
@@ -1414,12 +1426,20 @@ class DifficultyPage(QWidget):
         self.sound_requested.emit("don")
         self.play_requested.emit(self.path, course)
 
+    #: (道, コース) → (自己ベストの点, 王冠) か None。PlayerHost が入れる。
+    best_of = staticmethod(lambda _path, _course: None)
+
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        self._sync()                # 叩いて戻ってきたら自己ベストが変わっている
+
     def _sync(self):
         for slot, card in self.cards.items():
             key = self.slot_key(slot)
             card.setVisible(slot in self.slots())
             card.set_state(key, key in self.levels, self.levels.get(key),
                            slot == self.selected)
+            card.best = self.best_of(self.path, key) if key in self.levels else None
         ok = self.current_course() is not None
         self.btn_record.setEnabled(ok)
         self._start_move()

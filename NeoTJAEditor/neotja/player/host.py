@@ -196,6 +196,7 @@ class PlayerHost(QWidget):
         # 結果画面(通常プレイで譜面が終わったとき)。
         #: 自分で叩いた成績の控えと、いまの演奏に効いているオプションの印。
         self.scores = score_store.ScoreStore()
+        self.library.stage.best_of = self.difficulty.best_of = self.scores.best
         self._play_icons = []
         self.results = ResultsPage(config_data)
         self.body.addWidget(self.results)
@@ -910,9 +911,13 @@ class PlayerHost(QWidget):
                              if self._pl_session is None and self._calib is None else None)
         self._play_icons = (core.play_options or {}).get("icons") or []
         try:
-            return bool(core.load(path, course_key=course, play_mode=mode))
+            ok = bool(core.load(path, course_key=course, play_mode=mode))
         except Exception:  # noqa: BLE001
             return False
+        sig = getattr(core, "score_sig", "")
+        if ok and self._calib is None and isinstance(sig, str) and sig:
+            self.scores.link(sig, path, course)
+        return ok
 
     def _enter_play(self, path, course):
         """準備ができた。黒を挟んで再生画面へ移り、ふつうの頭から流す

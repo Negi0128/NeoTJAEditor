@@ -36,6 +36,8 @@ LABELS = (("good", "良", "#ff9b3c"), ("ok", "可", "#f0f0f0"), ("bad", "不可"
 GOOD_MS, OK_MS, BIN_MS = 25.0, 75.0, 5.0
 
 _crown_cache = {}
+#: 王冠の良い順(右ほど良い)。
+CROWNS = (None, "silver", "gold", "rainbow")
 
 
 def crown_kind(values):
@@ -123,6 +125,15 @@ def draw_crown_fallback(p, rect, kind):
     p.setBrush(brush)
     p.drawEllipse(c)
     p.restore()
+
+
+def paint_crown(p, rect, kind):
+    """王冠を1つ(素材が無ければ代わりの絵)。無い種類なら何も描かない。"""
+    pm = crown_pixmap(kind)
+    if pm is not None:
+        p.drawPixmap(QRectF(rect), pm, QRectF(pm.rect()))
+    elif kind:
+        draw_crown_fallback(p, rect, kind)
 
 
 _art = {}

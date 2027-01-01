@@ -190,8 +190,27 @@ class ScoreStoreTests(unittest.TestCase):
         self.assertEqual([(r, e["score"], me) for r, e, me in table(st.plays("x"), mine)],
                          [(1, 700, False), (2, 700, False), (5, 100, True)])
         again = ScoreStore(self.file)
-        self.assertEqual(again.best("a.tja", "Oni")["score"], 700)
+        self.assertEqual(again.best("a.tja", "Oni")[0], 700)
         self.assertIsNone(again.best("a.tja", "Edit"))
+
+    def test_best_for_lists_and_links(self):
+        from neotja.player.score_store import ScoreStore
+        st = ScoreStore(self.file)
+        full = dict(cleared=True, note_count=10)
+        self.assertIsNone(st.best('a.tja', 'Oni'))
+        st.add('s', 'a.tja', 'Oni', dict(full, score=900, good=5, ok=5))
+        st.add('s', 'a.tja', 'Oni', dict(full, score=950, good=9, bad=1))
+        # 王冠は点とは別に、いちばん良いもの。
+        self.assertEqual(st.best('a.tja', 'oni'), (950, 'gold'))
+        self.assertIsNone(st.best('a.tja', 'Hard'))
+        # 移した譜面は読み込んだときにつながり、音符を直した譜面からは外れる。
+        st.link('s', 'moved.tja', 'Oni')
+        st.link('other', 'a.tja', 'Oni')
+        again = ScoreStore(self.file)
+        self.assertEqual(again.best('moved.tja', 'Oni'), (950, 'gold'))
+        self.assertIsNone(again.best('a.tja', 'Oni'))
+        st.link('s', 'a.tja', 'Oni')            # 元に戻せば、また出る
+        self.assertEqual(st.best('a.tja', 'Oni'), (950, 'gold'))
 
     def test_broken_file_is_kept_aside(self):
         from neotja.player.score_store import ScoreStore

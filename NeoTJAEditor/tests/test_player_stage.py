@@ -87,6 +87,15 @@ class StageTests(unittest.TestCase):
         self.click(3)
         self.assertEqual(len(chosen), 1)
 
+    def test_best_score_and_crown(self):
+        self.st.best_of = lambda p, c: (1002340, 'gold') if p.endswith('s1.tja') else None
+        self.open_folder()
+        got = [(d['score'], d['crown']) for d in map(self.st.describe, self.st.items)]
+        self.assertEqual(got, [('', None)] * 3 + [('1,002,340', 'gold')] + [('', None)] * 4)
+        self.click(3)
+        wait(300)
+        self.assertFalse(self.st.grab().isNull())
+
     def test_neighbour_titles_are_made_ahead(self):
         self.open_folder()
         rows = [w for w in self.st.items if hasattr(w, "thumb")]
