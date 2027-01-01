@@ -10,6 +10,7 @@ from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import QWidget
 
 from neotja.player import dan_view, look
+from neotja.player.dan import Failed
 
 MAKE, EXPORT = dan_view.MAKE, dan_view.EXPORT
 MOVE = {Qt.Key_D: -1, Qt.Key_Left: -1, Qt.Key_K: 1, Qt.Key_Right: 1}
@@ -80,7 +81,8 @@ class DanPage(QWidget):
     def set_dans(self, dan_set, own=False):
         """own は NeoTJAEditor で作ったパック(右端に「作る」「書き出し」が付く)。"""
         self._path, self.title = dan_set.path, dan_set.name
-        self.dans = [None] + list(dan_set.dans)
+        # 読めなかった段位は、わけを見せるために後ろへ並べる(決められない)。
+        self.dans = [None] + list(dan_set.dans) + list(dan_set.failed)
         if own:
             self.dans += [MAKE] + [EXPORT] * bool(dan_set.dans)
         self.index = min(self._seen.get(self._path, 1), len(self.dans) - 1)
@@ -90,7 +92,7 @@ class DanPage(QWidget):
     def refresh(self):
         """合格の印・自己ベスト・名札を読み直す。"""
         from neotja.player.results import nameplate_pixmap
-        self._records = [(self.record_of(d) if d and not isinstance(d, str) else None) or {}
+        self._records = [(self.record_of(d) if d and not isinstance(d, (str, Failed)) else None) or {}
                          for d in self.dans]
         self._nameplate = nameplate_pixmap(self.cfg)
         self._bodies, self._tabs = {}, {}
@@ -104,9 +106,9 @@ class DanPage(QWidget):
         self.update()
 
     def current(self):
-        """選んでいる段位。「戻る」「作る」「書き出し」なら None。"""
+        """選んでいる段位。「戻る」「作る」「書き出し」と、読めない段位なら None。"""
         d = self.dans[self.index]
-        return None if isinstance(d, str) else d
+        return None if isinstance(d, (str, Failed)) else d
 
     # --- 選ぶ ------------------------------------------------------------
     def move_to(self, index, way=0):
@@ -141,6 +143,9 @@ class DanPage(QWidget):
         if self.dans[self.index] == EXPORT:
             self.sound_requested.emit("don")
             self.export_requested.emit()
+            return
+        if isinstance(self.dans[self.index], Failed):
+            self.sound_requested.emit("error")
             return
         if dan is None:
             self.go_back()
@@ -226,6 +231,7 @@ class DanPage(QWidget):
         if pm is None:
             d, rec = self.dans[k], self._records[k]
             pm = self._layer(
+                (lambda q: dan_view.paint_failed(q, d)) if isinstance(d, Failed) else
                 lambda q: d and not isinstance(d, str) and dan_view.paint_body(
                     q, d, rec.get("seal"), rec.get("best"), art), Qt.transparent)
             while len(self._bodies) >= KEEP:
@@ -259,7 +265,8 @@ class DanPage(QWidget):
             q.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
             q.scale(s, s)
             dan_view.paint_tab(q, QRectF(0, 0, dan_view.TAB_W, dan_view.TAB_H),
-                               d if d is None or isinstance(d, str) else d.title, sheet)
+                               d if d is None or isinstance(d, str) else d.title, sheet,
+                               isinstance(d, Failed))
             q.end()
             self._tabs[k] = pm
         return pm

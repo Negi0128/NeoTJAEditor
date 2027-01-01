@@ -85,6 +85,22 @@ class DanFlow(unittest.TestCase):
         self.host.body._finish_now()
         self.assertIs(self.host.body.currentWidget(), self.host.home)
 
+    def test_unreadable_dan_shows_why_and_cannot_be_chosen(self):
+        put(self.tmp.name, "10 道場/21,/dani.json", "{}")
+        page = self._open()
+        self.assertEqual([d.title for d in page.dans[1:]], ["十段", "玄人", "達人", "21"])
+        row, = self.lib.dans_list.rows()
+        self.assertEqual((row.count, row.failed), (3, 1))
+        page.select(4)
+        got, sounds = [], []
+        page.chosen.connect(got.append)
+        page.back_requested.connect(lambda: got.append("back"))
+        page.sound_requested.connect(sounds.append)
+        QTest.keyClick(page, Qt.Key_F)
+        self.assertEqual((got, sounds, page.current()), ([], ["error"], None))
+        self.assertFalse(page.grab().isNull())
+        self.assertIs(self.host.body.currentWidget(), page)
+
     def test_caption_block(self):
         put(self.tmp.name, "10 道場/99 外伝/a.tja", TJA.replace("十段", "夏の特別段位"))
         page = self._open()

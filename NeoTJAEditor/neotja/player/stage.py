@@ -449,7 +449,8 @@ class SongStage(QWidget):
         elif isinstance(w, CategoryHead):
             d.update(text=w.name, song=True, head=True, right="▶" if w.collapsed else "▼")
         elif isinstance(w, DanSetRow):
-            d.update(text=w.name, song=True, right="%d段位" % w.count)
+            d.update(text=w.name, song=True, right=(
+                "%d / %d段位" % (w.count, w.count + w.failed) if w.failed else "%d段位" % w.count))
         elif isinstance(w, GenreRow):
             d.update(text=w.name, song=True, chip=w.color())
         elif hasattr(w, "name"):

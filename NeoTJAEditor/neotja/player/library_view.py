@@ -1127,7 +1127,7 @@ class DanSetRow(TableRow):
     def __init__(self, dan_set, parent=None):
         super().__init__(height=ROW_HEIGHT, parent=parent)
         self.path, self.name = dan_set.path, dan_set.name
-        self.count = len(dan_set.dans)
+        self.count, self.failed = len(dan_set.dans), len(dan_set.failed)
         self.setToolTip(self.path)
 
     def matches(self, q):
@@ -1160,7 +1160,7 @@ class _DanFinder(QThread):
         out = []
         for path in self.paths:
             out += dan.find_sets(path, lambda: self._stop)
-        out = [s for s in out if s.dans]
+        out = [s for s in out if s.dans or s.failed]
         # 作ったばかりで、まだ段位が無いパックも出す。
         have = {song_lists.path_key(s.path) for s in out}
         own = [p for p in dan_make.packs() if song_lists.path_key(p) not in have]

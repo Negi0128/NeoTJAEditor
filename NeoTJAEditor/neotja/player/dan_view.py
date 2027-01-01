@@ -96,13 +96,13 @@ def paint_seal(p, cx, cy, size, seal, sheet):
     _kantei(p, cx, cy, "合格", size * .36, size * .05, GOLD if grade == 2 else RED, .5)
 
 
-def paint_tab(p, r, name, sheet):
-    """札1枚(枠と合格の印は別)。"""
-    kind = BLACK if name in (None, MAKE, EXPORT) else tab_kind(name)
+def paint_tab(p, r, name, sheet, failed=False):
+    """札1枚(枠と合格の印は別)。failed は読めない段位(灰色の字)。"""
+    kind = BLACK if failed or name in (None, MAKE, EXPORT) else tab_kind(name)
     _board(p, r, kind, sheet)
     # 字は AC と同じ黒。黒い札だけ白。
     _vertical(p, r.adjusted(10, 58, -10, -18), "戻る" if name is None else short(name),
-              43, 0, WHITE if kind == BLACK else "#121213")
+              43, 0, "#8b8b8f" if failed else WHITE if kind == BLACK else "#121213")
 
 
 def paint_frame(p, r, sheet):
@@ -299,6 +299,28 @@ def paint_nameplate(p, pm):
         k = min(350 / pm.width(), 112 / pm.height())
         w, h = pm.width() * k, pm.height() * k
         p.drawPixmap(QRectF(220 - w / 2, 1050 - h, w, h), pm, QRectF(pm.rect()))
+
+
+def paint_failed(p, failed):
+    """読めない段位。左に灰色の板、右に読み込めないわけ。"""
+    r = PANEL
+    _round(p, r, look.PLANE, 18)
+    plate = QRectF(107.5, 322, 225, 513)
+    _round(p, plate, QColor("#0c0c0d"), 20)
+    _round(p, plate.adjusted(8, 8, -8, -8), QColor("#3a3a3c"), 13)
+    _vertical(p, QRectF(plate.x(), plate.y() + 52, plate.width(), 262), short(failed.title),
+              120, 11, "#b4b4b8")
+    x, room = r.x() + 56, r.width() - 112
+    look.text_at(p, x, r.y() + 76, "この段位は読み込めません", 44, QColor(RED), font=look.song_font)
+    y = r.y() + 168
+    for line in failed.why.splitlines()[:5]:
+        why, _, where = line.partition(": ")
+        _round(p, QRectF(r.x() + 20, y - 44, r.width() - 40, 88), QColor(54, 54, 55), 14)
+        look.text_at(p, x, y - 17 if where else y, why, 32, QColor(WHITE), room)
+        if where:
+            look.text_at(p, x, y + 22, where, 24, QColor("#bdbdbd"), room)
+        y += 100
+    look.text_at(p, x, r.bottom() - 40, failed.place, 24, QColor("#8b8b8f"), room)
 
 
 def paint_body(p, dan, seal, best, art):

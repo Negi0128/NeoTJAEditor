@@ -240,23 +240,30 @@ def load_json(path):
         gauge = (int(g.get("red", 100)), int(g.get("gold", 100)))
         exams = [Exam(k, tuple((int(v["red"]), int(v["gold"])) for v in b["values"]))
                  for k, b in zip(kinds, borders)]
-    except (KeyError, TypeError, ValueError, AttributeError) as exc:
-        raise DanError("dani.json を読めません") from exc
+    except json.JSONDecodeError as exc:
+        raise DanError("dani.json の %d行目の書き方が違います" % exc.lineno) from exc
+    except KeyError as exc:
+        raise DanError("dani.json に「%s」がありません" % exc.args[0]) from exc
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise DanError("dani.json の書き方が違います") from exc
     folder = os.path.dirname(path)
     genres = d.get("tja_Genre") or []
     hidden = d.get("tja_Hidden") or []
-    songs = []
+    songs, lack = [], []
     for i, rel in enumerate(names):
         p = os.path.normpath(os.path.join(folder, str(rel).replace("\\", "/")))
         # 段位のフォルダの外は読まない(もらった段位のこともあるため)。
         if not os.path.abspath(p).startswith(os.path.abspath(folder) + os.sep):
             raise DanError("%d曲目の場所が段位のフォルダの外です" % (i + 1))
         if not os.path.isfile(p):
-            raise DanError("%d曲目の譜面が見つかりません" % (i + 1))
+            lack.append("%d曲目の譜面が見つかりません: %s" % (i + 1, os.path.relpath(p, folder)))
+            continue
         course = _COURSES.get(str(diffs[i]) if i < len(diffs) else "3", "Oni")
         text = _one_course(read_text(p), course)
         if not text:
-            raise DanError("%d曲目にその難易度がありません" % (i + 1))
+            lack.append("%d曲目の譜面に %s がありません: %s"
+                        % (i + 1, course, os.path.relpath(p, folder)))
+            continue
         h = {}
         for raw in text.splitlines():
             line = _plain(raw)
@@ -272,9 +279,13 @@ def load_json(path):
             wave=os.path.join(os.path.dirname(p), h.get("WAVE", "")),
             course=course, level=_level(h.get("LEVEL")),
             hidden=bool(hidden[i]) if i < len(hidden) else False, text=text))
+    if lack:
+        raise DanError("\n".join(lack))        # 足りない曲は全部まとめて知らせる
     for e in exams:
-        if e.kind not in KINDS or (e.per_song and len(e.limits) != len(songs)):
-            raise DanError("条件を読めません")
+        if e.kind not in KINDS:
+            raise DanError("条件「%s」は知らない種類です" % e.kind)
+        if e.per_song and len(e.limits) != len(songs):
+            raise DanError("条件「%s」の数が曲の数と合いません" % e.name)
     # フォルダの名前は「14,十段」。数字は並び順で、後ろが段位の名前。
     m = re.match(r"\s*(\d+)\s*,(.*)", os.path.basename(folder))
     name = m.group(2).strip() if m else os.path.basename(folder)
@@ -293,13 +304,35 @@ def load(path):
     return load_tja(path) if path.lower().endswith(".tja") else None
 
 
+@dataclass(frozen=True)
+class Failed:
+    """読めなかった段位。why は利用者に見せるわけ(1行に1つ)。"""
+    path: str
+    why: str
+
+    @property
+    def title(self):
+        """「14,十段」なら 十段、「21,」なら 21。"""
+        name = (os.path.basename(os.path.dirname(self.path))
+                if os.path.basename(self.path).lower() == "dani.json"
+                else os.path.splitext(os.path.basename(self.path))[0])
+        number, _, rest = name.partition(",")
+        return rest.strip() or number.strip() or name
+
+    @property
+    def place(self):
+        """まとまりのフォルダから見た場所。"""
+        return os.path.join(os.path.basename(os.path.dirname(self.path)),
+                            os.path.basename(self.path))
+
+
 @dataclass
 class DanSet:
     """段位のまとまり(1つのフォルダ)。"""
     name: str
     path: str
     dans: list = field(default_factory=list)
-    #: 読めなかった段位 (道, わけ)。
+    #: 読めなかった段位(Failed)。
     failed: list = field(default_factory=list)
 
 
@@ -342,9 +375,12 @@ def find_sets(root, stop=lambda: False):
                 if not _may_be_dan(p):
                     continue
                 d = load(p)
-            except (DanError, OSError) as exc:
-                got = sets.setdefault(home, DanSet("", home))
-                got.failed.append((p, str(exc)))
+            except (OSError, TypeError, ValueError, LookupError, AttributeError) as exc:
+                # 1つの壊れたファイルで、ほかの段位まで出なくならないように。
+                why = (str(exc) if isinstance(exc, DanError) else
+                       "%s を開けません" % n if isinstance(exc, OSError) else
+                       "%s の書き方が違います" % n)
+                sets.setdefault(home, DanSet("", home)).failed.append(Failed(p, why))
                 continue
             if d is not None:
                 sets.setdefault(home, DanSet("", home)).dans.append(d)

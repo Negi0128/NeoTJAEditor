@@ -100,7 +100,19 @@ class DanLoad(unittest.TestCase):
         self._json("set/2,b", ["fumen\\none.tja"])
         put(self.dir, "set/3,c/dani.json", "{")
         s, = dan.find_sets(self.dir)
-        self.assertEqual((len(s.dans), len(s.failed)), (0, 3))
+        self.assertEqual([(f.title, f.why) for f in s.failed], [
+            ("a", "1曲目の場所が段位のフォルダの外です"),
+            ("b", "1曲目の譜面が見つかりません: " + os.path.join("fumen", "none.tja")),
+            ("c", "dani.json の 1行目の書き方が違います")])
+
+    def test_every_missing_song_is_told(self):
+        put(self.dir, "set/21,/fumen/a.tja", SONG % "歌")
+        self._json("set/21,", ["fumen\\x.tja", "fumen\\a.tja", "fumen\\a.tja"], tja_Diff=[3, 3, 0])
+        self._json("set/22,b", ["fumen\\a.tja"], tja_Diff=None)
+        s, = dan.find_sets(self.dir)
+        self.assertEqual([f.title for f in s.failed], ["21", "b"])
+        self.assertEqual([x.split(":")[0] for x in s.failed[0].why.splitlines()],
+                         ["1曲目の譜面が見つかりません", "3曲目の譜面に Easy がありません"])
 
 
 if __name__ == "__main__":
