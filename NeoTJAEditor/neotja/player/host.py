@@ -129,7 +129,7 @@ class PlayerHost(QWidget):
         self.lbl_page = QLabel()
         self.lbl_page.setTextFormat(Qt.PlainText)
         self.lbl_page.hide()
-        #: その下の字(段位に題が書いてあるとき)。
+        #: その下の字(段位の題が、線の下に入らないとき)。
         self.lbl_caption = QLabel()
         self.lbl_caption.setTextFormat(Qt.PlainText)
         self.lbl_caption.hide()
@@ -359,11 +359,11 @@ class PlayerHost(QWidget):
                        done=lambda: self.dan_page.setFocus(Qt.OtherFocusReason))
 
     def _sync_caption(self, page=None):
-        """上の帯の右の2行目。段位の画面で、題が書いてある段位のときだけ。"""
+        """段位の題は帯の線の下に出す(それぞれの画面が描く)。段位を選ぶ画面で
+        札が多くて入らないときだけ、上の帯の2行目に出す。"""
         page = page or self.body.currentWidget()
-        dan = (self.dan_page.current() if page is self.dan_page
-               else self.dan_result.dan if page is self.dan_result else None)
-        text = dan.caption if dan is not None else ""
+        dan = self.dan_page.current() if page is self.dan_page else None
+        text = dan.caption if dan is not None and not self.dan_page.caption_fits() else ""
         if text:
             from PySide6.QtGui import QFontMetricsF
             from neotja.player import look

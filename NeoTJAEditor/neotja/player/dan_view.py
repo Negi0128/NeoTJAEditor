@@ -244,6 +244,24 @@ def _conditions(p, dan, best, x, y, w, h):
                   "未満" if e.less else "以上", value(e.kind, i), i if e.per_song else None)
 
 
+def caption_px(text, left):
+    """帯の線の下、右端に出す題の字の大きさ。left より右に収まらなければ 0。"""
+    wide = QFontMetricsF(look.song_font(32)).horizontalAdvance(text)
+    px = 32 * min(1.0, (1880 - left) / max(1.0, wide))
+    return px if px >= 22 else 0
+
+
+def paint_caption(p, text, left=480):
+    px = caption_px(text, left) if text else 0
+    if px:
+        _kantei(p, 1880, 122, text, px, 0, "#e6e6e7", 1)
+
+
+def tabs_right(count):
+    """札の列の右の端(題はこれより右に置く)。"""
+    return 960 + PITCH * min(count, SHOWN) / 2 + 20
+
+
 def paint_nameplate(p, pm):
     """左の下の名札。"""
     if pm is not None:

@@ -54,6 +54,10 @@ class DanPage(QWidget):
         self._timer.stop()
         self.refresh()
 
+    def caption_fits(self):
+        """題が札の右に収まるか(札が多いと入らない)。"""
+        return bool(dan_view.caption_px(self.current().caption, dan_view.tabs_right(len(self.dans))))
+
     def refresh(self):
         """合格の印・自己ベスト・名札を読み直す。"""
         from neotja.player.results import nameplate_pixmap
@@ -165,6 +169,9 @@ class DanPage(QWidget):
                 self._rects = dan_view.paint_tabs(
                     p, [d.title if d else None for d in self.dans], self.index, seals, art)
                 dan_view.paint_nameplate(p, self._nameplate)
+                if self.current():
+                    dan_view.paint_caption(p, self.current().caption,
+                                           dan_view.tabs_right(len(self.dans)))
             self._top = self._layer(top, look.BASE)
         dan = self.current()
         if self._body is None:

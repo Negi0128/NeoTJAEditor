@@ -11,8 +11,8 @@ from PySide6.QtWidgets import QWidget
 
 from neotja.player import look
 from neotja.player.dan_board import FAIL, GOLD, DanBoard, _ink, _solid, _text
-from neotja.player.dan_view import (ORDER, _order, _round, _whole, paint_nameplate, paint_plate,
-                                    paint_seal)
+from neotja.player.dan_view import (ORDER, _order, _round, _whole, paint_caption,
+                                    paint_nameplate, paint_plate, paint_seal)
 from neotja.player.difficulty import (FALLBACK_MARK, FlatButton, course_mark,
                                       outlined_path, title_font)
 from neotja.player.results import LABELS, _kantei, _label_pm
@@ -495,6 +495,7 @@ class DanResultPage(QWidget):
 
         def base(q):
             paint_left(q, self.dan, self._plate, self._nameplate)
+            paint_caption(q, self.dan.caption)
             if not self.page:
                 _round(q, SONGS, look.PLANE, 18)
         p.drawPixmap(0, 0, self._layer(("base", self.page), base, look.BASE))

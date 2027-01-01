@@ -88,13 +88,22 @@ class DanFlow(unittest.TestCase):
     def test_caption_under_the_set_name(self):
         put(self.tmp.name, "10 道場/99 外伝/a.tja", TJA.replace("十段", "夏の特別段位"))
         page, lbl = self._open(), self.host.lbl_caption
-        self.assertTrue(lbl.isHidden())
+        page.move_to(4)
+        self.assertEqual((page.current().caption, page.caption_fits(), lbl.isHidden()),
+                         ("夏の特別段位", True, True))      # 線の下に入る
+        shown = page.grab().toImage()
+        page.dans[4].caption = ""
+        page.refresh()
+        self.assertNotEqual(shown, page.grab().toImage())
+        page.dans[4].caption = "夏の特別段位"
+        page.dans[1:1] = [page.dans[1]] * 16                # 札が多いと、上の帯へ
+        page.move_to(1)
         QTest.keyClick(page, Qt.Key_D)
         QTest.keyClick(page, Qt.Key_D)
         self.assertEqual((page.current().title, lbl.text(), lbl.isHidden()),
                          ("外伝", "夏の特別段位", False))
         QTest.keyClick(page, Qt.Key_K)
-        self.assertTrue(lbl.isHidden())
+        self.assertEqual((page.current(), lbl.isHidden()), (None, True))
 
     def test_folder_stays_out_of_song_folders_and_can_be_removed(self):
         self._open()
