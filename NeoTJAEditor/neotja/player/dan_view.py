@@ -5,7 +5,7 @@
 黒と灰色だけにする。1920x1080 の数で描く。
 """
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QLinearGradient, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFontMetricsF, QPen
 
 from neotja.player import look
 from neotja.player.dan import RANKS
@@ -69,56 +69,11 @@ def _board(p, r, kind, sheet):
         p.fillRect(r.adjusted(5, 5, -5, -5), QColor(FLAT[kind]))
 
 
-#: 左の大きい板の色(明るい所, 地, 暗い所)。並びは札の種類。
-WOOD = (("#5c5c60", "#38383b", "#1e1e20"), ("#ffe3a6", "#f3b856", "#c27f26"),
-        ("#ff8a66", "#ea4a2c", "#a9250f"), ("#6cc0cb", "#2f8796", "#175562"),
-        ("#ffffff", "#ccd6e2", "#8796aa"), ("#fff0a0", "#f1c02c", "#b67a0c"),
-        ("#fff6e4", "#f2dab2", "#c49f6a"))
-#: 板の輪郭(250x566 の中の点)。木を割ったような、少し不ぞろいの上下。
-EDGE = ((10, 22), (64, 8), (118, 16), (150, 6), (238, 14), (243, 120), (236, 262), (241, 410),
-        (238, 548), (176, 560), (130, 550), (84, 561), (14, 552), (8, 430), (13, 284), (7, 140))
-#: 木目(始まりの x, 途中のずれ, 終わりの x)。
-GRAIN = ((42, 16, 50), (74, -12, 66), (108, 20, 112), (146, -16, 138), (178, 10, 186),
-         (208, -10, 202))
-
-
 def paint_plate(p, r, name):
-    """左の大きい板。TNDE の System に絵が無いので自前で描く。"""
-    light, base, dark = (QColor(c) for c in WOOD[tab_kind(name)])
-    p.save()
-    p.translate(r.center().x() - 125, r.y())
-    p.scale(r.height() / 566, r.height() / 566)
-    shape = QPainterPath()
-    shape.addPolygon(QPolygonF([QPointF(*v) for v in EDGE]))
-    shape.closeSubpath()
-    p.setBrush(Qt.NoBrush)
-    p.strokePath(shape, QPen(QColor("#0c0c0d"), 14, Qt.SolidLine, Qt.SquareCap, Qt.RoundJoin))
-    g = QLinearGradient(0, 0, 60, 566)
-    for at, c in ((0, light), (.28, base), (.62, base), (1, dark)):
-        g.setColorAt(at, c)
-    p.fillPath(shape, g)
-    p.setClipPath(shape)
-    for i, (a, mid, b) in enumerate(GRAIN):
-        line = QPainterPath(QPointF(a, -4))
-        line.cubicTo(QPointF(a + mid, 180), QPointF(b - mid, 360), QPointF(b, 570))
-        c = QColor(dark)
-        c.setAlpha(110 if i % 2 else 70)
-        p.strokePath(line, QPen(c, 4 if i % 2 else 2.5))
-    # 節
-    for k in range(3):
-        c = QColor(dark)
-        c.setAlpha(110 - 25 * k)
-        p.setPen(QPen(c, 3))
-        p.drawEllipse(QPointF(194, 424), 7 + 8 * k, 15 + 14 * k)
-    # 左上の面取りの光と、右下の影。
-    for dx, dy, c, a in ((5, 5, QColor("#ffffff"), 150), (-7, -7, dark, 210)):
-        c.setAlpha(a)
-        edge = QPainterPath()
-        edge.addRect(QRectF(-20, -20, 300, 620))
-        p.fillPath(edge.subtracted(shape).united(shape.subtracted(shape.translated(dx, dy))), c)
-    p.restore()
-    _vertical(p, QRectF(r.center().x() - 100, r.y() + 46, 200, r.height() - 236), short(name), 120,
-              7.5)
+    """左の大きい板。TNDE の System に絵が無いので、色だけの長方形にする。"""
+    p.fillRect(r, QColor("#0c0c0d"))
+    p.fillRect(r.adjusted(8, 8, -8, -8), QColor(FLAT[tab_kind(name)]))
+    _vertical(p, QRectF(r.x(), r.y() + 24, r.width(), 262), short(name), 120, 11)
 
 
 def paint_seal(p, cx, cy, size, seal, sheet):
@@ -163,25 +118,24 @@ def paint_tabs(p, names, index, seals, art):
 
 def _songs(p, dan, x, y, w):
     for i, s in enumerate(dan.songs[:3]):
-        cy = y + 52 + i * 104
-        p.fillRect(QRectF(x, cy - 50, w, 100), look.CARD if i % 2 else QColor(54, 54, 55))
-        _order(p, x + 58, cy, i, 42)
+        cy = y + 46 + i * 95
+        p.fillRect(QRectF(x, cy - 46, w, 92), look.CARD if i % 2 else QColor(54, 54, 55))
+        _order(p, x + 58, cy, i, 38)
         mark = course_mark(s.course)
-        mx, my = x + 162, cy - 16
+        mx, my = x + 162, cy - 14
         if mark is not None:
-            p.drawPixmap(QRectF(mx - 32, my - 32, 64, 64), mark, QRectF(mark.rect()))
+            p.drawPixmap(QRectF(mx - 30, my - 30, 60, 60), mark, QRectF(mark.rect()))
         else:
             p.setBrush(QColor(FALLBACK_MARK.get(s.course, "#e6248c")))
-            p.drawEllipse(QPointF(mx, my), 29, 29)
+            p.drawEllipse(QPointF(mx, my), 27, 27)
         if s.level is not None:
-            _kantei(p, mx, cy + 32, "★%d" % s.level, 30, 5, align=.5)
-        look.draw_song(p, x + 236, cy, w - 270, 92, "？？？" if s.hidden else s.title, "",
-                       50, 22, 1.)
+            _kantei(p, mx, cy + 30, "★%d" % s.level, 28, 5, align=.5)
+        look.draw_song(p, x + 236, cy, w - 270, 84, "？？？" if s.hidden else s.title, "",
+                       45, 22, 1., 1.5)
 
 
 def _order_text(p, cx, cy, text, px, edge, color):
     """色の縁取りの字(1st・2nd・3rd)。"""
-    from PySide6.QtGui import QFontMetricsF
     from neotja.player.difficulty import draw_outlined, title_font
     f = title_font(px)
     fm = QFontMetricsF(f)
@@ -198,31 +152,58 @@ def _order(p, cx, cy, i, r):
     _order_text(p, cx, cy, name, r * .9, r * .19, edge)
 
 
-def _cell(p, r, limit, best, song=None, left=False):
+def _whole(p, cx, cy, r):
+    """通しの条件の丸(1st などの代わり)。三つ巴。"""
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#ffcf4a"))
+    p.drawEllipse(QPointF(cx, cy), r, r)
+    for i in range(3):
+        p.save()
+        p.translate(cx, cy)
+        p.rotate(i * 120)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#b5730c"))
+        p.drawEllipse(QPointF(0, -r * .34), r * .2, r * .2)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor("#b5730c"), r * .13, Qt.SolidLine, Qt.RoundCap))
+        p.drawArc(QRectF(-r * .64, -r * .64, r * 1.28, r * 1.28), 20 * 16, 75 * 16)
+        p.restore()
+
+
+def _cell(p, r, number, unit, best, song=None):
     """条件1つ。上に合格の条件、下に自己ベスト。song は曲ごとの条件の曲の番目。
-    left は数字を左へ寄せる(通しの条件)。"""
-    top = QRectF(r.x(), r.y(), r.width(), r.height() * .56)
-    p.fillRect(r, DARK)
-    p.fillRect(top, SUB)
-    x = r.x() + 14
-    if song is not None:
-        _order(p, x + 23, top.center().y(), song, 23)
-    low = (top.bottom() + r.bottom()) / 2
-    look.text_at(p, x, low, "自己ベスト", 20, QColor("#bdbdbd"))
-    if left:
-        _kantei(p, x, top.center().y(), limit, 36, 6)
-        look.text_at(p, x + 124, low, best, 28, QColor(WHITE), font=look.song_font)
+
+    「以上」「未満」は右の端、数字はその左に右ぞろえ。どの行も同じ所に来る。"""
+    k = r.height() / 74
+    top = r.y() + 21 * k
+    low = QRectF(r.x(), r.y() + 43 * k, r.width(), 29 * k)
+    p.fillRect(low, DARK)
+    if song is None:
+        _whole(p, r.x() + 24, top, 20 * k)
     else:
-        _kantei(p, r.right() - 16, top.center().y(), limit, 36, 6, align=1)
-        look.text_at(p, r.right() - 16, low, best, 28, QColor(WHITE), font=look.song_font,
-                     right=True)
+        _order(p, r.x() + 24, top, song, 20 * k)
+    _kantei(p, r.right() - 14, top, unit, 31 * k, 6 * k, align=1)
+    wide = QFontMetricsF(look.song_font(31 * k)).horizontalAdvance(unit) + 10 * k
+    _kantei(p, r.right() - 14 - max(72 * k, wide), top, number, 38 * k, 7 * k, align=1)
+    look.text_at(p, r.x() + 14, low.center().y(), "自己ベスト", 20 * k, QColor("#bdbdbd"))
+    look.text_at(p, r.right() - 14, low.center().y(), best, 27 * k, QColor(WHITE),
+                 font=look.song_font, right=True)
+
+
+def _box(p, r, text, k=1.):
+    """条件の枠と、左の上に載る見出しの札。中身を置く矩形を返す。"""
+    tab = 32 * k
+    p.fillRect(QRectF(r.x(), r.y() + tab / 2, r.width(), r.height() - tab / 2), SUB)
+    t = QRectF(r.x(), r.y(), 300, tab)
+    p.fillRect(t, QColor(108, 108, 110))
+    _kantei(p, t.center().x(), t.center().y(), text, 27 * k, 5 * k, align=.5)
+    return QRectF(r.x(), r.y() + tab, r.width(), r.height() - tab)
 
 
 def _conditions(p, dan, best, x, y, w, h):
-    p.fillRect(QRectF(x, y, w, 46), HEAD)
-    _kantei(p, x + 20, y + 23, "合格条件", 30, 5)
-    y, h = y + 58, h - 58
-    gw = 330
+    p.fillRect(QRectF(x, y, w, 40), HEAD)
+    _kantei(p, x + 20, y + 20, "合格条件", 28, 5)
+    y, h = y + 50, h - 50
     fmt = "{:,}".format
 
     def value(kind, song=0, unit=""):
@@ -231,27 +212,20 @@ def _conditions(p, dan, best, x, y, w, h):
             v = v[song] if song < len(v) else None
         return "－" if v is None else fmt(v) + unit
 
-    def label(r, text):
-        p.fillRect(r, HEAD)
-        look.text_mid(p, r.center().x(), r.center().y(), text, 32, QColor(WHITE), r.width() - 16,
-                      font=look.song_font)
-
-    rows = max(1, len(dan.exams))
-    gap = 10
-    high = min(104, (h - gap * (rows - 1)) / rows)
-    label(QRectF(x, y, gw, 44), "魂ゲージ")
-    _cell(p, QRectF(x, y + 44, gw, 104), "%d%%以上" % dan.gauge[0], value("Gauge", unit="%"))
+    gap, rows = 10, max(3, len(dan.exams))
+    high = (h - gap * (rows - 1)) / rows
+    k = min(1., high / 106)
+    gw = 330
+    c = _box(p, QRectF(x, y, gw, high), "魂ゲージ", k)
+    _cell(p, c, "%d" % dan.gauge[0], "%以上", value("Gauge", unit="%"))
     ex, ew = x + gw + 16, w - gw - 16
     for j, e in enumerate(dan.exams):
-        yy = y + j * (high + gap)
-        label(QRectF(ex, yy, 170, high), e.name)
-        # 曲ごとの条件は横に並べ、通しの条件は右の端まで使う。
-        n = len(e.limits)
-        cw = (ew - 178 - 8 * (n - 1)) / n
+        c = _box(p, QRectF(ex, y + j * (high + gap), ew, high), e.name, k)
+        # 横を3つに分け、曲ごとの条件は1つずつ、通しの条件はいちばん左に置く。
+        n = max(3, len(e.limits))
         for i, lim in enumerate(e.limits):
-            _cell(p, QRectF(ex + 178 + i * (cw + 8), yy, cw, high),
-                  fmt(lim[0]) + ("未満" if e.less else "以上"), value(e.kind, i),
-                  i if e.per_song else None, left=not e.per_song)
+            _cell(p, QRectF(c.x() + i * ew / n, c.y(), ew / n - 8, c.height()), fmt(lim[0]),
+                  "未満" if e.less else "以上", value(e.kind, i), i if e.per_song else None)
 
 
 def paint_nameplate(p, pm):
@@ -268,7 +242,7 @@ def paint_body(p, dan, seal, best, art):
     art は {"plates": Plate.png, "seals": DanRank.png}(無いものは自前の絵)。"""
     r = PANEL
     p.fillRect(r, look.PLANE)
-    paint_plate(p, QRectF(70, 322, 300, 570), dan.title)
-    paint_seal(p, 220, 800, 280, seal, art.get("seals"))
+    paint_plate(p, QRectF(120, 322, 200, 456), dan.title)
+    paint_seal(p, 220, 694, 224, seal, art.get("seals"))
     _songs(p, dan, r.x() + 20, r.y() + 20, r.width() - 40)
-    _conditions(p, dan, best, r.x() + 20, r.y() + 348, r.width() - 40, r.height() - 360)
+    _conditions(p, dan, best, r.x() + 20, r.y() + 314, r.width() - 40, r.height() - 330)

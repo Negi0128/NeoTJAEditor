@@ -246,12 +246,13 @@ def song_block(room, high, title, sub, px, sub_px, s):
     return len(lines) * tpx * LINE + sub_h, out
 
 
-def draw_song(p, x, cy, room, high, title, sub, px, sub_px, s):
-    """曲名と副題のひとかたまりを、高さの真ん中を cy にして描く。"""
+def draw_song(p, x, cy, room, high, title, sub, px, sub_px, s, bold=1.0):
+    """曲名と副題のひとかたまりを、高さの真ん中を cy にして描く。bold は縁の太さの倍率。"""
     from neotja.player.difficulty import draw_outlined
     h, lines = song_block(room, high, title, sub, px, sub_px, s)
     for v, dx, top, size, edge in lines:
-        draw_outlined(p, v, song_font(size), x + dx, cy - h / 2 + top + size * RISE, edge)
+        draw_outlined(p, v, song_font(size), x + dx, cy - h / 2 + top + size * RISE,
+                      edge * bold)
 
 
 class SongText:
