@@ -817,6 +817,83 @@ SKIN_MAP = {
         {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/Normal.png", "rect": None, "exact": True, "note": None},
     "CourseSymbol/Oni.png":
         {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/Oni.png", "rect": None, "exact": True, "note": None},
+    # --- 演奏オプションの印(Player。コース記号の右に並べる)。30x30。
+    "ModeSymbol/Doron.png":
+        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Doron.png", "rect": None, "exact": False, "note": None},
+    "ModeSymbol/Mirror.png":
+        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Mirror.png", "rect": None, "exact": False, "note": None},
+    "ModeSymbol/Random.png":
+        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Random.png", "rect": None, "exact": False, "note": None},
+    "ModeSymbol/Hyper_Random.png":
+        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Hyper_Random.png", "rect": None, "exact": False, "note": None},
+    "ModeSymbol/Auto.png":
+        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/3_SongSelect/Auto.png", "rect": None, "exact": False, "note": None},
+    "ModeSymbol/Speed/5.png":
+        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/5.png", "rect": None, "exact": False, "note": None},
+    "ModeSymbol/Speed/11.png":
+        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/11.png", "rect": None, "exact": False, "note": None},
+    "ModeSymbol/Speed/12.png":
+        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/12.png", "rect": None, "exact": False, "note": None},
+    "ModeSymbol/Speed/13.png":
+        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/13.png", "rect": None, "exact": False, "note": None},
+    "ModeSymbol/Speed/14.png":
+        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/14.png", "rect": None, "exact": False, "note": None},
+    "ModeSymbol/Speed/15.png":
+        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/15.png", "rect": None, "exact": False, "note": None},
+    "ModeSymbol/Speed/16.png":
+        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/16.png", "rect": None, "exact": False, "note": None},
+    "ModeSymbol/Speed/17.png":
+        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/17.png", "rect": None, "exact": False, "note": None},
+    "ModeSymbol/Speed/18.png":
+        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/18.png", "rect": None, "exact": False, "note": None},
+    "ModeSymbol/Speed/19.png":
+        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/19.png", "rect": None, "exact": False, "note": None},
+    "ModeSymbol/Speed/20.png":
+        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/20.png", "rect": None, "exact": False, "note": None},
+    "ModeSymbol/Speed/25.png":
+        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/25.png", "rect": None, "exact": False, "note": None},
+    "ModeSymbol/Speed/30.png":
+        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/30.png", "rect": None, "exact": False, "note": None},
+    "ModeSymbol/Speed/35.png":
+        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/35.png", "rect": None, "exact": False, "note": None},
+    "ModeSymbol/Speed/40.png":
+        {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/40.png", "rect": None, "exact": False, "note": None},
+    "ModeSymbol/Speed/6.png":
+        {"kind": KIND_COMPOSE, "source": None, "rect": None, "exact": False,
+        "size": (30, 30),
+        "layers": [
+            {"source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/5.png", "rect": None, "pos": (0, 0)},
+            {"source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/16.png", "rect": (16, 0, 14, 30), "pos": (16, 0)},
+            {"source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/5.png", "rect": (16, 17, 2, 3), "pos": (16, 17)},
+        ],
+        "note": "0.6 は素材に無いので、0.5 の「0.」と 1.6 の「6」をつなぐ"},
+    "ModeSymbol/Speed/7.png":
+        {"kind": KIND_COMPOSE, "source": None, "rect": None, "exact": False,
+        "size": (30, 30),
+        "layers": [
+            {"source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/5.png", "rect": None, "pos": (0, 0)},
+            {"source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/17.png", "rect": (16, 0, 14, 30), "pos": (16, 0)},
+            {"source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/5.png", "rect": (16, 17, 2, 3), "pos": (16, 17)},
+        ],
+        "note": "0.7 は素材に無いので、0.5 の「0.」と 1.7 の「7」をつなぐ"},
+    "ModeSymbol/Speed/8.png":
+        {"kind": KIND_COMPOSE, "source": None, "rect": None, "exact": False,
+        "size": (30, 30),
+        "layers": [
+            {"source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/5.png", "rect": None, "pos": (0, 0)},
+            {"source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/18.png", "rect": (16, 0, 14, 30), "pos": (16, 0)},
+            {"source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/5.png", "rect": (16, 17, 2, 3), "pos": (16, 17)},
+        ],
+        "note": "0.8 は素材に無いので、0.5 の「0.」と 1.8 の「8」をつなぐ"},
+    "ModeSymbol/Speed/9.png":
+        {"kind": KIND_COMPOSE, "source": None, "rect": None, "exact": False,
+        "size": (30, 30),
+        "layers": [
+            {"source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/5.png", "rect": None, "pos": (0, 0)},
+            {"source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/19.png", "rect": (16, 0, 14, 30), "pos": (16, 0)},
+            {"source": "TNDE-R/Graphics/5_Game/4_CourseSymbol/ModeSymbol/Speed/5.png", "rect": (16, 17, 2, 3), "pos": (16, 17)},
+        ],
+        "note": "0.9 は素材に無いので、0.5 の「0.」と 1.9 の「9」をつなぐ"},
     "Footer.png":
         {"kind": KIND_COPY, "source": "TNDE-R/Graphics/5_Game/8_Footer/0.png", "rect": None, "exact": True, "note": None},
     # --- 難易度選択画面(Player)。本家の選曲後の画面をそのまま出すための素材。

@@ -50,12 +50,29 @@ def badges(cfg):
     return out
 
 
+def icons(cfg):
+    """演奏画面に並べる印(スキンの ModeSymbol の中の名前)。はやさ・ドロン・
+    あべこべ・ランダム・オートの順。切っているものは詰める。"""
+    speed = value(cfg, "player_opt_speed")
+    out = [] if speed == 1.0 else ["Speed/%d" % round(speed * 10)]
+    for key, name in (("player_opt_doron", "Doron"), ("player_opt_abekobe", "Mirror")):
+        if value(cfg, key):
+            out.append(name)
+    r = value(cfg, "player_opt_random")
+    if r:
+        out.append("Random" if r == 1 else "Hyper_Random")
+    if value(cfg, "player_auto"):
+        out.append("Auto")
+    return out
+
+
 def chosen(cfg):
     """譜面に効くオプションだけを抜き出したもの(PlayerCore.play_options へ)。"""
     return {"speed": value(cfg, "player_opt_speed"),
             "doron": value(cfg, "player_opt_doron"),
             "abekobe": value(cfg, "player_opt_abekobe"),
-            "random": RANDOMS[value(cfg, "player_opt_random")][1]}
+            "random": RANDOMS[value(cfg, "player_opt_random")][1],
+            "icons": icons(cfg)}
 
 
 def _scaled(rows, at, k):
@@ -86,4 +103,5 @@ def apply(preview, opts, rng=None):
             if preview.get(key):
                 out[key] = _scaled(preview[key], at, k)
     out["notes"] = notes
+    out["option_icons"] = list(opts.get("icons") or ())
     return out

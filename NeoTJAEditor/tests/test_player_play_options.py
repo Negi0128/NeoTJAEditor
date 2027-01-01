@@ -44,9 +44,24 @@ class PlayOptionsTests(unittest.TestCase):
             back = po.apply(pv, {"random": rate, "abekobe": True}, random.Random(1))
             self.assertTrue(all(a[1] != b[1] for a, b in zip(out["notes"], back["notes"])))
 
+    def test_icons_are_packed_in_order(self):
+        cfg = {"player_opt_speed": 4.0, "player_opt_doron": True, "player_opt_abekobe": True,
+               "player_opt_random": 2, "player_auto": True}
+        self.assertEqual(po.icons(cfg), ["Speed/40", "Doron", "Mirror", "Hyper_Random", "Auto"])
+        cfg.update(player_opt_speed=1.0, player_opt_abekobe=False, player_opt_random=1)
+        self.assertEqual(po.icons(cfg), ["Doron", "Random", "Auto"])
+
+    def test_every_icon_has_a_source(self):
+        from neotja.skin_map import SKIN_MAP
+        for v in po.SPEEDS:
+            for r in (0, 1, 2):
+                for n in po.icons({"player_opt_speed": v, "player_opt_random": r,
+                                   "player_opt_doron": True, "player_opt_abekobe": True}):
+                    self.assertIn("ModeSymbol/%s.png" % n, SKIN_MAP)
+
     def test_bad_settings_fall_back(self):
         cfg = {"player_opt_speed": 9, "player_opt_random": "x", "player_auto": False}
-        self.assertEqual(po.chosen(cfg), {"speed": 1.0, "doron": False, "abekobe": False, "random": 0.0})
+        self.assertEqual(po.chosen(cfg), {"speed": 1.0, "doron": False, "abekobe": False, "random": 0.0, "icons": []})
         self.assertEqual(po.badges(cfg), [])
 
 

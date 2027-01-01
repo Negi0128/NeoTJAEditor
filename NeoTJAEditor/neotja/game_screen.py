@@ -164,6 +164,8 @@ SCORE_ADVANCE = 0.73
 # セル内で 1px 上に寄っている(他は y=1..30、5/6 は y=0..29)。数字ごとに
 # 下げ量を持たせて揃える。
 SCORE_DIGIT_Y_OFF = {5: 1, 6: 1}
+#: 演奏オプションの印(30x30)の左上と送り。コース記号と太鼓のあいだに横3つ。
+MODE_SYM_POS, MODE_SYM_STEP = (112, 238), (31, 32)
 COURSE_SYM_POS = (26, 237)           # コース記号(おに 等)。おにの左上
 # コース記号の**見えている所**の基準(おに を置いた位置で決める)。素材は
 # かんたん/ふつう/むずかしい が 89×60、おに/エディット が 71×63 で、
@@ -1773,6 +1775,7 @@ class _GameScreenBase:
         self._full_time = None
         self._beat_marks = None
         self._course_key = None
+        self._mode_syms = []         # 演奏オプションの印(Player)
         self._course_sym = None
         self._course_sym_pos = COURSE_SYM_POS
         # 素材は **ここでは読まない**。読むのは _ensure_skin()(説明はそちら)。
@@ -3075,6 +3078,11 @@ class _GameScreenBase:
         self._course_key = course_key or (preview_data or {}).get("course_key")
         self._course_sym = None
         self._course_sym_pos = COURSE_SYM_POS
+        self._mode_syms = []
+        for name in (preview_data or {}).get("option_icons") or ():
+            pm = QPixmap(os.path.join(str(settings_mod.skin_dir()), "ModeSymbol", name + ".png"))
+            if not pm.isNull():
+                self._mode_syms.append(pm)
         # アレンジは中身が裏譜面なので、そのまま出すと うら の印が付く。
         # 本家でも裏でもない見方なので、コース記号は出さない。
         if (preview_data or {}).get("arrange_ref"):
@@ -3432,6 +3440,11 @@ class _GameScreenBase:
                         self._course_sym, self._dpr)
             if op < 1.0:
                 p.setOpacity(1.0)
+
+        # --- 演奏オプションの印(左上から横3つずつ) ---
+        for i, pm in enumerate(self._mode_syms):
+            blit_sprite(p, MODE_SYM_POS[0] + i % 3 * MODE_SYM_STEP[0],
+                        MODE_SYM_POS[1] + i // 3 * MODE_SYM_STEP[1], pm, self._dpr)
 
         # --- 太鼓 ---
         drum = self._skin.get("drum")
