@@ -99,7 +99,7 @@ class DanPlayTests(unittest.TestCase):
         self.assertEqual(stage.percent(screen, 1e9), min(100, 2 * n * stage.gauge.rank // 100))
 
     def test_old_conditions_fade_out(self):
-        """曲が替わると、曲ごとの条件だけ、前の曲の見た目と丸ごと入れ替わる。"""
+        """曲が替わると、曲ごとの条件だけ、前の曲の見た目から溶けて替わる。"""
         screen, _pv = self._screen(False)
         stage = dan_play.DanStage(self.dan, "", 100, art={})
         now, got = [0.0], []
@@ -110,7 +110,7 @@ class DanPlayTests(unittest.TestCase):
         stage.next_song(screen)
         for now[0] in (5.0, 5.0 + dan_play.ROWS / 2, 6.0):     # 読む時間は数えない
             stage.paint_board(screen, None, 0.0)
-        self.assertEqual(got, [(0, None), (1, (0, 0.0)), (1, (0, 0.5)), (1, None)])
+        self.assertEqual(got, [(0, None), (1, (0, 1.0)), (1, (0, 0.5)), (1, None)])
 
     def test_song_text_points_at_the_audio(self):
         song = self.dan.songs[0]

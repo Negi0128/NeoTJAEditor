@@ -20,8 +20,8 @@ CLOSE, SWITCH, OPEN_AT, OPEN = 1.0, 1.8, 3.3, 0.25
 TITLE, FADE_AT, FADE = 2.9, 2.0, 0.51
 #: 音源が鳴り始める時刻と、それに合わせて右上の曲名が出てくる長さ。
 MUSIC_AT, INFO_IN = 7.2, 0.5
-#: 曲が替わったとき、曲ごとの条件の板が消えて、次の曲の板が出るまで。
-ROWS = 0.7
+#: 曲が替わったとき、曲ごとの条件が前の曲から入れ替わる長さ。
+ROWS = 0.45
 #: 最後の曲が終わってから出ていくまで(終わりの演出を見せるあいだ)。
 ENDING = 6.0
 #: 閉まるときの隙間(1/30 秒ごと、237 で全開)。勢いよく寄って、最後にゆっくり。
@@ -303,7 +303,7 @@ class DanStage:
                 t0 = self._old[2] = t
             u = (t - t0) / ROWS
             if u < 1:
-                old = (id(self), part, t0), rows, part, u
+                old = (id(self), part, t0), rows, part, 1 - u * u * (3 - 2 * u)
             else:
                 self._old = None
         self.board.paint(p, self.rows(screen, now), self.part, t, old)

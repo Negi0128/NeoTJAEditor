@@ -135,7 +135,7 @@ class DanFlow(unittest.TestCase):
         self.addCleanup(p.stop)
 
     def test_moves_smoothly(self):
-        """札の枠は隣へ滑り、隣の中身は先に焼いてある。"""
+        """札の枠は隣へ滑り、お題は丸ごと横へ流れる。隣は先に焼いてある。"""
         page = self._open()
         now = [0.0]
         page._clock = lambda: now[0]
@@ -149,14 +149,18 @@ class DanFlow(unittest.TestCase):
             now[0] = .05
             page.grab()
             self.assertTrue(0 < page._pos < 1)
+            self.assertTrue(0 < page._x < 1)
             page.move_to(0)                         # 途中で戻っても、その場から
+            self.assertEqual(page._was, page._x)
             self.assertTrue(0 < page._from < 1)
             page.grab()
             now[0] = 1.0
             page._tick()
             page.grab()
         bake.assert_not_called()
-        self.assertEqual((page._pos, page._old), (0, None))
+        self.assertEqual((page._pos, page._timer.isActive()), (0, False))
+        page.move_by(-1)                            # 端から反対側へ回っても、押した向きへ
+        self.assertEqual((page.index, page._strip), (len(page.dans) - 1, {0: 0, -1: page.index}))
 
     def _start(self, page):
         """段位を決めて、板の「演奏」を選ぶ。"""
