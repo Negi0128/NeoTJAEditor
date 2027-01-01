@@ -289,7 +289,13 @@ class DanBoard:
 
     def _past(self, p, y, i, row, tight):
         """前の曲の結果(右の小さい棒)。虹は流さない。"""
-        ty, gx, art = y + 18 + 33 * i, 830.5 if tight else 833, self.art
+        ty, art = y + 18 + 33 * i, self.art
+        # 枠の左端を画素の境目に置き、中は枠の内側の画素から塗る(途中の位置から
+        # 塗ると、左の枠が欠ける)。
+        k = max(0.5, abs(p.deviceTransform().m11()))
+        left = round((828.5 if tight else 831) * k) / k
+        gx = left + math.ceil(2 * k) / k
+        wide = math.floor(157 * k) / k - (gx - left)
         high = 25 if tight else 23
         if "Small_ExamCymbol" in art:
             _pic(p, art["Small_ExamCymbol"], 800, ty - 3, 30, 28, 0, 28 * i, 30, 28)
@@ -297,16 +303,16 @@ class DanBoard:
             from neotja.player.dan_view import _order
             _order(p, 815, ty + 11, i, 13)
         if "SmallBase" in art:
-            _pic(p, art["SmallBase"], gx - 2, ty, 159, high)
+            _pic(p, art["SmallBase"], left, ty, 159, high)
         else:
-            _box(p, gx - 2, ty, 159, high, "#342c32", 3)
+            _box(p, left, ty, 159, high, "#342c32", 3)
         value, ratio, grade = row.shown()
         if grade == FAIL:
-            p.fillRect(QRectF(gx, ty + 2, 155, high - 4), QColor("#544f53"))
+            p.fillRect(QRectF(gx, ty + 2, wide, high - 4), QColor("#544f53"))
             _text(p, gx + 77, ty + high / 2, "達成失敗", 15, 3, "#e02a1f", .5)
             return
         top = ty + (high - 19) // 2
-        self._fill(p, gx, top, 155, 19, ratio, grade, 0.0)
+        self._fill(p, gx, top, wide, 19, ratio, grade, 0.0)
         self._count(p, value, gx - 1.5, top - 7.5, 156, "MiniNumber", 23, 28, 13.5, grade == GOLD)
 
     # --- 部品 ---------------------------------------------------------
