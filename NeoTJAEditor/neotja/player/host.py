@@ -109,6 +109,8 @@ class PlayerHost(QWidget):
         # 画面の切り替えはフェードで(transitions.FadeStack)。
         self.body = FadeStack()
         self.body.set_canvas(self)      # 上の帯も一緒に切り替える
+        from neotja.player.play_warm import PlayWarm
+        self._play_warm = PlayWarm(self)        # 演奏画面の最初の1枚の支度
         self._warm_timer = QTimer(self)
         self._warm_timer.setSingleShot(True)
         self._warm_timer.setInterval(SLIDE_MS + 60)
@@ -1290,6 +1292,7 @@ class PlayerHost(QWidget):
         """窓を閉じるとき。試聴を止めて、Player の音声デバイスを閉じる。"""
         self._shutting_down = True
         self._warm_timer.stop()
+        self._play_warm.stop()
         self._warm_next.stop()
         self._reload_timer.stop()
         self.changes.shutdown()
@@ -1546,6 +1549,7 @@ class PlayerHost(QWidget):
             prev_clear()
         self.intro.setFocus()
         seq.start()
+        self._play_warm.intro()
 
     def _stop_demo_audio(self, core):
         """曲名表示の5秒目。試聴を止め、背景動画は自分の時計で流し続ける。"""
@@ -1685,6 +1689,7 @@ class PlayerHost(QWidget):
             core.play_chart(0.0)
             self._finish_timer.start()
         self._set_page(self.play_page, fade="black", done=go)
+        self._play_warm.entering()
 
     def _black_ms(self):
         """黒を挟む長さ。連続再生の曲の切り替わりはゆっくり。"""
