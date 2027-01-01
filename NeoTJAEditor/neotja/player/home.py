@@ -61,7 +61,6 @@ class HomePage(QWidget):
         # 設定の板。難易度選択のものと同じ部品で、曲ごとの項目だけ出さない。
         self.settings = SettingsPanel(self)
         self.settings.with_art = False
-        self.settings.btn_art.hide()
         self.settings.hide()
         self.settings.closed.connect(lambda: self.sound_requested.emit("back"))
         self.settings.closed.connect(self.close_settings)
@@ -125,7 +124,7 @@ class HomePage(QWidget):
         key = ev.key()
         if self.settings_open():
             if key == Qt.Key_Escape:
-                self.settings.closed.emit()
+                self.settings.back()
                 return
             super().keyPressEvent(ev)
             return

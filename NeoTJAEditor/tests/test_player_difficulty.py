@@ -224,6 +224,7 @@ class DifficultyKeysTests(unittest.TestCase):
             QTest.keyClick(rows[0], Qt.Key_Down)
             self.assertTrue(rows[1].hasFocus())
             self.assertEqual(page.current_course(), 'Oni')
+            panel.set_page('view')
             sw = panel.switches['player_show_bg']
             self.assertTrue(sw.isChecked())
             QTest.keyClick(sw, Qt.Key_Left)

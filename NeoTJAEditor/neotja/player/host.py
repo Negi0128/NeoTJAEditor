@@ -174,6 +174,13 @@ class PlayerHost(QWidget):
         dp.number_changed.connect(self.difficulty._on_number_setting)
         dp.calibrate_requested.connect(self._on_calibrate)
         dp.volume_changed.connect(self.set_audio_level)
+        self.drawer.closed.connect(self._focus_after_drawer)
+        for pn in (self.difficulty.settings, hs, dp):
+            pn.reload_requested.connect(lambda p=pn: self.reload_songs(p))
+        self._reload_panel = None
+        self._reload_timer = QTimer(self)
+        self._reload_timer.setInterval(60)
+        self._reload_timer.timeout.connect(self._reload_poll)
         #: 試聴を鳴らす係(PlayerCore)。初めて難易度選択を開いたときに作る。
         #: PlayerCore は裏に PreviewDock(音声エンジン一式)を持つので、
         #: 選曲だけで終わる人にまで音声デバイスを開かせない。
@@ -288,6 +295,41 @@ class PlayerHost(QWidget):
         self.library.set_preview_playing(False)
         self._set_page(self.home, fade="cross",
                        done=lambda: self.home.setFocus(Qt.OtherFocusReason))
+
+    def reload_songs(self, panel=None):
+        """設定の「曲を再読み込み」。足した曲・書き換えた TJA・差し替えた
+        ジャケットを、いま見えている画面に出す。"""
+        if self._reload_timer.isActive():
+            return
+        self.library.reload()
+        page = self.body.currentWidget()
+        if page is self.opened and os.path.isfile(self.opened.path or ""):
+            self.opened.set_song(self.opened.path)
+        elif page is self.difficulty and os.path.isfile(self.difficulty.path or ""):
+            course = self.difficulty.current_course()
+            self.difficulty.set_song(self.difficulty.path)
+            if course in self.difficulty.levels:
+                self._select_course(course)
+        self._reload_panel = panel
+        if panel is not None:
+            panel.set_reload_text("読み込み中")
+        self._reload_timer.start()
+
+    def _reload_poll(self):
+        if self.library.reloading():
+            return
+        self._reload_timer.stop()
+        panel, self._reload_panel = self._reload_panel, None
+        if panel is not None:
+            panel.set_reload_text("完了", 1200)
+
+    def _focus_after_drawer(self):
+        """読み直すと選曲の行は作り直されるので、選び直す。"""
+        if self.body.currentWidget() is self.library:
+            if self.library._on_side:
+                self.library.focus_side()
+            else:
+                self.library.focus_list()
 
     def toggle_settings(self):
         """F1: 設定を開く・閉じる。難易度選択の F1 はオートの切り替えなので、
@@ -618,6 +660,7 @@ class PlayerHost(QWidget):
         """窓を閉じるとき。試聴を止めて、Player の音声デバイスを閉じる。"""
         self._shutting_down = True
         self._warm_timer.stop()
+        self._reload_timer.stop()
         cancel_slide()
         self.body.cancel()
         from neotja.player.core import audio_friendly_gil

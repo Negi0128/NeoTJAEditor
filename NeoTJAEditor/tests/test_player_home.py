@@ -156,6 +156,49 @@ class HostTest(unittest.TestCase):
             h.toggle_settings()
             self.assertFalse(h.drawer.isVisible())
 
+    def test_reload_shows_added_edited_and_removed_songs(self):
+        from pathlib import Path
+        h, lib = self.host, self.host.library
+        root = Path(self.tja).parent
+        from neotja.player import song_lists
+        song_lists.add_folder(self.cfg, str(root))
+        lib._rebuild_folder_navs()
+        h._set_page(lib)
+        lib.show_section('folder', str(root))
+        QTest.qWait(300)
+        titles = lambda: sorted(r.info['title'] for r in lib.folder_list.rows() if getattr(r, 'info', None))
+        before = titles()
+        lib.mark_chosen(self.tja)
+        h.toggle_settings()
+        pn = h.drawer.panel
+        pn.btn_reload.setFocus()
+        text = Path(self.tja).read_text(encoding='utf-8')
+        new = root / 'added.tja'
+        new.write_text('TITLE:足した曲\n' + text.split('\n', 1)[1], encoding='utf-8')
+        Path(self.tja).write_text('TITLE:直した曲\n' + text.split('\n', 1)[1], encoding='utf-8')
+        os.utime(self.tja, (1e9, 1e9))
+        QTest.qWait(100)
+        self.assertEqual(titles(), before)              # 押すまでは前のまま
+        pn.btn_reload.click()
+        self.assertEqual(pn.btn_reload.text(), '読み込み中')
+        for _ in range(60):
+            QTest.qWait(50)
+            if pn.btn_reload.text() == '完了':
+                break
+        self.assertEqual(pn.btn_reload.text(), '完了')
+        self.assertIn('足した曲', titles())
+        self.assertIn('直した曲', titles())
+        cur = lib.stage_current()
+        self.assertEqual(song_lists.path_key(cur.path), song_lists.path_key(self.tja))
+        self.assertTrue(h.drawer.is_open())
+        new.unlink()
+        pn.btn_reload.click()
+        for _ in range(60):
+            QTest.qWait(50)
+            if not h._reload_timer.isActive():
+                break
+        self.assertNotIn('足した曲', titles())
+
     def test_opened_song_returns_to_home(self):
         h = self.host
         with mock.patch("neotja.player.library_view.QFileDialog.getOpenFileName",

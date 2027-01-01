@@ -2,7 +2,7 @@
 
 中身は難易度選択・入口の設定と同じ SettingsPanel。画面の上に重ねた透明な面の
 右から出す。面が下の画面へのキーとクリックを止めるので、開いているあいだに
-下の曲が動かない。外を押す・Esc・「戻る」・もう一度 F1 で閉じる。
+下の曲が動かない。外を押す・もう一度 F1・最初の画面の「戻る」と Esc で閉じる。
 """
 from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRect, Qt, Signal
 from PySide6.QtWidgets import QApplication, QWidget
@@ -19,7 +19,6 @@ class SettingsDrawer(QWidget):
         self.cfg = cfg
         self.panel = SettingsPanel(self)
         self.panel.with_art = False         # 曲ごとの項目
-        self.panel.btn_art.hide()
         self.panel.sound_requested.connect(self.sound_requested)
         self.panel.changed.connect(lambda *_: self.sound_requested.emit("don"))
         self.panel.calibrate_requested.connect(lambda: self.sound_requested.emit("don"))
@@ -103,7 +102,7 @@ class SettingsDrawer(QWidget):
 
     def keyPressEvent(self, ev):
         if ev.key() == Qt.Key_Escape:
-            self.close_panel()
+            self.panel.back()
         ev.accept()
 
     def mousePressEvent(self, ev):

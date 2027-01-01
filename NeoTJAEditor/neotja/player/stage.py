@@ -354,6 +354,18 @@ class SongStage(QWidget):
         self._art.pop(path, None)
         self.touch()
 
+    def reload(self):
+        """絵を忘れて、曲の数を数え直す(設定の「曲を再読み込み」)。"""
+        self._art.clear()
+        old = list(self._counts)
+        if self._count_worker is not None:
+            self._counts.clear()        # 数えている途中: 終わってから数え直す
+        self.count_folders(old)
+        self.touch()
+
+    def busy(self):
+        return self._count_worker is not None or self._art_worker is not None
+
     def _count(self):
         """いまの一覧のフォルダで、まだ数えていないもの。"""
         self.count_folders([p for p in (self._folder_of(w) for w in self.items)

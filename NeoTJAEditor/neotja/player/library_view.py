@@ -3740,6 +3740,55 @@ class LibraryView(QWidget):
         self._sidebar_cache = {}
         self._rebuild_folder_navs()
 
+    #: 読み直したあと、もう一度選ぶフォルダの行(道の鍵)。
+    _restore_row = ""
+
+    def reload(self):
+        """登録フォルダと、いま出している一覧を読み直す(設定の「曲を再読み込み」)。
+        開いている所・検索の字・選んでいる行はそのまま。キーの受け口は動かさない。"""
+        self.set_playlist_edit(False)
+        cur, side = self.stage_current(), self._on_side
+        where = getattr(cur, "path", "") or ""
+        where = song_lists.path_key(where) if where else ""
+        # 作り直しの途中で左の列がフォーカスを取らないように、いったん外す。
+        self._on_side = False
+        self.refresh_sidebar()
+        self._on_side = side
+        if side:
+            self._side_last = next((b for b in self.folder_navs if where
+                                    and song_lists.path_key(b.path) == where),
+                                   cur if cur in self.side_pad.items() else None)
+            if self._side_last is None:
+                self._side_last = self._side_first()
+        page = self.pages.currentWidget()
+        if page is self.page_recent:
+            self._fill_recent()
+        elif page is self.page_saved:
+            self._fill_saved()
+        elif page is self.page_playlists:
+            self._fill_playlists()
+        elif page is self.page_playlist:
+            pl = self.playlist_store().get(self._playlist_id)
+            if pl is not None:
+                self._fill_playlist_songs(pl)
+        elif page is self.page_folder and self._folder_dir:
+            q = page.search.text()
+            self._restore_row = where
+            self._open_dir(self._folder_dir)
+            if q.strip():
+                page.search.blockSignals(True)
+                page.search.setText(q)
+                page.search.blockSignals(False)
+                self._searched = q.strip()
+                self._run_folder_search()
+        self._mark_chosen()
+        self.stage.reload()
+
+    def reloading(self):
+        """一覧をまだ読んでいるか。"""
+        return self.stage.busy() or any(
+            w is not None and w.isRunning() for w in (self._worker, self._search_worker))
+
     def _folder_menu(self, btn, pos):
         menu = QMenu(btn)
         act_remove = menu.addAction("外す")
@@ -3898,6 +3947,11 @@ class LibraryView(QWidget):
             row.opened.connect(self._don)
             row.opened.connect(self.open_dir)
             self.folder_list.add(row)
+        want, self._restore_row = self._restore_row, ""
+        for row in self.folder_list.rows() if want else ():
+            if song_lists.path_key(getattr(row, "path", "") or "") == want:
+                self._cursor = row
+                self.stage.touch()
 
     # ------------------------------------------------------------------
     # 登録フォルダの中の検索(下のフォルダも全部)

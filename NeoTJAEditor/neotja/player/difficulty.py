@@ -759,13 +759,37 @@ class SettingsAction(_GlassButton):
         p.end()
 
 
+class SettingsGroup(_GlassButton):
+    """設定の分類の行。押すとその中身が開く。"""
+
+    def __init__(self, text, parent=None):
+        super().__init__(parent)
+        self.setText(text)
+
+    def paintEvent(self, ev):
+        s = self.scale
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        g = GLOW * s
+        r = QRectF(self.rect()).adjusted(g, 0, -g, 0)
+        if self.lit():
+            p.fillRect(r, QColor(255, 255, 255, 16))
+        p.setFont(thin_font(22 * s, QFont.DemiBold))
+        p.setPen(QColor(241, 241, 241))
+        p.drawText(r, Qt.AlignLeft | Qt.AlignVCenter, self.text())
+        p.setPen(QPen(QColor(200, 200, 200), 2.4 * s, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        x, y, a = r.right() - 14 * s, r.center().y(), 7 * s
+        p.drawPolyline([QPointF(x - a / 2, y - a), QPointF(x + a / 2, y), QPointF(x - a / 2, y + a)])
+        p.end()
+
+
 class _SettingGrid(QGridLayout):
     """設定の行。名前・右の部品・選んでいる帯が同じ高さにそろうように、行の
     真ん中を1か所で決めて置く。部品の周りには光のための余白(GLOW)があり、
     ふつうの並べ方では板に入りきらず、名前と部品が別々の高さになっていた。"""
 
     #: 行の高さと、かたまりの間(1600x830 の絵での数)。
-    PITCH = 46
+    PITCH = 60
     GAP = 18
 
     def __init__(self):
@@ -844,6 +868,12 @@ class SettingsPanel(QFrame):
     calibrate_requested = Signal()
     #: 太鼓のキーの音の合図("ka" 選ぶ / "don" 決定)。
     sound_requested = Signal(str)
+    #: 曲の一覧・譜面・ジャケットを読み直す。
+    reload_requested = Signal()
+
+    #: 分類。最初の画面にはこれと再読み込みだけを並べる。
+    GROUPS = (("view", "画面"), ("play", "演奏"), ("audio", "音"))
+    RELOAD_TEXT = "曲を再読み込み"
 
     #: 数の設定 (キー, 名前, 下限, 上限, 既定, 単位)。連打秒速は Editor の
     #: 「連打秒速」(roll_speed)と同じ値を共有する。次に譜面を読むときに効く。
@@ -876,11 +906,10 @@ class SettingsPanel(QFrame):
         head.addWidget(self.lbl_head)
         head.addStretch(1)
         self.btn_close = GlassPill("戻る", "back")
-        self.btn_close.clicked.connect(self.closed)
+        self.btn_close.clicked.connect(self.back)
         head.addWidget(self.btn_close)
         v.addLayout(head)
-        # 表示 / 演奏 / 音量 の3つのかたまり。見出しは足さず、間を空けて
-        # 少し強い線で分ける(行の間は薄い線)。
+        # 全部の行を1つの表に置き、いま開いている分類の行だけを見せる。
         self.grid = _SettingGrid()
         v.addLayout(self.grid)
         v.addStretch(1)
@@ -900,7 +929,6 @@ class SettingsPanel(QFrame):
         self.btn_art.clicked.connect(self.art_requested)
         self._art_row = len(self.ROWS)
         self.grid.addWidget(self.btn_art, self._art_row, 0, 1, 2)
-        self._gap_rows = [self._art_row + 1]
         self.steppers = {}
         self._number_defaults = {}
         row = self._art_row + 2
@@ -921,8 +949,8 @@ class SettingsPanel(QFrame):
         # 音量(全体・曲・効果音)。Editor と同じ設定キー。
         from neotja.player.volume import VOLUME_KEYS, VolumeSlider
         self.volume_sliders = {}
-        self._gap_rows.append(row + len(self.NUMBERS))
         row = row + len(self.NUMBERS) + 1
+        audio_row = row
         self.audio_switches = {}
         for i, (key, text) in enumerate(self.AUDIO_ROWS, start=row):
             lbl = QLabel(text)
@@ -945,18 +973,87 @@ class SettingsPanel(QFrame):
             self.volume_sliders[key] = sl
         #: 曲ごとの「背景・ジャケットを指定」を出すか(入口の設定では出さない)。
         self.with_art = True
-        for w in self.rows():
+        # 最初の画面: 再読み込みと分類。
+        self.btn_reload = SettingsAction(self.RELOAD_TEXT)
+        self.btn_reload.clicked.connect(lambda: self.sound_requested.emit("don"))
+        self.btn_reload.clicked.connect(self.reload_requested)
+        self._reload_timer = QTimer(self)
+        self._reload_timer.setSingleShot(True)
+        self._reload_timer.timeout.connect(lambda: self.set_reload_text(""))
+        row = self.TOP_ROW
+        self.grid.addWidget(self.btn_reload, row, 0, 1, 2)
+        self._gap_rows = [row + 1]
+        self.groups = {}
+        for i, (key, text) in enumerate(self.GROUPS, start=row + 2):
+            b = self.groups[key] = SettingsGroup(text)
+            b.clicked.connect(lambda _=False, k=key: self._open_group(k))
+            self.grid.addWidget(b, i, 0, 1, 2)
+        #: 部品 → 分類("" は最初の画面)。
+        self._group_of = {}
+        for i in range(self.grid.count()):
+            r = self.grid.getItemPosition(i)[0]
+            self._group_of[self.grid.itemAt(i).widget()] = (
+                "" if r >= self.TOP_ROW else "audio" if r >= audio_row
+                else "play" if r > self._art_row else "view")
+        self.page = ""
+        self.set_page("")
+        for w in self._all_rows():
             w.installEventFilter(self)
         self.pad = PadNav(lambda: [self.btn_close] + self.rows(),
                           self.sound_requested.emit, first=lambda: self.rows()[0])
 
-    def rows(self):
-        """↑↓ で移る順(上から)。"""
+    #: 最初の画面の行の番号(分類の中身より後ろ)。
+    TOP_ROW = 200
+
+    def _all_rows(self):
         audio = list(self.audio_switches.values())
-        return ([w for w in self.switches.values() if w not in audio]
-                + ([self.btn_art] if self.with_art else [])
-                + list(self.steppers.values()) + [self.btn_calib] + audio
+        return ([self.btn_reload] + list(self.groups.values())
+                + [w for w in self.switches.values() if w not in audio]
+                + [self.btn_art] + list(self.steppers.values()) + [self.btn_calib] + audio
                 + list(self.volume_sliders.values()))
+
+    def rows(self):
+        """↑↓ で移る順(上から)。いま見せている行だけ。"""
+        return [w for w in self._all_rows() if not w.isHidden()]
+
+    def set_page(self, page, focus=None):
+        """分類を開く("" は最初の画面)。focus はそこで選ぶ部品。"""
+        self.page = page
+        on = {w for w, g in self._group_of.items()
+              if g == page and (w is not self.btn_art or self.with_art)}
+        # 先に見せて選んでから、前の行を消す(消すとフォーカスがよそへ移る)。
+        for w in on:
+            w.show()
+        if focus is not None:
+            focus.setFocus(Qt.TabFocusReason)
+        for w in self._group_of:
+            if w not in on:
+                w.hide()
+        self.lbl_head.setText(dict(self.GROUPS).get(page, "設定"))
+        self.grid.invalidate()
+        self.update()
+
+    def _open_group(self, key):
+        self.sound_requested.emit("don")
+        first = next(w for w in self._all_rows() if self._group_of[w] == key)
+        self.set_page(key, first)
+
+    def back(self):
+        """「戻る」と Esc。分類の中なら最初の画面へ、そうでなければ閉じる。"""
+        self.pad.stop_editing()
+        if self.page:
+            self.sound_requested.emit("back")
+            self.set_page("", self.groups[self.page])
+        else:
+            self.closed.emit()
+
+    def set_reload_text(self, text, ms=0):
+        """再読み込みのボタンの字。ms を渡すと、そのあと元に戻す。"""
+        self._reload_timer.stop()
+        self.btn_reload.setText(text or self.RELOAD_TEXT)
+        self.btn_reload.update()
+        if ms:
+            self._reload_timer.start(ms)
 
     def keyPressEvent(self, ev):
         if not self.pad.key(ev):
@@ -964,7 +1061,7 @@ class SettingsPanel(QFrame):
 
     def focus_first(self):
         self.pad.stop_editing()
-        self.rows()[0].setFocus(Qt.TabFocusReason)
+        self.set_page("", self.btn_reload)
 
     def eventFilter(self, obj, ev):
         """↑↓ で行を移る、←→ で値を変える(スイッチは ←=OFF / →=ON)。"""
@@ -983,7 +1080,7 @@ class SettingsPanel(QFrame):
                 if obj.isChecked() != on:
                     obj.click()
                 return True
-            if obj in (self.btn_art, self.btn_calib) and k in (Qt.Key_Return, Qt.Key_Enter):
+            if isinstance(obj, (SettingsAction, SettingsGroup)) and k in (Qt.Key_Return, Qt.Key_Enter):
                 obj.click()
                 return True
         return super().eventFilter(obj, ev)
@@ -1015,7 +1112,11 @@ class SettingsPanel(QFrame):
             lbl.setFont(thin_font(20 * s, QFont.DemiBold))
         self.btn_close.scale = s
         self.btn_close.setFixedSize(self.btn_close.sizeHint())
-        for b in (self.btn_art, self.btn_calib):
+        for b in self.groups.values():
+            b.scale = s
+            b.setFixedHeight(int(_SettingGrid.PITCH * s))
+            b.update()
+        for b in (self.btn_art, self.btn_calib, self.btn_reload):
             b.scale = s
             b.setFixedHeight(int(60 * s))
             b.update()
@@ -1027,6 +1128,7 @@ class SettingsPanel(QFrame):
     def paintEvent(self, ev):
         """不透明な紺の板(後ろの背景・Play が透けない)。左の縁に細い線。
         項目のあいだに薄い区切り線。"""
+        actions = (self.btn_art, self.btn_calib, self.btn_reload)
         p = QPainter(self)
         p.fillRect(self.rect(), QColor(31, 31, 31))
         p.setPen(QPen(TOP_EDGE, 1.3))
@@ -1045,13 +1147,13 @@ class SettingsPanel(QFrame):
                 row_of[w] = self.grid.getItemPosition(i)[0]
         ph = self.grid.pitch
         for w in self.rows():
-            if w.hasFocus() and w not in (self.btn_art, self.btn_calib) and row_of.get(w) in cy:
+            if w.hasFocus() and w not in actions and row_of.get(w) in cy:
                 top = cy[row_of[w]] - ph / 2.0
                 band = QColor(SELECT_COLOR)
                 band.setAlpha(30)
                 p.fillRect(QRectF(m / 2, top, self.width() - m, ph), band)
                 p.fillRect(QRectF(m / 2, top, 3, ph), QColor(SELECT_COLOR))
-        btns = {row_of.get(self.btn_art), row_of.get(self.btn_calib)}
+        btns = {row_of.get(b) for b in actions}
         rows = sorted(cy)
         for a, b in zip(rows, rows[1:]):
             y = int(round((cy[a] + cy[b]) / 2.0))
@@ -1468,7 +1570,7 @@ class DifficultyPage(QWidget):
             return
         if k == Qt.Key_Escape:
             if self.settings_open():
-                self.settings.closed.emit()     # 戻る音と、閉じる動き
+                self.settings.back()
             elif not self.settings.isVisible():
                 self.sound_requested.emit("back")
                 self.back_requested.emit()
