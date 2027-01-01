@@ -1114,6 +1114,10 @@ class GenreRow(TableRow):
         super().keyPressEvent(ev)
 
 
+#: _add_target がこれなら、プレイリストではなく段位の曲を選んでいる。
+DAN_PICK = "\0dan"
+
+
 class DanSetRow(TableRow):
     """段位のまとまり(段位の入ったフォルダ)の1行。"""
 
@@ -1152,12 +1156,17 @@ class _DanFinder(QThread):
         self._stop = True
 
     def run(self):
-        from neotja.player import dan
+        from neotja.player import dan, dan_make
         out = []
         for path in self.paths:
             out += dan.find_sets(path, lambda: self._stop)
+        out = [s for s in out if s.dans]
+        # 作ったばかりで、まだ段位が無いパックも出す。
+        have = {song_lists.path_key(s.path) for s in out}
+        own = [p for p in dan_make.packs() if song_lists.path_key(p) not in have]
+        out += [dan_make.pack_set(p) for p in own]
         if not self._stop:
-            self.found.emit([s for s in out if s.dans])
+            self.found.emit(out)
 
 
 class _DropCard(GlassCard):
@@ -1891,6 +1900,8 @@ class LibraryView(QWidget):
     home_requested = Signal()
     #: 段位のまとまりを開く(dan.DanSet)。
     dan_set_opened = Signal(object)
+    #: 段位に入れる曲が決まった(道, コース)。やめたら ("", "")。
+    dan_song_picked = Signal(str, str)
 
     def __init__(self, config_data, save_cb, parent=None):
         super().__init__(parent)
@@ -2106,6 +2117,10 @@ class LibraryView(QWidget):
         self.btn_add_dans.clicked.connect(self._don)
         self.btn_add_dans.clicked.connect(self.add_dan_folder)
         self.page_dans.tools.addWidget(self.btn_add_dans)
+        self.btn_new_pack = QPushButton("＋  段位パックを作る")
+        self.btn_new_pack.clicked.connect(self._don)
+        self.btn_new_pack.clicked.connect(self.create_dan_pack)
+        self.page_dans.tools.addWidget(self.btn_new_pack)
         self.dans_list = RowList()
         self.page_dans.list = self.dans_list
         self.page_dans.add_table(self.dans_list)
@@ -2341,6 +2356,8 @@ class LibraryView(QWidget):
 
     def stage_title(self):
         if self._on_side and not self._at_open_page():
+            if self._add_target == DAN_PICK:
+                return "曲を選ぶ"
             return "曲を追加" if self._add_target else "フォルダから選ぶ"
         return self.pages.currentWidget().lbl_title.text()
 
@@ -2528,7 +2545,7 @@ class LibraryView(QWidget):
         elif page is self.page_playlists:
             tools = [self.btn_new_playlist]
         elif page is self.page_dans:
-            tools = [self.btn_add_dans]
+            tools = [self.btn_add_dans, self.btn_new_pack]
         elif page is self.page_playlist:
             tools = [self.btn_add_songs, self.btn_play_all, self.btn_pl_info,
                      self.btn_pl_delete, self.btn_pl_edit]
@@ -3188,6 +3205,50 @@ class LibraryView(QWidget):
                                  if getattr(r, "path", "") == path), None)
             self.dan_set_opened.emit(s)
 
+    #: 段位パックの名前を聞く口(試験は窓を出さない)。引数は最初の名前。
+    pack_namer = None
+
+    def create_dan_pack(self):
+        """新しい段位パックを作って、開く。"""
+        from neotja.player import dan_make
+        used, n = {s.name for s in self.dan_sets or ()}, 1
+        while "段位パック %d" % n in used:
+            n += 1
+        first = "段位パック %d" % n
+        if self.pack_namer is not None:
+            name = self.pack_namer(first)
+        else:
+            from neotja.player.dan_pack import PackDialog
+            dlg = PackDialog(first, by_pad=self._by_pad, parent=self)
+            try:
+                name = dlg.name() if dlg.exec() == QDialog.Accepted else ""
+            finally:
+                dlg.deleteLater()
+        if not name:
+            return
+        try:
+            path = dan_make.create_pack(name)
+        except OSError:
+            self.sound_requested.emit("error")
+            return
+        self._find_dans_again()
+        self.dan_set_opened.emit(dan_make.pack_set(path))
+
+    # --- 段位に入れる曲を選ぶ ----------------------------------------------
+    def begin_dan_pick(self, title):
+        """いつもの一覧から、段位の曲を1つ選ぶ。決まると dan_song_picked。"""
+        self._add_target = DAN_PICK
+        self.add_bar.set_title(title)
+        self.add_bar.btn_done.setText("やめる")
+        self.add_bar.show()
+        self.show_folders()
+
+    def _dan_pick_done(self, path, course):
+        self._add_target = ""
+        self.add_bar.hide()
+        self.add_bar.btn_done.setText("完了")
+        self.dan_song_picked.emit(path, course)
+
     def add_dan_folder(self):
         path = QFileDialog.getExistingDirectory(self, "段位のフォルダを追加", "")
         if path:
@@ -3467,6 +3528,14 @@ class LibraryView(QWidget):
         """曲をプレイリストの最後へ(コースを選んでから)。入れたら True。"""
         if not path or not os.path.isfile(path):
             return False
+        if pid == DAN_PICK:
+            info = song_lists.song_info(path)
+            courses = info.get("courses") or []
+            course = self._pick_course(info.get("title", ""), courses,
+                                       playlists.default_course(courses))
+            if course:
+                self._dan_pick_done(path, course)
+            return bool(course)
         store = self.playlist_store()
         if store.get(pid) is None:
             return False
@@ -3687,7 +3756,9 @@ class LibraryView(QWidget):
         self.show_folders()
 
     def _leave_add_mode(self):
-        if self._add_target:
+        if self._add_target == DAN_PICK:
+            self._dan_pick_done("", "")         # 段位を作る画面へ戻る
+        elif self._add_target:
             self._add_target = ""
             self.add_bar.hide()
 
@@ -3695,6 +3766,8 @@ class LibraryView(QWidget):
         """「完了」: 追加先のプレイリストへ戻る。"""
         pid = self._add_target
         self._leave_add_mode()
+        if pid == DAN_PICK:
+            return
         if pid and self.playlist_store().get(pid) is not None:
             self.open_playlist(pid)
         else:

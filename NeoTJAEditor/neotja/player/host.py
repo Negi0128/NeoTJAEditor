@@ -139,6 +139,15 @@ class PlayerHost(QWidget):
         self.library.dan_set_opened.connect(self.show_dans)
         self.body.addWidget(self.dan_page)
         # 段位の成績(合格の印・自己ベストの控えと、その画面)。
+        from neotja.player.dan_make_page import DanMakePage
+        self.dan_make = DanMakePage(config_data)
+        self.dan_make.sound_requested.connect(self.sounds.play)
+        self.dan_make.song_requested.connect(self._pick_dan_song)
+        self.dan_make.picked.connect(self._on_dan_make)
+        self.dan_page.make_requested.connect(self.make_dan)
+        self.library.dan_song_picked.connect(self._on_dan_song)
+        self.body.addWidget(self.dan_make)
+
         from neotja.player.dan_records import DanRecords
         from neotja.player.dan_result import DanResultPage
         self.dan_records = DanRecords()
@@ -341,7 +350,9 @@ class PlayerHost(QWidget):
         """段位を選ぶ画面へ。"""
         self.stop_preview()
         self.library.set_preview_playing(False)
-        self.dan_page.set_dans(dan_set)
+        from neotja.player import dan_make
+        self._dan_set, self._dan_trial = dan_set, False
+        self.dan_page.set_dans(dan_set, own=dan_make.is_own(dan_set.path))
         self.lbl_page.setText(dan_set.name)
         self._set_page(self.dan_page, fade="cross",
                        done=lambda: self.dan_page.setFocus(Qt.OtherFocusReason))
@@ -371,15 +382,147 @@ class PlayerHost(QWidget):
             self.plate_warning.close_warning()
         self.start_dan(dan)
 
+    # --- 段位を作る ---------------------------------------------------------
+    #: 開いている段位のまとまり / 作っている段位を入れるパック("" = 保存するときに
+    #: 新しく作る) / 選んでいる曲の番目 / 試しに演奏しているか。
+    _dan_set = None
+    _dan_pack = ""
+    _dan_song = 0
+    _dan_trial = False
+
+    def make_dan(self):
+        """開いているパックに、新しい段位を作る。"""
+        from neotja.player import dan_make
+        from neotja.player.dan import RANKS
+        last = max((RANKS.index(d.title) for d in self._dan_set.dans if d.title in RANKS),
+                   default=RANKS.index("十段") - 1)
+        self._show_dan_make(dan_make.Draft(rank=RANKS[min(last + 1, len(RANKS) - 1)]))
+
+    def edit_dan(self, dan):
+        """できている段位を直す。ほかの所にある段位は、保存すると自分のパックに入る。"""
+        from neotja.player import dan_make, dan_plate
+        from neotja.player.dan import DanError
+        try:
+            draft = dan_make.draft_of(dan)
+        except DanError as exc:
+            self._dan_toast(self.dan_page, str(exc))
+            return
+        draft.plate = dan_plate.find(self.cfg, dan)
+        self._show_dan_make(draft)
+
+    def _show_dan_make(self, draft):
+        from neotja.player import dan_make
+        path = self._dan_set.path if self._dan_set is not None else ""
+        self._dan_pack = path if path and dan_make.is_own(path) else ""
+        self.dan_make.set_draft(draft)
+        self._back_to_make()
+
+    def _back_to_make(self, fade="cross", dark=None):
+        self.lbl_page.setText(self._dan_set.name if self._dan_set is not None else "")
+        self._set_page(self.dan_make, fade=fade, dark=dark,
+                       done=lambda: self.dan_make.setFocus(Qt.OtherFocusReason))
+
+    def _dan_toast(self, page, text):
+        from neotja.player.playlist_view import Toast
+        t = getattr(page, "toast", None)
+        if t is None:
+            t = page.toast = Toast(page)
+        t.show_message(text)
+
+    def _pick_dan_song(self, i):
+        self._dan_song = i
+        self._set_page(self.library, fade="cross")
+        self.library.begin_dan_pick("%d曲目" % (i + 1))
+
+    def _on_dan_song(self, path, course):
+        """曲が決まった(やめたら path は "")。"""
+        from neotja.player import dan_make
+        from neotja.player.dan import DanError
+        self.stop_preview()
+        draft, i, error = self.dan_make.draft, self._dan_song, ""
+        if path:
+            try:
+                song = dan_make.song_from(path, course)
+                song.hidden = bool(draft.songs[i] and draft.songs[i].hidden)
+                draft.songs[i] = song
+            except (DanError, OSError) as exc:
+                error = str(exc)
+        if path and not error:          # 次に選ぶ曲へ進めておく
+            self.dan_make.go_to(("song", next(
+                (k for k, s in enumerate(draft.songs) if s is None), i)))
+        self._back_to_make()
+        if error:
+            self.sounds.play("error")
+            self._dan_toast(self.dan_make, error)
+
+    def _on_dan_make(self, kind):
+        """作る画面の下のボタン。"""
+        from neotja.player import dan_make
+        from neotja.player.dan import DanError
+        page = self.dan_make
+        draft = page.draft
+        if kind == "plate":
+            self._pick_make_plate()
+            return
+        if kind == "cancel":
+            self.show_dans(self._dan_set)
+            return
+        try:
+            dan_make.check(draft)
+            if kind == "try":
+                self._dan_trial = True
+                self.start_dan(draft.dan())
+                if self._dan is None:
+                    self._dan_trial = False
+                return
+            if self._core is not None:
+                self._core.stop_audio()
+            pack = self._dan_pack or dan_make.create_pack(self._dan_set.name)
+            draft.path = dan_make.save(draft, pack)
+        except (DanError, OSError) as exc:
+            self.sounds.play("error")
+            lack = next((i for i, s in enumerate(draft.songs) if s is None), None)
+            if lack is not None:
+                page.go_to(("song", lack))
+            self._dan_toast(page, str(exc) if isinstance(exc, DanError)
+                            else "保存できませんでした: %s" % (exc.strerror or exc))
+            return
+        page.mark_saved()
+        self._dan_pack = pack
+        dan_set = dan_make.pack_set(pack)
+        self.show_dans(dan_set)
+        at = next((i for i, d in enumerate(dan_set.dans)
+                   if os.path.normcase(d.path) == os.path.normcase(draft.path)), None)
+        if at is not None:
+            self.dan_page.select(at + 1)
+        self.library.find_dans()
+        self._dan_toast(self.dan_page, "%s を保存しました" % draft.rank)
+
+    def _pick_make_plate(self):
+        from PySide6.QtWidgets import QFileDialog
+        from neotja.player import dan_plate
+        page = self.dan_make
+        was = page.draft.plate
+        path, _ = QFileDialog.getOpenFileName(
+            self, "「%s」のパネル画像" % page.draft.rank, os.path.dirname(was), dan_plate.FILTER)
+        if path and dan_plate.readable(path):
+            page.set_plate(os.path.normpath(path))
+        elif path:
+            self.sounds.play("error")
+            self._dan_toast(page, "画像を読み込めませんでした")
+
+    def _dan_plate_of(self, dan):
+        from neotja.player import dan_plate
+        return self.dan_make.draft.plate if self._dan_trial else dan_plate.find(self.cfg, dan)
+
     def start_dan(self, dan):
         """段位を始める。1曲目を読んで、黒を挟んで演奏画面へ。"""
-        from neotja.player import dan_plate
         from neotja.player.dan_play import DanSession
         self._abort_sequence()
         core = self._ensure_core()
         core.stop_audio()
         self.dan_started.emit(dan)
-        self._dan = DanSession(self, dan, dan_plate.find(self.cfg, dan))
+        self._dan = DanSession(self, dan, self._dan_plate_of(dan))
         try:
             ok = self._dan.load()
         except Exception:  # noqa: BLE001
@@ -403,6 +546,10 @@ class PlayerHost(QWidget):
         if self._core is not None:
             self._core.stop_audio()
             self.apply_audio_settings()     # 終わりに小さくした音量を戻す
+        if self._dan_trial:
+            self._dan_trial = False
+            self._back_to_make(fade="black", dark=end)
+            return
         self.dan_page.refresh()
         self._set_page(self.dan_page, fade="black", dark=end,
                        done=lambda: self.dan_page.setFocus(Qt.OtherFocusReason))
@@ -421,7 +568,7 @@ class PlayerHost(QWidget):
         """段位の演奏が終わった。数をしまって、成績の画面へ。"""
         ses = self._dan
         result = ses.stage.result(self._core.dock.game_screen)
-        if self.play_page.pad_cb is None:       # オートの結果は残さない
+        if self.play_page.pad_cb is None or self._dan_trial:    # オート・試しの結果は残さない
             old, new = None, False
         else:
             old, new = self.dan_records.add(ses.dan, result)
@@ -559,7 +706,8 @@ class PlayerHost(QWidget):
                 self.home.open_settings()
         elif self.drawer.is_open():
             self.drawer.close_panel()
-        elif page in (self.library, self.dan_page, self.dan_result, self.opened, self.results,
+        elif page in (self.library, self.dan_page, self.dan_make, self.dan_result, self.opened,
+                      self.results,
                       self.playlist_overview):
             self._sync_plate_setting()
             self.drawer.open_panel()
@@ -772,7 +920,7 @@ class PlayerHost(QWidget):
             self.top_bar.setVisible(not full)
             self.top_rule.setVisible(not full)
             self.library.show_search(page is self.library)
-            self.lbl_page.setVisible(page in (self.dan_page, self.dan_result))
+            self.lbl_page.setVisible(page in (self.dan_page, self.dan_result, self.dan_make))
             if dark is not None:
                 dark()
             if page is self.library:
@@ -811,6 +959,11 @@ class PlayerHost(QWidget):
     def _step_to(self, page):
         """滑る向き。奥へ進むなら +1、戻るなら -1。"""
         if page is self.home:
+            return -1
+        if page is self.library and self.body.currentWidget() is self.dan_make:
+            return 1                    # 段位に入れる曲を選びに行く
+        if self.body.currentWidget() is self.dan_make or (
+                page is self.dan_make and self.body.currentWidget() is self.library):
             return -1
         if page is self.library:
             return 1 if self.body.currentWidget() is self.home else -1

@@ -36,6 +36,8 @@ SUBDIRS = {
     "audio_backups": "音源の控え",
     # 利用者が入れたプラグイン(neotja/plugins.py)。
     "plugins": "プラグイン",
+    # Player で作った段位(neotja/player/dan_make.py)。
+    "dans": "段位",
 }
 #: 置き場所を差し替える環境変数。
 ENV_VAR = "NEOTJA_USER_DIR"

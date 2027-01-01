@@ -206,8 +206,11 @@ def load_tja(path, text=None):
     if title not in RANKS:
         # 段位の名前ではない題(外伝など)。札の名前は、題かフォルダの名前から拾う。
         caption = title
+        # 「15 十段」のように番号と段位だけのフォルダなら、題に別の段位の字があってもそちら。
         names = title, os.path.basename(folder)
-        title = next((r for n in names for r in RANKS if r in n), title)
+        m = re.fullmatch(r"\d+[\s_.-]+(\S+?)(?: \(\d+\))?", names[1])
+        title = (m.group(1) if m and m.group(1) in RANKS
+                 else next((r for n in names for r in RANKS if r in n), title))
     return Dan(path, title, songs, caption, gauge, exams)
 
 
@@ -327,7 +330,7 @@ def find_sets(root, stop=lambda: False):
     for folder, dirs, files in os.walk(root):
         if stop():
             break
-        dirs.sort()
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))      # 作っている途中のもの
         names = [n for n in files if n.lower() == "dani.json"] or sorted(
             n for n in files if n.lower().endswith(".tja"))
         if "dani.json" in [n.lower() for n in names]:
@@ -364,7 +367,8 @@ def roots(cfg):
     """段位を探すフォルダ。登録したフォルダと、System の隣の Songs。"""
     from neotja import skin_cache
     from neotja.player import song_lists
-    out = [f["path"] for f in song_lists.folders(cfg)] + own_folders(cfg)
+    from neotja.player import dan_make
+    out = [f["path"] for f in song_lists.folders(cfg)] + own_folders(cfg) + [dan_make.home(False)]
     system = skin_cache.find_system_dir(cfg)[0]
     if system is not None:
         out.append(os.path.join(str(system.parent), "Songs"))

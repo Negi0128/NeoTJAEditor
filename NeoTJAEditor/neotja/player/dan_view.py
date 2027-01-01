@@ -29,6 +29,10 @@ BLACK, AMBER, REDS, TEAL, SILVER, GOLDS, CREAM, FRAME = range(8)
 FLAT = ("#262627", "#f5bf62", "#f4512f", "#378896", "#d5deec", "#f2c431", "#fbe6c3")
 
 
+#: 自分のパックの右端に出す、段位を作る札。
+MAKE = "作る"
+
+
 def short(name):
     """札に書く名前。決まった段位が入っていればそれだけ。"""
     return next((r for r in RANKS if r in name), name)
@@ -105,7 +109,7 @@ def paint_tabs(p, names, index, seals, art):
         on = k == index
         r = QRectF(left + i * PITCH + (PITCH - TAB_W) / 2, TAB_Y + (12 if on else 0), TAB_W, TAB_H)
         rects.append((k, r))
-        kind = BLACK if name is None else tab_kind(name)
+        kind = BLACK if name in (None, MAKE) else tab_kind(name)
         _board(p, r, kind, sheet)
         # 字は AC と同じ黒。黒い札だけ白。
         _vertical(p, r.adjusted(10, 58, -10, -18), "戻る" if name is None else short(name),
@@ -120,25 +124,30 @@ def paint_tabs(p, names, index, seals, art):
 CAPTION = 1862, 345
 
 
+def _song_row(p, s, i, x, y, w, room, show=False):
+    """課題曲の1行。room は曲名の幅、show は隠す曲でも名前を出すか。"""
+    cy = y + 41
+    _round(p, QRectF(x, y, w, 82), QColor(54, 54, 55), 14)
+    _order(p, x + 56, cy, i, 31)
+    mark = course_mark(s.course)
+    mx, my = x + 162, cy - 12
+    if mark is not None:
+        p.drawPixmap(QRectF(mx - 26, my - 26, 52, 52), mark, QRectF(mark.rect()))
+    else:
+        p.setBrush(QColor(FALLBACK_MARK.get(s.course, "#e6248c")))
+        p.drawEllipse(QPointF(mx, my), 23, 23)
+    if s.level is not None:
+        _kantei(p, mx, cy + 26, "★%d" % s.level, 24, 4.5, align=.5)
+    look.draw_song(p, x + 236, cy, room, 76, "？？？" if s.hidden and not show else s.title, "",
+                   45, 22, 1., 1.5)
+
+
 def _songs(p, dan, x, y, w):
     for i, s in enumerate(dan.songs[:3]):
-        cy = y + 41 + i * 90
-        _round(p, QRectF(x, cy - 41, w, 82), QColor(54, 54, 55), 14)
-        _order(p, x + 56, cy, i, 31)
-        mark = course_mark(s.course)
-        mx, my = x + 162, cy - 12
-        if mark is not None:
-            p.drawPixmap(QRectF(mx - 26, my - 26, 52, 52), mark, QRectF(mark.rect()))
-        else:
-            p.setBrush(QColor(FALLBACK_MARK.get(s.course, "#e6248c")))
-            p.drawEllipse(QPointF(mx, my), 23, 23)
-        if s.level is not None:
-            _kantei(p, mx, cy + 26, "★%d" % s.level, 24, 4.5, align=.5)
         wide = w - 270
         if dan.caption and not i:       # 題のブロックの手前まで
             wide = caption_box(dan.caption, *CAPTION)[0].x() - 20 - (x + 236)
-        look.draw_song(p, x + 236, cy, wide, 76, "？？？" if s.hidden else s.title, "",
-                       45, 22, 1., 1.5)
+        _song_row(p, s, i, x, y + i * 90, w, wide)
 
 
 def _order_text(p, cx, cy, text, px, edge, color):
