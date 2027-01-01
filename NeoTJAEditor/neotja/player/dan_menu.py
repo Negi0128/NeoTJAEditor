@@ -6,7 +6,10 @@ from PySide6.QtWidgets import QWidget
 from neotja.player import look
 from neotja.player.pad_nav import DECIDE, MOVE
 
-ROW, GAP, TOP, WIDE = 60, 10, 112, 560
+ROW, GAP, TOP, WIDE = 60, 10, 112, 660
+#: 行の左に出す印(look.draw_icon)。
+MARKS = {"play": "play", "options": "wrench", "other": "more", "record": "record", "edit": "edit",
+         "export": "export", "delete": "trash", "yes": "trash", "open": "folder", "": "back"}
 
 
 class DanMenu(QWidget):
@@ -18,13 +21,21 @@ class DanMenu(QWidget):
         super().__init__(parent)
         self.setFocusPolicy(Qt.StrongFocus)
         self.title, self.items, self.index = "", (), 0
+        self.badges = []
         self._done = self._back_to = None
         self._rects = []
         self.hide()
 
-    def open(self, title, items, done, back_to=None, index=0):
-        """items は (鍵, 字) の並び(「戻る」は自分で足す)。決めたら done(鍵)。"""
-        self.title, self.items, self.index = title, tuple(items) + (("", "戻る"),), index
+    def open(self, title, items, done, back_to=None, index=0, back="戻る", back_at=None,
+             badges=()):
+        """items は (鍵, 字) の並び(「戻る」は自分で足す)。決めたら done(鍵)。
+
+        back・back_at は「戻る」の字と場所、badges は「演奏オプション」の行に出す
+        効いているオプションの印。"""
+        items = list(items)
+        items.insert(len(items) if back_at is None else back_at, ("", back))
+        self.title, self.items, self.index = title, tuple(items), index
+        self.badges = list(badges)
         self._done, self._back_to = done, back_to
         self.setGeometry(self.parentWidget().rect())
         self.show()
@@ -94,6 +105,15 @@ class DanMenu(QWidget):
             p.fillRect(b, look.SELECT if on else QColor(58, 58, 59))
             look.text_mid(p, b.center().x(), b.center().y(), text, 28 * s,
                           look.TEXT_ON if on else QColor(235, 235, 235))
+            mark = "close" if _k == "" and text != "戻る" else MARKS.get(_k)
+            if mark:
+                look.draw_icon(p, mark, b.x() + 42 * s, b.center().y(), 17 * s,
+                               look.TEXT_ON if on else QColor(235, 235, 235), fill=mark == "play")
+            if _k == "options" and self.badges:
+                from neotja.player.difficulty import paint_option_icons
+                side = 44 * s
+                paint_option_icons(p, b.right() - 10 * s - len(self.badges) * (side + 6 * s),
+                                   b.center().y(), self.badges, side, s)
         p.end()
 
 

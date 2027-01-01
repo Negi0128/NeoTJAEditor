@@ -101,6 +101,34 @@ class DanFlow(unittest.TestCase):
         self.assertFalse(page.grab().isNull())
         self.assertIs(self.host.body.currentWidget(), page)
 
+    def test_back_row_of_the_list_goes_home(self):
+        self._open()
+        self.host.dan_page.go_back()
+        self._wait()
+        self.lib.dans_list.back.opened.emit()
+        self.host.body._finish_now()
+        self.assertIs(self.host.body.currentWidget(), self.host.home)
+
+    def test_play_menu_and_options(self):
+        page, menu, opts = self._open(), self.host.dan_menu, self.host.dan_options
+        QTest.keyClick(page, Qt.Key_F)
+        self.assertEqual((menu.title, [t for _k, t in menu.items]),
+                         ("十段を演奏します", ["演奏する", "演奏しない", "演奏オプション", "その他"]))
+        self.assertFalse(menu.grab().isNull())
+        QTest.keyClick(menu, Qt.Key_K)
+        QTest.keyClick(menu, Qt.Key_F)                      # 演奏しない
+        self.assertTrue(menu.isHidden())
+        QTest.keyClick(page, Qt.Key_F)
+        for k in (Qt.Key_K, Qt.Key_K, Qt.Key_F):
+            QTest.keyClick(menu, k)
+        self.assertTrue(opts.isVisible())
+        self.assertEqual([i.text for i in opts.items], ["オート", "はやさ", "ドロン", "戻る"])
+        for k in (Qt.Key_K, Qt.Key_K, Qt.Key_F, Qt.Key_Escape):
+            QTest.keyClick(opts, k)
+        self.assertTrue(self.cfg["player_opt_doron"])
+        self.assertTrue(menu.isVisible())                   # 閉じると演奏の板へ
+        self.assertEqual((menu.index, menu.badges), (2, ["Doron", "Auto"]))
+
     def test_caption_block(self):
         put(self.tmp.name, "10 道場/99 外伝/a.tja", TJA.replace("十段", "夏の特別段位"))
         page = self._open()

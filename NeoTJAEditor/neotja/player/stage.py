@@ -431,7 +431,7 @@ class SongStage(QWidget):
         from neotja.player.playlist_view import PlaylistRow
         d = {"text": "", "right": "", "chip": None, "song": False, "back": False, "dim": False,
              "num": "", "flash": False, "head": False, "tool": False, "score": "",
-             "crown": None}
+             "crown": None, "icon": ""}
         if isinstance(w, BackRow):
             d.update(text="戻る", back=True)
         elif isinstance(w, SongRow):
@@ -445,23 +445,26 @@ class SongStage(QWidget):
             if best is not None:
                 d.update(score="{:,}".format(best[0]), crown=best[1])
         elif isinstance(w, PlaylistRow):
-            d.update(text=w.pl.get("title") or "", song=True, right="%d曲" % len(w.pl.get("items") or ()))
+            d.update(text=w.pl.get("title") or "", song=True, right="%d曲" % len(w.pl.get("items") or ()),
+                     icon="playlists")
         elif isinstance(w, CategoryHead):
             d.update(text=w.name, song=True, head=True, right="▶" if w.collapsed else "▼")
         elif isinstance(w, DanSetRow):
-            d.update(text=w.name, song=True, right=(
+            d.update(text=w.name, song=True, icon="dans", right=(
                 "%d / %d段位" % (w.count, w.count + w.failed) if w.failed else "%d段位" % w.count))
         elif isinstance(w, GenreRow):
             d.update(text=w.name, song=True, chip=w.color())
         elif hasattr(w, "name"):
             d.update(text=w.name, song=True)
         elif isinstance(w, QPushButton):
+            # 曲ではない行(ボタン)は、縁だけの札にして左に印を付ける。
             d.update(text=_plain(w.text()), chip=getattr(w, "dot_color", None),
+                     icon=getattr(w, "stage_icon", "") or getattr(w, "kind", ""),
                      right=getattr(w, "stage_right", ""),
-                     tool=getattr(w, "stage_tool", False))
+                     tool=not self._folder_of(w))
         folder = self._folder_of(w)
         if folder:
-            d["song"] = True
+            d.update(song=True, icon="folder")
         if folder in self._counts:
             d["right"] = "%d曲" % self._counts[folder]
         return d
@@ -759,7 +762,11 @@ class SongStage(QWidget):
             p.drawPolyline(QPolygonF([QPointF(ax + r, cy - r * 1.25), QPointF(ax - r * .3, cy),
                                       QPointF(ax + r, cy + r * 1.25)]))
             tx = ax + r + 26 * s
-        if d["tool"]:           # 上下の矢印
+        if d["icon"] and d["icon"] != "sort":
+            r = h * .2
+            look.draw_icon(p, d["icon"], tx + r * 1.1, cy, r * 1.15, ink, fill=d["icon"] == "play")
+            tx += r * 2.2 + 26 * s
+        elif d["icon"]:         # 上下の矢印
             r = h * .2
             p.setPen(QPen(ink, h * .05, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             p.setBrush(Qt.NoBrush)
@@ -795,7 +802,7 @@ class SongStage(QWidget):
         left = (ROW_X - K * look.BAND_H + 48 - OUT * t) * s     # 選ぶと左へ出る
         if d["back"]:
             left += 34 * s + h * .17
-        if d["tool"]:
+        if d["icon"]:
             left += h * .44 + 26 * s
         if d["num"]:
             left += 64 * s

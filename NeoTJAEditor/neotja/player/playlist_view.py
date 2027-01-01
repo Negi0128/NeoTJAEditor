@@ -442,6 +442,7 @@ class AddModeBar(QWidget):
         self.title.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         h.addWidget(self.title, 1)
         self.btn_done = QPushButton("完了")
+        self.btn_done.stage_icon = "check"
         self.btn_done.setObjectName("flat")
         self.btn_done.setCursor(Qt.PointingHandCursor)
         self.btn_done.clicked.connect(self.done)
@@ -585,8 +586,11 @@ class RecordBar(QWidget):
         self.bar.setFixedSize(220, 8)
         h.addWidget(self.bar)
         self.btn_cancel = QPushButton("中止")
+        self.btn_cancel.stage_icon = "close"
         self.btn_open = QPushButton("フォルダを開く")
+        self.btn_open.stage_icon = "folder"
         self.btn_close = QPushButton("閉じる")
+        self.btn_close.stage_icon = "close"
         for b, sig in ((self.btn_cancel, self.cancel_requested),
                        (self.btn_open, self.open_requested),
                        (self.btn_close, self.close_requested)):

@@ -218,6 +218,13 @@ class PlayerHost(QWidget):
         from neotja.player.dan_menu import DanMenu
         self.dan_menu = DanMenu(self.body)
         self.dan_menu.sound_requested.connect(self.sounds.play)
+        # 段位の演奏オプション(難易度選択と同じ設定)。閉じたら演奏の板へ戻る。
+        from neotja.player.option_panel import OptionPanel
+        self.dan_options = OptionPanel(self.dan_page)
+        self.dan_options.sound_requested.connect(self.sounds.play)
+        self.dan_options.changed.connect(self.difficulty._on_option)
+        self.dan_options.closed.connect(
+            lambda: self.dan_page.current() and self._open_dan_menu(self.dan_page.current(), 2))
         from neotja.player.dan_plate import PlateWarning
         self.plate_warning = PlateWarning(self.body)
         self.plate_warning.sound_requested.connect(self.sounds.play)
@@ -368,11 +375,31 @@ class PlayerHost(QWidget):
         self.library.show_section("dans")
         self._set_page(self.library, fade="cross", done=self.library.focus_list)
 
-    def _open_dan_menu(self, dan):
-        """段位を決めた。演奏・編集などを選ぶ板を出す。"""
+    #: 段位で効く演奏オプション。
+    DAN_OPTIONS = ("player_auto", "player_opt_speed", "player_opt_doron")
+
+    def _open_dan_menu(self, dan, index=0):
+        """段位を決めた。演奏するか、オプションを変えるかを聞く。"""
+        from neotja.player import dan_plate, play_options
+        cfg = dict(self.cfg, player_opt_abekobe=False, player_opt_random=0)
+        self.dan_menu.open("%sを演奏します" % dan_plate.name_of(dan),
+                           [("play", "演奏する"), ("options", "演奏オプション"), ("other", "その他")],
+                           lambda key: self._on_dan_menu(key, dan), self.dan_page, index=index,
+                           back="演奏しない", back_at=1, badges=play_options.icons(cfg))
+
+    def _open_dan_options(self):
+        from neotja.player import play_options as po
+        from neotja.player.option_panel import Item
+        self.dan_options.open("演奏オプション", [
+            Item(key, name, values, next(i for i, v in enumerate(values)
+                                         if v[0] == po.value(self.cfg, key)))
+            for key, name, values, _d in po.ITEMS if key in self.DAN_OPTIONS])
+
+    def _open_dan_other(self, dan):
+        """録画・編集・書き出し・削除。"""
         from neotja.player import dan_make, dan_plate
         rec = "録画" if self._dan_rec is None else "録画を中止"
-        items = [("play", "演奏"), ("record", rec), ("edit", "編集"), ("export", "書き出し")]
+        items = [("record", rec), ("edit", "編集"), ("export", "書き出し")]
         if dan_make.is_own(dan.path):
             items.append(("delete", "削除"))
         self.dan_menu.open(dan_plate.name_of(dan), items,
@@ -383,6 +410,10 @@ class PlayerHost(QWidget):
         name = dan_plate.name_of(dan)
         if key == "play":
             self._on_dan_chosen(dan)
+        elif key == "options":
+            self._open_dan_options()
+        elif key == "other":
+            self._open_dan_other(dan)
         elif key == "record":
             self._ask_dan_record(dan)
         elif key == "edit":
@@ -851,7 +882,8 @@ class PlayerHost(QWidget):
         if self.notice.isVisible():
             self.notice.close_notice()
             return
-        if self.plate_warning.isVisible() or self.dan_menu.isVisible():
+        if (self.plate_warning.isVisible() or self.dan_menu.isVisible()
+                or self.dan_options.isVisible()):
             return
         if page is self.home:
             if self.home.settings_open():
@@ -1069,6 +1101,7 @@ class PlayerHost(QWidget):
         self.notice.drop()
         self.plate_warning.hide()
         self.dan_menu.hide()
+        self.dan_options.hide()
         full = page in (self.intro, self.play_page, self.results,
                         self.opened, getattr(self, "playlist_overview", None))
 

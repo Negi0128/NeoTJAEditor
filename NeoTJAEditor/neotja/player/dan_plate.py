@@ -17,14 +17,25 @@ FILTER = "画像 (*.png *.webp *.jpg *.jpeg *.bmp)"
 
 
 def name_of(dan):
+    """段位の呼び名。外伝は、題があれば題(いくつもあるので)。"""
+    from neotja.player.dan import GAIDEN
     from neotja.player.dan_view import short
-    return short(dan.title)
+    name = short(dan.title)
+    return dan.caption if name == GAIDEN and dan.caption else name
 
 
 def chosen(cfg, dan):
     """設定で選んだ画像の道。選んでいなければ ""。"""
     table = cfg.get(KEY)
-    return str(table.get(name_of(dan)) or "") if isinstance(table, dict) else ""
+    if not isinstance(table, dict):
+        return ""
+    return str(table.get(name_of(dan), table.get(_shared(dan))) or "")
+
+
+def _shared(dan):
+    """題の無い外伝と共通の名前(前の版はこちらで覚えた)。"""
+    from neotja.player.dan_view import short
+    return short(dan.title)
 
 
 def choose(cfg, dan, path):
@@ -32,6 +43,8 @@ def choose(cfg, dan, path):
     table = dict(cfg.get(KEY) or {})
     if path:
         table[name_of(dan)] = os.path.normpath(path)
+    elif name_of(dan) != _shared(dan) and table.get(_shared(dan)):
+        table[name_of(dan)] = ""            # 共通のほうは残す
     else:
         table.pop(name_of(dan), None)
     cfg[KEY] = table

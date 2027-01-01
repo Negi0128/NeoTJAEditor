@@ -195,7 +195,9 @@ class DanPage(QWidget):
         x = (ev.position().x() - (self.width() - 1920 * s) / 2) / s
         y = ev.position().y() / s + look.BAND_H
         k = next((k for k, r in self._rects if r.contains(x, y)), None)
-        if k is not None and k != self.index:
+        if k == 0:                  # 「戻る」は1回で戻る
+            self.go_back()
+        elif k is not None and k != self.index:
             self.move_to(k)
         elif k is not None or dan_view.PANEL.contains(x, y) and self.current():
             self.decide()

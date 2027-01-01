@@ -1994,6 +1994,7 @@ class LibraryView(QWidget):
         self._hide_genres_in = ""
         sv.addSpacing(6)
         self.btn_add_folder = QPushButton("＋  フォルダを追加")
+        self.btn_add_folder.stage_icon = "add"
         self.btn_add_folder.setObjectName("addFolder")
         self.btn_add_folder.setCursor(Qt.PointingHandCursor)
         self.btn_add_folder.clicked.connect(self._don)
@@ -2048,6 +2049,7 @@ class LibraryView(QWidget):
         cv.addWidget(lbl)
         cv.addStretch(1)
         self.btn_open_file = QPushButton("ファイルを選択…")
+        self.btn_open_file.stage_icon = "open"
         self.btn_open_file.setObjectName("primary")
         self.btn_open_file.setCursor(Qt.PointingHandCursor)
         self.btn_open_file.clicked.connect(self._don)
@@ -2067,6 +2069,7 @@ class LibraryView(QWidget):
             lambda m, r: self._on_sort_changed(True, m, r))
         # 「履歴を消す」は右の端に小さく(並べ方の見出しから離して)。
         self.btn_clear_recent = QPushButton("履歴を消す")
+        self.btn_clear_recent.stage_icon = "trash"
         self.btn_clear_recent.setObjectName("quiet")
         self.btn_clear_recent.clicked.connect(self._don)
         self.btn_clear_recent.clicked.connect(self.ask_clear_recent)
@@ -2081,6 +2084,7 @@ class LibraryView(QWidget):
         self.page_saved.sort.changed.connect(
             lambda m, r: self._on_sort_changed(False, m, r))
         self.btn_add_saved = QPushButton("楽曲を追加")
+        self.btn_add_saved.stage_icon = "add"
         self.btn_add_saved.setObjectName("quiet")
         self.btn_add_saved.clicked.connect(self._don)
         self.btn_add_saved.clicked.connect(self.add_saved_files)
@@ -2100,6 +2104,7 @@ class LibraryView(QWidget):
         self.playlist_confirm = None
         self.page_playlists = _Page("プレイリスト")
         self.btn_new_playlist = QPushButton("＋  新しいプレイリスト")
+        self.btn_new_playlist.stage_icon = "add"
         self.btn_new_playlist.setObjectName("quiet")
         self.btn_new_playlist.setCursor(Qt.PointingHandCursor)
         self.btn_new_playlist.clicked.connect(self._don)
@@ -2114,10 +2119,12 @@ class LibraryView(QWidget):
         # 段位道場。段位のまとまりの一覧(中の段位は DanPage で選ぶ)。
         self.page_dans = _Page("段位道場")
         self.btn_add_dans = QPushButton("＋  段位のフォルダを追加")
+        self.btn_add_dans.stage_icon = "folder"
         self.btn_add_dans.clicked.connect(self._don)
         self.btn_add_dans.clicked.connect(self.add_dan_folder)
         self.page_dans.tools.addWidget(self.btn_add_dans)
         self.btn_new_pack = QPushButton("＋  段位パックを作る")
+        self.btn_new_pack.stage_icon = "add"
         self.btn_new_pack.clicked.connect(self._don)
         self.btn_new_pack.clicked.connect(self.create_dan_pack)
         self.page_dans.tools.addWidget(self.btn_new_pack)
@@ -2133,12 +2140,14 @@ class LibraryView(QWidget):
         self.page_playlist = _Page("")
         self.page_playlist.add_search()
         self.btn_add_songs = QPushButton("＋  曲を追加")
+        self.btn_add_songs.stage_icon = "add"
         self.btn_add_songs.setObjectName("flat")
         self.btn_add_songs.setCursor(Qt.PointingHandCursor)
         self.btn_add_songs.clicked.connect(self._don)
         self.btn_add_songs.clicked.connect(lambda _=False: self.begin_add_mode())
         self.page_playlist.tools.addWidget(self.btn_add_songs)
         self.btn_play_all = QPushButton("▶  連続再生")
+        self.btn_play_all.stage_icon = "play"
         self.btn_play_all.setObjectName("flat")
         self.btn_play_all.setCursor(Qt.PointingHandCursor)
         self.btn_play_all.clicked.connect(self._don)
@@ -2148,8 +2157,11 @@ class LibraryView(QWidget):
         self.page_playlist.tools.addWidget(self.btn_play_all)
         #: 編集のあいだだけ出るボタン(題・ジャケット / 削除)と、入る・終わるボタン。
         self.btn_pl_info = QPushButton("名前・ジャケット")
+        self.btn_pl_info.stage_icon = "image"
         self.btn_pl_delete = QPushButton("プレイリストを削除")
+        self.btn_pl_delete.stage_icon = "trash"
         self.btn_pl_edit = QPushButton("編集")
+        self.btn_pl_edit.stage_icon = "edit"
         for b, fn in ((self.btn_pl_info, lambda: self.edit_playlist(self._playlist_id)),
                       (self.btn_pl_delete, lambda: self.ask_delete_playlist(self._playlist_id)),
                       (self.btn_pl_edit, lambda: self.set_playlist_edit(not self._pl_edit))):
@@ -2203,7 +2215,7 @@ class LibraryView(QWidget):
         self.sort_rows = {}
         for page in (self.page_recent, self.page_saved, self.page_folder):
             b = QPushButton("並び替え")
-            b.stage_tool = True
+            b.stage_icon = "sort"
             b.setObjectName("quiet")
             b.clicked.connect(lambda _=False, pg=page: self.open_sort(pg))
             b.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -2231,7 +2243,7 @@ class LibraryView(QWidget):
                                first=self._side_first)
         self.side_pad.moved = lambda _w: self.stage.touch()
         self._on_side = False
-        for lst in self._song_lists() + (self.playlists_list,):
+        for lst in self._song_lists() + (self.playlists_list, self.dans_list):
             lst.back.opened.connect(self.pad_back)
             lst.changed.connect(self.stage.touch)
         self.pages.currentChanged.connect(lambda _i: self.stage.touch())
@@ -3637,6 +3649,7 @@ class LibraryView(QWidget):
         for b in (self.btn_pl_info, self.btn_pl_delete):
             b.setVisible(on)
         self.btn_pl_edit.setText("完了" if on else "編集")
+        self.btn_pl_edit.stage_icon = "check" if on else "edit"
         self.page_playlist.search.setVisible(not on)
         self.page_playlist.search.clear()      # 絞り込んだままだと番目がずれる
         self._cursor = self.btn_pl_edit

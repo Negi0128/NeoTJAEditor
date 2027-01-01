@@ -15,7 +15,7 @@ import zipfile
 from dataclasses import dataclass, field, replace
 
 from neotja.player import dan as D
-from neotja.player.dan import RANKS, Dan, DanError, DanSong, Exam, _plain
+from neotja.player.dan import GAIDEN, RANKS, Dan, DanError, DanSong, Exam, _plain
 
 #: 条件を並べる順(選ぶときに回る順)。
 KIND_ORDER = ("Good", "Miss", "Great", "Roll", "HitCount", "MaxCombo", "Score")
@@ -28,7 +28,6 @@ _CODES = {v: k for k, v in D._TNDE_KINDS.items()}
 _NUMBER = {"Easy": 0, "Normal": 1, "Hard": 2, "Oni": 3, "Edit": 4}
 _BAD = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 _DEVICE = re.compile(r"(?:CON|PRN|AUX|NUL|COM\d|LPT\d)\s*(?:\.|$)", re.I)
-GAIDEN = "外伝"
 
 
 @dataclass

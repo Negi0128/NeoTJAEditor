@@ -1903,7 +1903,7 @@ class DifficultyPage(QWidget):
         x = jr.right() + 64 * k
         badges = self._badges()     # 効いている演奏オプション(ジャケットの下の端にそろえる)
         side = 60 * k
-        foot = side + 14 * k if badges else 0
+        foot = side + 14 * k        # 印が無いときも空けておく(曲名が動かないように)
         paint_option_icons(p, x, jr.bottom() - side / 2, badges, side, k)
         high = jr.height() - foot
         look.draw_song(p, x, jr.top() + high / 2, left + 1810 * k - x, high,

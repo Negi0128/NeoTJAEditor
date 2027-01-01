@@ -272,7 +272,9 @@ class Flow(Base):
         self.assertEqual(page.dans[2:], ["作る", "書き出し"])
         QTest.keyClick(page, Qt.Key_F)
         menu = host.dan_menu
-        self.assertEqual([k for k, _t in menu.items], ["play", "record", "edit", "export", "delete", ""])
+        self.assertEqual([k for k, _t in menu.items], ["play", "", "options", "other"])
+        host._on_dan_menu("other", page.current())
+        self.assertEqual([k for k, _t in menu.items], ["record", "edit", "export", "delete", ""])
         menu.grab()
         QTest.keyClick(menu, Qt.Key_Escape)
         self.assertFalse(menu.isVisible())
