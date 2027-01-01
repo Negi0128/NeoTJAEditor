@@ -86,6 +86,21 @@ class ManualVisualTests(unittest.TestCase):
             self.assertAlmostEqual(cp._splash_hit(now)[0], 0.01)
             self.assertAlmostEqual(st.gains_in(-9, 9)[0][0], t + lag)
 
+    def test_late_hits_count_with_a_big_lag(self):
+        """インプットラグが大きくても、判定の幅は同じ(先に見送りにならない)。"""
+        for lag in (0.0, 0.05, 0.12, 0.2, -0.05):
+            for off, want in ((0.0, "good"), (0.07, "ok"), (0.15, None)):
+                cp, st = self._lane("1111,")
+                cp.input_lag_sec = lag
+                real = st._times[0] + lag + off
+                for now in (real - 0.02, real):
+                    with mock.patch.object(cp, "_current_chart_time", lambda: now):
+                        cp._read_game_state()
+                with mock.patch.object(cp, "_current_chart_time", lambda: real):
+                    cp._queue_press(KIND_DON, 0)
+                self.assertEqual((lag, off, st.good, st.ok, st.bad),
+                                 (lag, off, want == "good", want == "ok", want is None))
+
 
 class SettingsTests(unittest.TestCase):
     def test_player_settings_survive_a_restart(self):

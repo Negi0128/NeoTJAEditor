@@ -1028,7 +1028,9 @@ class ChartPreviewWidget(QWidget):
         st = self._play_state
         if st is not None:
             # 演奏モードでは「時刻から数える」をやめ、叩いた記録を見る。
-            st.advance(real)
+            # 見送りも判定と同じ時刻で進める。引かずに進めると、遅めに叩いた音符が
+            # 叩く前に不可になる(インプットラグがプラスのとき)。
+            st.advance(real - self.input_lag_sec)
             return now, st.combo, self._play_recent_hit(st, now)
         j = self._paused_on_note(now)
         combo = j + 1 if j is not None else self.combo_at(now)
