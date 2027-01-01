@@ -36,7 +36,7 @@ _SETTINGS_KEYS = (
     "player_sort",
     # 難易度選択: 譜面ごとのジャケット・背景(表示用)と、表示の ON/OFF。
     "player_chart_art", "player_show_jacket", "player_show_bg", "player_show_lyric",
-    "player_wasapi_exclusive", "player_clear_voice", "player_window_mode",
+    "player_wasapi_exclusive", "player_clear_voice", "player_window_mode", "player_dan_to_end",
     # 演奏オプション(player/play_options.py)。
     "player_opt_speed", "player_opt_doron", "player_opt_abekobe", "player_opt_random",
     # 連続再生の板(手動/自動・待ち・録画の仕方・画質)。default_settings() と
@@ -391,6 +391,8 @@ def default_settings() -> dict:
         # Player のあいだ、WASAPI 排他モードで鳴らす(遅れが小さい。ほかの
         # アプリの音は止まる)。
         "player_wasapi_exclusive": False,
+        # 段位: 途中の曲で条件を落としても、最後の曲まで演奏する。
+        "player_dan_to_end": False,
         # Player のクリアボイス。Editor の「クリアボイス」(clear_voice_enabled)とは別。
         "player_clear_voice": True,
         # 演奏オプション: はやさ(HS に掛ける)・ドロン・あべこべ・ランダム(0=なし)。

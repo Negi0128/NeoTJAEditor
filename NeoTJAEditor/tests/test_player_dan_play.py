@@ -60,6 +60,9 @@ class DanPlayTests(unittest.TestCase):
         stage = dan_play.DanStage(self.dan, "", 100, art={})
         play, n = screen.chart_preview.play_state(), len(pv["notes"])
         self.assertEqual(stage.end_kind(screen), "failed")      # 1曲目: 連打を落とした
+        stage.to_end = True
+        self.assertIsNone(stage.end_kind(screen))               # 最後まで演奏する設定
+        stage.to_end = False
         play.roll_hits = 99
         self.assertIsNone(stage.end_kind(screen))               # 途中の曲は、通れば何も出さない
         stage.part, stage.past = 1, [dict(stage.song_values(screen), good=n, rolls=99)]
@@ -71,6 +74,8 @@ class DanPlayTests(unittest.TestCase):
         self.assertEqual(stage.end_kind(screen), "fullcombo")
         stage.past[0].update(ok=0, bad=1)
         self.assertEqual(stage.end_kind(screen), "clear")
+        stage.past[0]["rolls"] = 0                              # 前の曲で落とした条件も数える
+        self.assertEqual(stage.end_kind(screen), "failed")
 
     def test_auto_adds_up_over_songs(self):
         screen, pv = self._screen(False)

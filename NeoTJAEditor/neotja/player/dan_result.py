@@ -300,9 +300,39 @@ CAPTION = 1868, 151
 FIRST, EVERY, POP = 0.6, 2.0, 0.12
 #: 出そろってから、この間の入力は受けない(続けて叩いた面で先へ進まないように)。
 REST = 0.35
-#: 2枚目: 出てくる長さ・棒が伸び始める時刻と長さ・印の音・音から印が押されるまで。
-TURN, GROW_AT, GROW, SEAL_AT, LAND = 0.15, 0.25, 0.8, 1.45, 0.2
+#: 2枚目: 1枚目から溶けて替わる長さ・棒が伸び始める時刻と長さ・印の音・音から
+#: 印が押されるまで。
+TURN, GROW_AT, GROW, SEAL_AT, LAND = 0.4, 0.45, 0.8, 1.65, 0.2
 STAMP = 0.14
+
+
+class _Veil(QWidget):
+    """1枚目の絵。上にかぶせて薄くしていき、2枚目へ溶けるように替える。"""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.pixmap, self.rate = None, 0.0
+        self.hide()
+
+    def cover(self, pixmap):
+        self.pixmap, self.rate = pixmap, 1.0
+        self.setGeometry(self.parentWidget().rect())
+        self.show()
+        self.raise_()
+
+    def fade(self, rate):
+        self.rate = rate
+        if rate <= 0:
+            self.pixmap = None
+            self.hide()
+        self.update()
+
+    def paintEvent(self, _ev):
+        if self.pixmap is not None:
+            p = QPainter(self)
+            p.setOpacity(self.rate)
+            p.drawPixmap(0, 0, self.pixmap)
 
 
 class DanResultPage(QWidget):
@@ -330,6 +360,7 @@ class DanResultPage(QWidget):
             b.setParent(self)
             b.installEventFilter(self)
             b.hide()
+        self._veil = _Veil(self)
         self.btn_retry.clicked.connect(self._retry)
         self.btn_back.clicked.connect(self._back)
         self._timer = QTimer(self)
@@ -349,6 +380,7 @@ class DanResultPage(QWidget):
         self._art = {"seals": _skin_pm("Result_DanRank.png"),
                      "failed": _skin_pm("Result_DanFailed.png")}
         self.page, self._started, self._sounded = 0, False, False
+        self._veil.fade(0)
         self._layers = {}
         self._timer.stop()
         for b in (self.btn_retry, self.btn_back):
@@ -375,6 +407,7 @@ class DanResultPage(QWidget):
 
     def next_page(self):
         """合計のページへ。"""
+        self._veil.cover(self.grab())
         self.page, self._t0, self._sounded = 1, time.perf_counter(), False
         for b in (self.btn_retry, self.btn_back):
             b.show()
@@ -404,6 +437,8 @@ class DanResultPage(QWidget):
 
     def _tick(self):
         self._pom()
+        if self._veil.isVisible():
+            self._veil.fade(1 - self._now() / TURN)
         if self.page and self._now() >= SEAL_AT:
             self._seal_sound()
         if not self.moving():
@@ -476,6 +511,7 @@ class DanResultPage(QWidget):
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
         self._layers = {}
+        self._veil.fade(0)
         s, ox, oy = self._place()
         w = (TOTAL.width() - 18) / 2
         for i, b in enumerate((self.btn_retry, self.btn_back)):
@@ -532,7 +568,6 @@ class DanResultPage(QWidget):
         if not self.page:
             self._paint_numbers(p, t)
             return
-        p.setOpacity(min(1.0, t / TURN))
         p.drawPixmap(0, 0, self._layer("total", lambda q: paint_total(
             q, self.dan, self._board, self.result)))
         p.translate(ox, oy)

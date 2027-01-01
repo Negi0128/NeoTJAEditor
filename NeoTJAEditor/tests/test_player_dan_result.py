@@ -92,6 +92,10 @@ class DanResultTests(unittest.TestCase):
         self._later(page, 60)
         QTest.keyClick(page, Qt.Key_J)
         self.assertEqual((page.page, page.btn_back.isHidden()), (1, False))
+        self._later(page, dan_result.TURN / 2)      # 1枚目が溶けていく
+        self.assertTrue(0 < page._veil.rate < 1)
+        self._later(page, dan_result.TURN)
+        self.assertTrue(page._veil.isHidden())
         self._later(page, .5)
         self.assertNotIn("dan_red", heard)
         self._later(page, dan_result.SEAL_AT + .05)

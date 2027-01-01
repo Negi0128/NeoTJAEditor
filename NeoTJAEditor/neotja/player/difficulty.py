@@ -894,7 +894,10 @@ class SettingsPanel(QFrame):
             ("player_show_fps", "FPS表示"),
             ("player_window_mode", "ウィンドウモード"))
     #: 既定が OFF の項目(ほかは ON)。
-    DEFAULT_OFF = ("player_show_fps", "player_wasapi_exclusive", "player_window_mode")
+    DEFAULT_OFF = ("player_show_fps", "player_wasapi_exclusive", "player_window_mode",
+                   "player_dan_to_end")
+    #: プレイ設定のいちばん上の切り替え。
+    PLAY_ROWS = (("player_dan_to_end", "不合格でも最後まで演奏"),)
     #: 音量の上に置く切り替え。
     AUDIO_ROWS = (("player_wasapi_exclusive", "WASAPI Exclusive"),)
 
@@ -970,6 +973,16 @@ class SettingsPanel(QFrame):
         self.steppers = {}
         self._number_defaults = {}
         row = self._add_head(self._art_row + 1)
+        for i, (key, text) in enumerate(self.PLAY_ROWS, start=row):
+            lbl = QLabel(text)
+            lbl.setObjectName("setLabel")
+            sw = ToggleSwitch()
+            sw.toggled.connect(lambda on, k=key: self.changed.emit(k, on))
+            self.grid.addWidget(lbl, i, 0)
+            self.grid.addWidget(sw, i, 1, Qt.AlignRight | Qt.AlignVCenter)
+            self.labels.append(lbl)
+            self.switches[key] = sw
+        row += len(self.PLAY_ROWS)
         for i, (key, text, lo, hi, default, unit) in enumerate(self.NUMBERS, start=row):
             lbl = QLabel(text)
             lbl.setObjectName("setLabel")
@@ -1038,8 +1051,10 @@ class SettingsPanel(QFrame):
 
     def _all_rows(self):
         audio = list(self.audio_switches.values())
-        return ([self.btn_reload, self.btn_plate, self.btn_plate_off] + [w for w in self.switches.values() if w not in audio]
-                + [self.btn_art] + list(self.steppers.values()) + [self.btn_calib] + audio
+        play = [self.switches[key] for key, _text in self.PLAY_ROWS]
+        return ([self.btn_reload, self.btn_plate, self.btn_plate_off]
+                + [w for w in self.switches.values() if w not in audio + play]
+                + [self.btn_art] + play + list(self.steppers.values()) + [self.btn_calib] + audio
                 + list(self.volume_sliders.values()))
 
     def rows(self):

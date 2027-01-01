@@ -136,17 +136,21 @@ class DanStage:
                            e.grade(v, self.part), done, past))
         return out
 
+    #: 途中の曲で条件を落としても、最後の曲まで続けるか。
+    to_end = False
+
     @property
     def last(self):
         return self.part + 1 >= len(self.dan.songs)
 
     def end_kind(self, screen):
-        """曲のあとの演出。途中の曲では、条件を落としたときの失敗だけ(ほかは None)。
+        """曲のあとの演出。途中の曲では、条件を落としたときの失敗だけ(ほかは None。
+        to_end なら落としても None で、次の曲へ進む)。
         最後の曲では段位の合否で決め、合格なら全部の曲の可・不可で選ぶ。"""
         if not self.last:
-            return "failed" if self.failed(screen) else None
+            return "failed" if not self.to_end and self.failed(screen) else None
         rows = self.rows(screen, None)
-        if (any(not r.grade for r in rows)
+        if (any(not r.grade or any(not grade for _v, _limit, grade in r.past) for r in rows)
                 or self.percent(screen, screen.RESULT_END_TIME) < self.dan.gauge[0]):
             return "failed"
         songs = self.past + [self.song_values(screen)]
@@ -313,6 +317,7 @@ class DanSession(QObject):
             notes = sum(len(core.analyzer.build_preview_timeline(s.text, None, s.course)["notes"])
                         for s in self.dan.songs)
             self.stage = DanStage(self.dan, self.plate, notes)
+        self.stage.to_end = bool(host.cfg.get("player_dan_to_end", False))
         # 段位で効く演奏オプションは、はやさ・ドロン・オートだけ。
         cfg = dict(host.cfg, player_opt_abekobe=False, player_opt_random=0)
         core.play_options = play_options.chosen(cfg)
