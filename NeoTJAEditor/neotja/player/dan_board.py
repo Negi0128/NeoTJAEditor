@@ -18,8 +18,8 @@ FAIL, RED, GOLD = range(3)
 GAUGE = (490.0, 166.0, 1772 / 1.5 - 490, 22.0)
 #: 条件の板の上の端と間隔(2つまで / 3つ)。
 ROW_Y, ROW_STEP, ROW_STEP3 = 387, 101, 106
-#: 札の置き場所。自前の札と、Dan_Plate.png の見えている所。
-PLATE, PLATE_PM = QRectF(1046, 366, 145, 331), QRectF(1042, 372, 153, 325)
+#: 札の置き場所(影を除いた、黒い縁の外側)。AC の画面を測った値。
+PLATE = QRectF(1038, 371, 158, 328)
 
 
 @dataclass
@@ -62,22 +62,32 @@ def _text(p, x, cy, text, px, edge=0.0, color="#ffffff", align=0):
     _kantei(p, x, cy, text, px, edge, color, align)
 
 
+def _solid(im):
+    """絵の中で、透けていない所の矩形。"""
+    import numpy as np
+    im = im.convertToFormat(QImage.Format_ARGB32)
+    a = np.frombuffer(im.constBits(), np.uint8).reshape(im.height(), im.bytesPerLine())
+    ys, xs = np.nonzero(a[:, 3:im.width() * 4:4] > 200)
+    if not len(ys):
+        return QRectF(im.rect())
+    return QRectF(xs.min(), ys.min(), xs.max() - xs.min() + 1, ys.max() - ys.min() + 1)
+
+
 class DanBoard:
     """art は名前 → QPixmap(System の絵)。無い名前は自前で描く。"""
 
     def __init__(self, art):
         self.art = art
         self.rainbow = art.get("rainbow") or []
-        self._title, self._plate_pm = "", None
+        self._title, self._plate_pm, self._plate_box = "", None, None
 
     def set_dan(self, dan):
         """出す段位。札の絵はここで1回だけ読む。"""
-        from neotja.player.results import _trim
         self._title, self._plate_pm = dan.title, None
         im = QImage(dan.plate) if dan.plate else QImage()
         if not im.isNull():
-            # 大きさも余白も作った人しだいなので、見えている所だけを使う。
-            self._plate_pm = QPixmap.fromImage(_trim(im))
+            # 大きさも余白も作った人しだいなので、影を除いた板の所を測って置く。
+            self._plate_pm, self._plate_box = QPixmap.fromImage(im), _solid(im)
 
     # --- 上 -----------------------------------------------------------
     def paint_top(self, p, now):
@@ -116,7 +126,7 @@ class DanBoard:
         mark, base = x + cut, self.art.get("Gauge_Base")
         if base is not None:
             _pic(p, base, mark - 375, 116, 391, 78)
-            self._small(p, red, mark - 97, 123)
+            self._small(p, red, mark - 97, 123, 19, 28, 14)
         else:
             _box(p, mark - 375, 120, 382, 36, "#fff5d5", 10, "#2b2230")
             _text(p, mark - 360, 138, "魂ゲージ", 22, 0, "#2b2230")
@@ -146,21 +156,21 @@ class DanBoard:
             p.fillRect(QRectF(0, 360, 1280, 360), QColor("#efe0cf"))
         step = ROW_STEP3 if len(rows) >= 3 else ROW_STEP
         for i, row in enumerate(rows[:3]):
-            self._row(p, ROW_Y + step * i, row, part, now)
+            self._row(p, ROW_Y + step * i, row, part, now, len(rows) >= 3)
         self._plate(p)
         p.restore()
 
     def _plate(self, p):
         pm = self._plate_pm
         if pm is not None:
-            r = PLATE_PM
-            k = min(r.width() / pm.width(), r.height() / pm.height())
-            w, h = pm.width() * k, pm.height() * k
-            _pic(p, pm, r.center().x() - w / 2, r.center().y() - h / 2, w, h)
+            r, b = PLATE, self._plate_box
+            k = min(r.width() / b.width(), r.height() / b.height())
+            _pic(p, pm, r.center().x() - b.center().x() * k, r.center().y() - b.center().y() * k,
+                 pm.width() * k, pm.height() * k)
             return
         # 無地に金の縁。まわりの金の線と色を合わせる。
         from neotja.player.dan_view import FLAT, _vertical, short, tab_kind
-        r, color = PLATE, QColor(FLAT[tab_kind(self._title)])
+        r, color = PLATE.adjusted(6, 0, -6, 0), QColor(FLAT[tab_kind(self._title)])
         gold = QLinearGradient(r.topLeft(), r.bottomRight())
         for at, c in ((0, "#fff6a8"), (.35, "#d9b91c"), (.6, "#fff3a0"), (1, "#b8920f")):
             gold.setColorAt(at, QColor(c))
@@ -174,62 +184,77 @@ class DanBoard:
             p.drawRoundedRect(r.adjusted(inset, inset, -inset, -inset), radius, radius)
         _vertical(p, r.adjusted(0, 33, 0, -73), short(self._title), 77, 11)
 
-    def _row(self, p, y, row, part, now):
+    def _row(self, p, y, row, part, now, tight):
+        """条件1つ。tight は条件が3つのときの置き方(棒が左へ寄り、数が小さい)。"""
         art = self.art
         if "Base" in art:
             _pic(p, art["Base"], 85, y, 1006, 92, 0, 92 * int(row.per_song), 1006, 92)
         else:
             _box(p, 85, y, 1006, 92, "#ebeaeb", 11)
         if "ExamType" in art:
-            _pic(p, art["ExamType"], 82, y - 2, 247, 28, 0, 28 * TYPES.index(row.kind), 247, 28)
+            _pic(p, art["ExamType"], 81 if tight else 82, y - 2, 247, 28, 0, 28 * TYPES.index(row.kind), 247, 28)
         else:
             from neotja.player.dan import KINDS
             _box(p, 82, y - 2, 247, 28, "#f9d399", 13, "#906147")
             _text(p, 205, y + 12, KINDS[row.kind], 20, 0, "#2b2230", .5)
         if row.per_song:
             if "ExamCymbol" in art:
-                _pic(p, art["ExamCymbol"], 92, y + 38, 197, 41, 0, 41 * min(part, 2), 197, 41)
+                _pic(p, art["ExamCymbol"], 92, y + (34 if tight else 38), 197, 41, 0, 41 * min(part, 2), 197, 41)
             else:
                 from neotja.player.dan_view import _order
                 _order(p, 112, y + 58, part, 20)
-        self._small(p, row.red, 252, y + 44)
-        if "ExamRange" in art:
-            _pic(p, art["ExamRange"], 253, y + 44, 54, 30, 0, 30 * int(row.less), 54, 30)
+        if tight:
+            self._small(p, row.red, 266, y + 44, 19, 28, 14)
         else:
-            _text(p, 256, y + 59, "未満" if row.less else "以上", 22, 4)
+            self._small(p, row.red, 252, y + 44)
+        rx = 267 if tight else 253
+        if "ExamRange" in art:
+            _pic(p, art["ExamRange"], rx, y + 44, 54, 30, 0, 30 * int(row.less), 54, 30)
+        else:
+            _text(p, rx + 3, y + 59, "未満" if row.less else "以上", 22, 4)
         w = 428 if row.per_song else 645
         gx, gy = 344, y + 20
         if "Base" not in art:
-            _box(p, gx - 4, gy - 4, w + 8, 62, "#050405")
+            _box(p, gx - 2, gy, w + 9, 61, QColor(0, 0, 0, 66))
+        if tight:
+            # 右端は Base に描いてある枠のまま、左だけ 4px 伸ばす。
+            gx, w = 340, w + 4
+        if tight or "Base" not in art:
+            _box(p, gx - 4, gy - 4, w + 7.5, 61, "#050405")
             p.fillRect(QRectF(gx, gy, w, 54), QColor("#444444"))
         value, ratio, grade = row.shown()
         if grade == FAIL and (row.less or row.done):
             self._failed(p, 340, y + 16, w + 8, 63, row.per_song)
         else:
             self._fill(p, gx, gy, w, 54, ratio, grade, now, reach=True)
+            if tight and not value and not row.less:
+                p.setOpacity(.5)
             self._count(p, value, gx + 5, gy - 9, w - 10, "Number", 48, 58, 37.5, grade == GOLD)
+            p.setOpacity(1.0)
         for i, (v, red, g) in enumerate(row.past[:2]):
-            self._past(p, y, i, Row(row.kind, red, row.less, True, v, g, True), now)
+            self._past(p, y, i, Row(row.kind, red, row.less, True, v, g, True), tight)
 
-    def _past(self, p, y, i, row, now):
-        """前の曲の結果(右の小さい棒)。"""
-        ty, gx, art = y + 18 + 33 * i, 833, self.art
+    def _past(self, p, y, i, row, tight):
+        """前の曲の結果(右の小さい棒)。虹は流さない。"""
+        ty, gx, art = y + 18 + 33 * i, 830.5 if tight else 833, self.art
+        high = 25 if tight else 23
         if "Small_ExamCymbol" in art:
             _pic(p, art["Small_ExamCymbol"], 800, ty - 3, 30, 28, 0, 28 * i, 30, 28)
         else:
             from neotja.player.dan_view import _order
             _order(p, 815, ty + 11, i, 13)
         if "SmallBase" in art:
-            _pic(p, art["SmallBase"], gx - 2, ty, 159, 23)
+            _pic(p, art["SmallBase"], gx - 2, ty, 159, high)
         else:
-            _box(p, gx - 2, ty, 159, 23, "#342c32", 3)
+            _box(p, gx - 2, ty, 159, high, "#342c32", 3)
         value, ratio, grade = row.shown()
         if grade == FAIL:
-            p.fillRect(QRectF(gx, ty + 2, 155, 19), QColor("#544f53"))
-            _text(p, gx + 77, ty + 11, "達成失敗", 15, 3, "#e02a1f", .5)
+            p.fillRect(QRectF(gx, ty + 2, 155, high - 4), QColor("#544f53"))
+            _text(p, gx + 77, ty + high / 2, "達成失敗", 15, 3, "#e02a1f", .5)
             return
-        self._fill(p, gx, ty + 2, 155, 19, ratio, grade, now)
-        self._count(p, value, gx - 1, ty - 5, 156, "MiniNumber", 23, 28, 13.5, grade == GOLD)
+        top = ty + (high - 19) // 2
+        self._fill(p, gx, top, 155, 19, ratio, grade, 0.0)
+        self._count(p, value, gx - 1.5, top - 7.5, 156, "MiniNumber", 23, 28, 13.5, grade == GOLD)
 
     # --- 部品 ---------------------------------------------------------
     def _fill(self, p, x, y, w, h, ratio, grade, now, reach=False):
@@ -265,7 +290,7 @@ class DanBoard:
         for i, c in enumerate(text):
             _pic(p, pm, x + pitch * i * k, y, w * k, h, int(c) * cw, ch if gold else 0, cw, ch)
 
-    def _small(self, p, value, right, y):
+    def _small(self, p, value, right, y, w=24, h=29, step=19):
         """合格の条件の数(右ぞろえ)。"""
         text, pm = str(value), self.art.get("Small_Number")
         if pm is None:
@@ -273,7 +298,7 @@ class DanBoard:
             px = 26 * min(1.0, 120 / max(1.0, QFontMetricsF(f).horizontalAdvance(text)))
             _text(p, right, y + 15, text, px, 5, "#ffffff", 1)
             return
-        k = min(1.0, 120 / (24 + 19 * (len(text) - 1)))
+        k = min(1.0, 120 / (w + step * (len(text) - 1)))
         for i, c in enumerate(reversed(text)):
-            _pic(p, pm, right - (24 + 19 * i) * k, y + 29 * (1 - k) / 2, 24 * k, 29 * k,
+            _pic(p, pm, right - (w + step * i) * k, y + h * (1 - k) / 2, w * k, h * k,
                  24 * int(c), 0, 24, 29)
