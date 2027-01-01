@@ -291,6 +291,11 @@ class DanMakePage(QWidget):
             return
         ev.accept()
 
+    def raw_key(self, code):
+        """数を打つ所では、数字を太鼓のキーに割り当てていても数字のまま受ける。"""
+        k = code & 0x1fffffff
+        return self.at[0] == "lim" and (Qt.Key_0 <= k <= Qt.Key_9 or k == Qt.Key_Backspace)
+
     def _type(self, ch):
         """数字を打つ。Backspace は、まず今の数を消して空にする。"""
         if not self.editing:

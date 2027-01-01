@@ -234,6 +234,13 @@ class PlayerHost(QWidget):
         self.plate_warning.picked.connect(self._on_plate_warning)
         for pn in (self.difficulty.settings, hs, dp):
             pn.reload_requested.connect(lambda p=pn: self.reload_songs(p))
+            pn.keys_requested.connect(lambda p=pn: self.open_keys(p))
+        # キー設定(どの設定の板からも、同じ画面を上に重ねる)。
+        from neotja.player.key_page import KeyPage
+        self.key_page = KeyPage(config_data, self.body)
+        self.key_page.sound_requested.connect(self.sounds.play)
+        self.key_page.changed.connect(self._on_keys)
+        self.key_page.closed.connect(self._on_keys_closed)
         # 前に読んだときから変わった TJA と、その一覧。
         from neotja.player.reload_notice import ChangeTracker, ReloadNotice
         self.changes = ChangeTracker(self._song_roots, self._single_songs, self)
@@ -872,6 +879,28 @@ class PlayerHost(QWidget):
             else:
                 self.library.focus_list()
 
+    def open_keys(self, panel):
+        """キー設定。上の帯の右は、開いているあいだだけ「キー設定」にする。"""
+        self._head_back = (self.lbl_page.text(), self.lbl_page.isVisible(),
+                           self.library.search_box.isVisible())
+        self.library.search_box.hide()
+        self.lbl_page.setText("キー設定")
+        self.lbl_page.show()
+        self.key_page.open(panel.btn_keys)
+        self._style_page_label()
+
+    def _on_keys(self, pads):
+        from neotja.player import key_config
+        self.cfg[key_config.CFG] = pads
+        self._save_settings()
+
+    def _on_keys_closed(self):
+        self._style_page_label()
+        text, shown, search = self._head_back
+        self.lbl_page.setText(text)
+        self.lbl_page.setVisible(shown)
+        self.library.search_box.setVisible(search)
+
     def toggle_settings(self):
         """F1: 設定を開く・閉じる。難易度選択の F1 はオートの切り替えなので、
         そちらの画面が先に受ける。曲名表示と演奏のあいだは開かない。"""
@@ -883,7 +912,7 @@ class PlayerHost(QWidget):
             self.notice.close_notice()
             return
         if (self.plate_warning.isVisible() or self.dan_menu.isVisible()
-                or self.dan_options.isVisible()):
+                or self.dan_options.isVisible() or self.key_page.isVisible()):
             return
         if page is self.home:
             if self.home.settings_open():
@@ -922,22 +951,29 @@ class PlayerHost(QWidget):
             'QLineEdit { background: #222223; border: 2px solid #78787a; border-radius: 0;'
             ' color: #ececed; padding: 0 %dpx 0 %dpx; font-size: %dpx; font-weight: 600; }'
             'QLineEdit:focus { border-color: #e8e8e9; }' % (int(10 * s), int(48 * s), max(12, int(26 * s))))
-        # 全体の QSS が字を決めているので、ここも QSS で決める。
-        f = look.song_font(max(14, 42 * s))
-        self.lbl_page.setStyleSheet(
-            'color: #ffffff; background: transparent; font-family: "%s"; font-size: %dpx;'
-            ' font-weight: %d;' % (f.family(), f.pixelSize(), 700 if f.bold() else 400))
+        self._style_page_label()
         px = max(18, int(round(48 * s)))
         self.lbl_name.setText(
             '<span style="font-size:%dpx; font-weight:300">NeoTJA</span>'
             '<span style="font-size:%dpx; font-weight:600; color:%s">Player</span>'
             % (px, px, COLORS["accent"]))
 
+    def _style_page_label(self):
+        """上の帯の右の字。段位のまとまりの名前は勘亭流、「キー設定」はスーラ。"""
+        from neotja.player import look
+        s = max(0.3, min(self.width() / 1920.0, self.height() / 1080.0))
+        f = (look.ui_font(max(13, 34 * s)) if self.key_page.isVisible()
+             else look.song_font(max(14, 42 * s)))
+        # 全体の QSS が字を決めているので、ここも QSS で決める。
+        self.lbl_page.setStyleSheet(
+            'color: #ffffff; background: transparent; font-family: "%s"; font-size: %dpx;'
+            ' font-weight: %d;' % (f.family(), f.pixelSize(), 700 if f.bold() else 400))
+
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
         self._fit_top()
         self.body.fit_canvas()
-        for w in (self.drawer, self.notice, self.plate_warning, self.dan_menu):
+        for w in (self.drawer, self.notice, self.plate_warning, self.dan_menu, self.key_page):
             if w.isVisible():
                 w.setGeometry(self.body.rect())
 
@@ -1120,6 +1156,7 @@ class PlayerHost(QWidget):
     def _set_page(self, page, fade=None, done=None, ms=None, dark=None):
         """画面を替える。fade は None(すぐ)/ "cross"(進むと右から、戻ると
         左から滑ってくる)/ "black"。dark は画面が替わる(真っ黒の)ときに呼ぶ。"""
+        self.key_page.drop()
         self.drawer.drop()
         self.notice.drop()
         self.plate_warning.hide()

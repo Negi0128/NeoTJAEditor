@@ -878,6 +878,8 @@ class SettingsPanel(QFrame):
     art_requested = Signal()
     #: 判定の自動調整(短い譜面を叩いてインプットラグを決める)。
     calibrate_requested = Signal()
+    #: キー設定を開く。
+    keys_requested = Signal()
     #: 太鼓のキーの音の合図("ka" 選ぶ / "don" 決定)。
     sound_requested = Signal(str)
     #: 曲の一覧・譜面・ジャケットを読み直す。
@@ -989,6 +991,11 @@ class SettingsPanel(QFrame):
         self.steppers = {}
         self._number_defaults = {}
         row = self._add_head(self._art_row + 1)
+        self.btn_keys = SettingsAction("キー設定")
+        self.btn_keys.clicked.connect(lambda: self.sound_requested.emit("don"))
+        self.btn_keys.clicked.connect(self.keys_requested)
+        self.grid.addWidget(self.btn_keys, row, 0, 1, 2)
+        row += 1
         for i, (key, text, lo, hi, default, unit) in enumerate(self.NUMBERS, start=row):
             lbl = QLabel(text)
             lbl.setObjectName("setLabel")
@@ -1063,7 +1070,7 @@ class SettingsPanel(QFrame):
         audio = list(self.audio_switches.values())
         return ([self.btn_reload, self.sw_dan_end, self.btn_plate, self.btn_plate_off]
                 + [w for w in self.switches.values() if w not in audio + [self.sw_dan_end]]
-                + [self.btn_art] + list(self.steppers.values()) + [self.btn_calib] + audio
+                + [self.btn_art, self.btn_keys] + list(self.steppers.values()) + [self.btn_calib] + audio
                 + list(self.volume_sliders.values()))
 
     def rows(self):
@@ -1142,7 +1149,7 @@ class SettingsPanel(QFrame):
         self.btn_close.setFixedSize(self.btn_close.sizeHint())
         for lbl in self.heads + [self.dan_head]:
             lbl.setFont(thin_font(23 * s, QFont.Bold))
-        for b in (self.btn_art, self.btn_calib, self.btn_reload, self.btn_plate,
+        for b in (self.btn_art, self.btn_keys, self.btn_calib, self.btn_reload, self.btn_plate,
                   self.btn_plate_off):
             b.scale = s
             b.setFixedHeight(int(60 * s))
@@ -1162,7 +1169,7 @@ class SettingsPanel(QFrame):
 
     def paint_rows(self, body):
         """行の区切りの線と、選んでいる行の帯。"""
-        actions = (self.btn_art, self.btn_calib, self.btn_reload, self.btn_plate,
+        actions = (self.btn_art, self.btn_keys, self.btn_calib, self.btn_reload, self.btn_plate,
                    self.btn_plate_off)
         p = QPainter(body)
         # 行の区切りは薄く、かたまりの区切り(空けた行の真ん中)は少し強く。
