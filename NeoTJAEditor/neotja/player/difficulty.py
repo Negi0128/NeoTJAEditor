@@ -161,6 +161,8 @@ def title_font(px):
     f.setPixelSize(max(6, int(px)))
     if not fam:
         f.setBold(True)
+    # 字の間は書体の値(palt)で詰める。再生画面の曲名と同じ。
+    f.setFeature(QFont.Tag("palt"), 1)
     return f
 
 

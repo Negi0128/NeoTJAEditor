@@ -123,6 +123,18 @@ class PlayerHost(QWidget):
         self.library = LibraryView(config_data, save_cb)
         self.library.home_requested.connect(self.show_home)
         th.addWidget(self.library.search_box, 0, Qt.AlignVCenter)
+        #: 上の帯の右の字(段位のまとまりの名前)。
+        self.lbl_page = QLabel()
+        self.lbl_page.setTextFormat(Qt.PlainText)
+        self.lbl_page.hide()
+        th.addWidget(self.lbl_page, 0, Qt.AlignVCenter)
+        # 段位を選ぶ画面。
+        from neotja.player.dan_page import DanPage
+        self.dan_page = DanPage(config_data)
+        self.dan_page.sound_requested.connect(self.sounds.play)
+        self.dan_page.back_requested.connect(self._dan_back)
+        self.library.dan_set_opened.connect(self.show_dans)
+        self.body.addWidget(self.dan_page)
         self.library.song_chosen.connect(self._on_song_chosen)
         # 1回目の押下は選ぶだけで、その曲の DEMOSTART から試聴する(少し待って
         # から。連打で何曲も読みにいかない)。
@@ -305,6 +317,20 @@ class PlayerHost(QWidget):
         self._set_page(self.home, fade="cross",
                        done=lambda: self.home.setFocus(Qt.OtherFocusReason))
 
+    def show_dans(self, dan_set):
+        """段位を選ぶ画面へ。"""
+        self.stop_preview()
+        self.library.set_preview_playing(False)
+        self.dan_page.set_dans(dan_set)
+        self.lbl_page.setText(dan_set.name)
+        self._set_page(self.dan_page, fade="cross",
+                       done=lambda: self.dan_page.setFocus(Qt.OtherFocusReason))
+
+    def _dan_back(self):
+        """段位を選ぶ画面の「戻る」。段位のまとまりの一覧へ。"""
+        self.library.show_section("dans")
+        self._set_page(self.library, fade="cross", done=self.library.focus_list)
+
     def reload_songs(self, panel=None):
         """設定の「曲を再読み込み」。足した曲・書き換えた TJA・差し替えた
         ジャケットを、いま見えている画面に出す。"""
@@ -377,7 +403,8 @@ class PlayerHost(QWidget):
                 self.home.open_settings()
         elif self.drawer.is_open():
             self.drawer.close_panel()
-        elif page in (self.library, self.opened, self.results, self.playlist_overview):
+        elif page in (self.library, self.dan_page, self.opened, self.results,
+                      self.playlist_overview):
             self.drawer.open_panel()
 
     def _on_home_setting(self, key, value):
@@ -403,6 +430,11 @@ class PlayerHost(QWidget):
             'QLineEdit { background: #222223; border: 2px solid #78787a; border-radius: 0;'
             ' color: #ececed; padding: 0 %dpx 0 %dpx; font-size: %dpx; font-weight: 600; }'
             'QLineEdit:focus { border-color: #e8e8e9; }' % (int(10 * s), int(48 * s), max(12, int(26 * s))))
+        # 全体の QSS が字を決めているので、ここも QSS で決める。
+        f = look.song_font(max(14, 42 * s))
+        self.lbl_page.setStyleSheet(
+            'color: #ffffff; background: transparent; font-family: "%s"; font-size: %dpx;'
+            ' font-weight: %d;' % (f.family(), f.pixelSize(), 700 if f.bold() else 400))
         px = max(18, int(round(48 * s)))
         self.lbl_name.setText(
             '<span style="font-size:%dpx; font-weight:300">NeoTJA</span>'
@@ -582,6 +614,7 @@ class PlayerHost(QWidget):
             self.top_bar.setVisible(not full)
             self.top_rule.setVisible(not full)
             self.library.show_search(page is self.library)
+            self.lbl_page.setVisible(page is self.dan_page)
             if page is self.library:
                 self.library.stage.touch()
             self.layout().activate()

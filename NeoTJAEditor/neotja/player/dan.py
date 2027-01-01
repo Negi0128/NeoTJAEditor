@@ -81,7 +81,6 @@ class Dan:
     #: 魂ゲージの (赤, 金)。
     gauge: tuple = (100, 100)
     exams: list = field(default_factory=list)
-    plate: str = ""
     #: フォルダの名前に付いている並び順(無ければ None)。
     number: object = None
 
@@ -195,9 +194,8 @@ def load_tja(path, text=None):
             raise DanError("%s は全部の曲に同じ種類で書いてください" % key)
         else:
             exams.append(Exam(rows[0][0], tuple(r[1] for r in rows)))
-    plate = os.path.join(folder, "Dan_Plate.png")
     return Dan(path, head.get("TITLE") or os.path.splitext(os.path.basename(path))[0], songs,
-               gauge, exams, plate if os.path.isfile(plate) else "")
+               gauge, exams)
 
 
 def _one_course(text, course):
@@ -261,12 +259,10 @@ def load_json(path):
     for e in exams:
         if e.kind not in KINDS or (e.per_song and len(e.limits) != len(songs)):
             raise DanError("条件を読めません")
-    plate = os.path.join(folder, "Dan_Plate.png")
     # フォルダの名前は「14,十段」。数字は並び順で、後ろが段位の名前。
     m = re.match(r"\s*(\d+)\s*,(.*)", os.path.basename(folder))
     name = m.group(2).strip() if m else os.path.basename(folder)
-    dan = Dan(path, str(d.get("title") or "").strip() or name or "段位", songs, gauge, exams,
-              plate if os.path.isfile(plate) else "")
+    dan = Dan(path, str(d.get("title") or "").strip() or name or "段位", songs, gauge, exams)
     dan.number = int(m.group(1)) if m else None
     return dan
 
@@ -290,7 +286,7 @@ class DanSet:
 
 def _def_title(folder):
     from neotja.player.core import read_text
-    for name in ("dani.def", "box.def"):
+    for name in ("box.def",):
         p = os.path.join(folder, name)
         if os.path.isfile(p):
             for line in read_text(p).splitlines():
@@ -300,10 +296,21 @@ def _def_title(folder):
     return ""
 
 
-def find_sets(root):
+def _may_be_dan(path):
+    """ふつうの TJA を、中身を読み解かずに外す(曲のフォルダには何千もある)。"""
+    if not path.lower().endswith(".tja"):
+        return True
+    with open(path, "rb") as f:
+        raw = f.read()
+    return b"#NEXTSONG" in raw or b"#nextsong" in raw.lower()
+
+
+def find_sets(root, stop=lambda: False):
     """root の下から段位を探して、1つ上のフォルダごとにまとめる。"""
     sets = {}
     for folder, dirs, files in os.walk(root):
+        if stop():
+            break
         dirs.sort()
         names = [n for n in files if n.lower() == "dani.json"] or sorted(
             n for n in files if n.lower().endswith(".tja"))
@@ -313,6 +320,8 @@ def find_sets(root):
             p = os.path.join(folder, n)
             home = os.path.dirname(folder) if folder != root else folder
             try:
+                if not _may_be_dan(p):
+                    continue
                 d = load(p)
             except (DanError, OSError) as exc:
                 got = sets.setdefault(home, DanSet("", home))
@@ -321,7 +330,32 @@ def find_sets(root):
             if d is not None:
                 sets.setdefault(home, DanSet("", home)).dans.append(d)
     for s in sets.values():
-        # 同じ題(「創作段位道場」など)が並びやすいので、フォルダの名前を使う。
-        s.name = os.path.basename(s.path.rstrip("\\/")) or _def_title(s.path)
+        # dani.def の題は同じものが並びやすいので、フォルダの名前を使う
+        # (並べるための頭の番号は出さない)。TNDE は box.def の題。
+        base = os.path.basename(s.path.rstrip("\\/"))
+        s.name = _def_title(s.path) or re.sub(r"^\d+[\s_.,-]+(?=\S)", "", base) or base
         s.dans.sort(key=lambda d: (d.order(), d.path))
     return sorted(sets.values(), key=lambda s: s.path)
+
+
+def own_folders(cfg):
+    """段位道場に足したフォルダ。"""
+    raw = cfg.get("player_dan_folders")
+    return [p for p in raw if isinstance(p, str) and p] if isinstance(raw, list) else []
+
+
+def roots(cfg):
+    """段位を探すフォルダ。登録したフォルダと、System の隣の Songs。"""
+    from neotja import skin_cache
+    from neotja.player import song_lists
+    out = [f["path"] for f in song_lists.folders(cfg)] + own_folders(cfg)
+    system = skin_cache.find_system_dir(cfg)[0]
+    if system is not None:
+        out.append(os.path.join(str(system.parent), "Songs"))
+    keep = []
+    for p in sorted((os.path.normpath(p) for p in out if os.path.isdir(p)), key=len):
+        k = song_lists.path_key(p)
+        # 中に入っているフォルダは、外のフォルダと一緒に見つかる。
+        if not any(k == q or k.startswith(q.rstrip("\\/") + os.sep) for q, _p in keep):
+            keep.append((k, p))
+    return [p for _k, p in keep]

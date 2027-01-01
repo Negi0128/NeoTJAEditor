@@ -1209,6 +1209,17 @@ SKIN_MAP["ScoreRank.png"] = {
     "note": "スコアランク。140x120 が縦に7つ(粋 粋 粋 雅 雅 雅 極)。",
 }
 
+SKIN_MAP["Dan_Select_Plate.png"] = {
+    "kind": KIND_COPY, "source": "TNDE-R/Graphics/3_DanSelect/Plate.png",
+    "rect": None, "exact": False,
+    "note": "段位を選ぶ画面の札。80 おきに8枚(黒 橙 赤 青緑 銀 金 生成り 枠)。",
+}
+SKIN_MAP["Result_DanRank.png"] = {
+    "kind": KIND_COPY, "source": "TNDE-R/Graphics/6_Result/DanRank.png",
+    "rect": None, "exact": False,
+    "note": "段位の合格の印。横に6つ(赤・金 × 銀・金・虹の輪)。",
+}
+
 #: 結果画面の、満タンのときの虹のゲージ(41コマ)。
 for _i in range(41):
     SKIN_MAP["Result_Rainbow/%d.png" % _i] = {

@@ -1114,6 +1114,52 @@ class GenreRow(TableRow):
         super().keyPressEvent(ev)
 
 
+class DanSetRow(TableRow):
+    """段位のまとまり(段位の入ったフォルダ)の1行。"""
+
+    opened = Signal(str)
+    menu_requested = Signal(str, object)   # (道, 画面の位置)
+
+    def __init__(self, dan_set, parent=None):
+        super().__init__(height=ROW_HEIGHT, parent=parent)
+        self.path, self.name = dan_set.path, dan_set.name
+        self.count = len(dan_set.dans)
+        self.setToolTip(self.path)
+
+    def matches(self, q):
+        q = song_lists.normalize(q).strip()
+        return not q or q in song_lists.normalize(self.name)
+
+    def refresh_theme(self):
+        pass
+
+    def contextMenuEvent(self, ev):
+        self.menu_requested.emit(self.path, ev.globalPos())
+        ev.accept()
+
+
+class _DanFinder(QThread):
+    """段位を裏で探して、全部そろってから1度に渡す。"""
+
+    found = Signal(object)
+
+    def __init__(self, paths, parent=None):
+        super().__init__(parent)
+        self.paths = list(paths)
+        self._stop = False
+
+    def cancel(self):
+        self._stop = True
+
+    def run(self):
+        from neotja.player import dan
+        out = []
+        for path in self.paths:
+            out += dan.find_sets(path, lambda: self._stop)
+        if not self._stop:
+            self.found.emit([s for s in out if s.dans])
+
+
 class _DropCard(GlassCard):
     """「TJAを開く」の板。TJA を Player の上へ引きずっているあいだは
     縁をアクセント色で太くし、ここへ落とせることを見せる。"""
@@ -1843,6 +1889,8 @@ class LibraryView(QWidget):
     playlist_play_requested = Signal(str, object)
     #: いちばん上の「戻る」。入口へ(PlayerHost)。
     home_requested = Signal()
+    #: 段位のまとまりを開く(dan.DanSet)。
+    dan_set_opened = Signal(object)
 
     def __init__(self, config_data, save_cb, parent=None):
         super().__init__(parent)
@@ -1908,7 +1956,9 @@ class LibraryView(QWidget):
         self.nav_recent = NavButton("最近開いた譜面", "recent")
         self.nav_saved = NavButton("保存済み譜面", "saved")
         self.nav_playlists = NavButton("プレイリスト", "playlists")
-        for b in (self.nav_open, self.nav_recent, self.nav_saved, self.nav_playlists):
+        self.nav_dans = NavButton("段位道場", "dans")
+        for b in (self.nav_open, self.nav_recent, self.nav_saved, self.nav_playlists,
+                  self.nav_dans):
             b.setProperty("top", True)
             b.clicked.connect(lambda _=False, k=b.kind: self.show_section(k))
             b.clicked.connect(self._don)
@@ -2049,6 +2099,21 @@ class LibraryView(QWidget):
         self.page_playlists.list = self.playlists_list
         self.page_playlists.add_table(self.playlists_list)
         self.pages.addWidget(self.page_playlists)
+
+        # 段位道場。段位のまとまりの一覧(中の段位は DanPage で選ぶ)。
+        self.page_dans = _Page("段位道場")
+        self.btn_add_dans = QPushButton("＋  段位のフォルダを追加")
+        self.btn_add_dans.clicked.connect(self._don)
+        self.btn_add_dans.clicked.connect(self.add_dan_folder)
+        self.page_dans.tools.addWidget(self.btn_add_dans)
+        self.dans_list = RowList()
+        self.page_dans.list = self.dans_list
+        self.page_dans.add_table(self.dans_list)
+        self.pages.addWidget(self.page_dans)
+        #: 見つけた段位のまとまり(まだ探していなければ None)と、探している係。
+        self.dan_sets = None
+        self._dan_finder = None
+        self._dan_again = False
 
         self.page_playlist = _Page("")
         self.page_playlist.add_search()
@@ -2286,6 +2351,8 @@ class LibraryView(QWidget):
         n = sum(1 for r in lst.rows() if isinstance(r, SongRow))
         if n:
             return "%d曲" % n
+        if lst is self.dans_list and self._dan_finder is not None:
+            return ""
         return "なし" if not lst.rows() and self._worker is None else ""
 
     def stage_click(self, w):
@@ -2315,6 +2382,7 @@ class LibraryView(QWidget):
     def prepare(self):
         """Player に入ったとき。フォルダの曲の数を先に数えておく。"""
         self.stage.count_folders([b.path for b in self.folder_navs])
+        self.find_dans()
 
     def focus_current(self):
         if self._on_side:
@@ -2350,7 +2418,7 @@ class LibraryView(QWidget):
 
     def current_list(self):
         """いま右に出ている一覧。無い画面(TJAを開く)なら None。"""
-        for lst in self._song_lists() + (self.playlists_list,):
+        for lst in self._song_lists() + (self.playlists_list, self.dans_list):
             if lst.isVisible():
                 return lst
         return None
@@ -2459,6 +2527,8 @@ class LibraryView(QWidget):
                       self.page_saved: [self.btn_add_saved]}.get(page, [])
         elif page is self.page_playlists:
             tools = [self.btn_new_playlist]
+        elif page is self.page_dans:
+            tools = [self.btn_add_dans]
         elif page is self.page_playlist:
             tools = [self.btn_add_songs, self.btn_play_all, self.btn_pl_info,
                      self.btn_pl_delete, self.btn_pl_edit]
@@ -2469,7 +2539,7 @@ class LibraryView(QWidget):
         tools = [b for b in tools if b.isVisible() and b.isEnabled()]
         rows = [r for r in lst.pad_rows()
                 if self._pl_edit or not getattr(r, "missing", False)]
-        if page is self.page_playlists:         # 新しく作るのは一覧のいちばん下
+        if page in (self.page_playlists, self.page_dans):       # 新しく作るのは一覧のいちばん下
             return [lst.back] + rows + tools
         return [lst.back] + tools + rows
 
@@ -2629,8 +2699,8 @@ class LibraryView(QWidget):
             pass
 
     def _all_navs(self):
-        return ([self.nav_open, self.nav_recent, self.nav_saved, self.nav_playlists]
-                + self.folder_navs)
+        return ([self.nav_open, self.nav_recent, self.nav_saved, self.nav_playlists,
+                 self.nav_dans] + self.folder_navs)
 
     def _check_nav(self, target):
         for b in self._all_navs():
@@ -2688,6 +2758,12 @@ class LibraryView(QWidget):
             self._check_nav(self.nav_playlists)
             self._fill_playlists()
             self.pages.setCurrentWidget(self.page_playlists)
+        elif kind == "dans":
+            self._leave_add_mode()
+            self._check_nav(self.nav_dans)
+            self._fill_dans()
+            self.find_dans()
+            self.pages.setCurrentWidget(self.page_dans)
         elif kind == "playlist" and folder:
             self._leave_add_mode()
             self._check_nav(self.nav_playlists)
@@ -3059,6 +3135,101 @@ class LibraryView(QWidget):
         if self._playlist_store is None:
             self._playlist_store = playlists.PlaylistStore()
         return self._playlist_store
+
+    # ------------------------------------------------------------------
+    # 段位道場
+    def find_dans(self):
+        """段位を探し直す。見つかるまでは前の一覧を出したままにする。"""
+        from neotja.player import dan
+        if self._dan_finder is not None:
+            return
+        w = _DanFinder(dan.roots(self.cfg), self)
+        w.found.connect(self._on_dans_found)
+        w.finished.connect(self._dan_finder_done)
+        self._dan_finder = w
+        w.start()
+
+    def _on_dans_found(self, sets):
+        same = self.dan_sets == sets
+        self.dan_sets = sets
+        if not same and self.pages.currentWidget() is self.page_dans:
+            self._fill_dans()
+        self.stage.touch()
+
+    def _dan_finder_done(self):
+        w, self._dan_finder = self._dan_finder, None
+        if w is not None:
+            w.deleteLater()
+        if self._dan_again:
+            self._dan_again = False
+            self.find_dans()
+        self.stage.touch()
+
+    def _fill_dans(self):
+        at = getattr(self._cursor, "path", "") if isinstance(self._cursor, DanSetRow) else ""
+        had_focus = self._cursor is not None and self._cursor.hasFocus()
+        self._cursor = None
+        self.dans_list.clear()
+        for s in self.dan_sets or ():
+            row = DanSetRow(s)
+            row.opened.connect(self._don)
+            row.opened.connect(self.open_dan_set)
+            row.menu_requested.connect(self._dan_menu)
+            self.dans_list.add(row)
+            if s.path == at:
+                self._cursor = row
+        if had_focus and self.isVisible():
+            self.focus_list()
+
+    def open_dan_set(self, path):
+        s = next((s for s in self.dan_sets or () if s.path == path), None)
+        if s is not None:
+            self._cursor = next((r for r in self.dans_list.rows()
+                                 if getattr(r, "path", "") == path), None)
+            self.dan_set_opened.emit(s)
+
+    def add_dan_folder(self):
+        path = QFileDialog.getExistingDirectory(self, "段位のフォルダを追加", "")
+        if path:
+            self.add_dan_folder_path(path)
+
+    def add_dan_folder_path(self, path):
+        from neotja.player import dan
+        path = os.path.normpath(os.path.abspath(path))
+        have = dan.own_folders(self.cfg)
+        if song_lists.path_key(path) not in [song_lists.path_key(p) for p in have]:
+            self.cfg["player_dan_folders"] = have + [path]
+            self._save()
+        self._find_dans_again()
+
+    def _find_dans_again(self):
+        if self._dan_finder is not None:        # 前のフォルダで探している途中
+            self._dan_finder.cancel()
+            self._dan_again = True
+        else:
+            self.find_dans()
+
+    def _dan_root(self, path):
+        """その段位を出しているフォルダ(段位道場に足したもの)。無ければ ""。"""
+        from neotja.player import dan
+        k = song_lists.path_key(path)
+        return next((p for p in dan.own_folders(self.cfg)
+                     if (k + os.sep).startswith(song_lists.path_key(p).rstrip("\\/") + os.sep)), "")
+
+    def _dan_menu(self, path, global_pos):
+        root = self._dan_root(path)
+        if not root:
+            return
+        menu = QMenu(self)
+        menu.addAction("外す", lambda: self.remove_dan_folder(root))
+        self.exec_menu(menu, global_pos)
+
+    def remove_dan_folder(self, root):
+        """段位道場から外す(ファイルはそのまま)。"""
+        from neotja.player import dan
+        self.cfg["player_dan_folders"] = [p for p in dan.own_folders(self.cfg) if p != root]
+        self._save()
+        self._find_dans_again()
 
     def _fill_playlists(self):
         self.playlists_list.clear()
@@ -3769,6 +3940,8 @@ class LibraryView(QWidget):
             self._fill_saved()
         elif page is self.page_playlists:
             self._fill_playlists()
+        elif page is self.page_dans:
+            self._find_dans_again()
         elif page is self.page_playlist:
             pl = self.playlist_store().get(self._playlist_id)
             if pl is not None:
@@ -3789,7 +3962,8 @@ class LibraryView(QWidget):
     def reloading(self):
         """一覧をまだ読んでいるか。"""
         return self.stage.busy() or any(
-            w is not None and w.isRunning() for w in (self._worker, self._search_worker))
+            w is not None and w.isRunning()
+            for w in (self._worker, self._search_worker, self._dan_finder))
 
     def _folder_menu(self, btn, pos):
         menu = QMenu(btn)
@@ -4022,7 +4196,7 @@ class LibraryView(QWidget):
                 self.playlist_song_list)
 
     def refresh_theme(self):
-        for lst in self._song_lists() + (self.playlists_list,):
+        for lst in self._song_lists() + (self.playlists_list, self.dans_list):
             for r in lst.rows():
                 r.refresh_theme()
         self.update()
@@ -4036,6 +4210,11 @@ class LibraryView(QWidget):
         self._search_timer.stop()
         detach_worker(self._search_worker)
         self._search_worker = None
+        if self._dan_finder is not None:
+            self._dan_finder.found.disconnect()
+            self._dan_finder.finished.disconnect()
+            detach_worker(self._dan_finder)
+            self._dan_finder = None
         self.stage.shutdown()
 
 

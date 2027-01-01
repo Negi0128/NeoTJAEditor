@@ -426,8 +426,8 @@ class SongStage(QWidget):
     def describe(self, w):
         """行の部品 → 描くもの。song は勘亭流で書く(曲・ジャンル・フォルダ・
         プレイリストの名前)。ボタンの字はスーラのまま。"""
-        from neotja.player.library_view import (BackRow, CategoryHead, GenreRow, PlaylistSongRow,
-                                                SongRow)
+        from neotja.player.library_view import (BackRow, CategoryHead, DanSetRow, GenreRow,
+                                                PlaylistSongRow, SongRow)
         from neotja.player.playlist_view import PlaylistRow
         d = {"text": "", "right": "", "chip": None, "song": False, "back": False, "dim": False,
              "num": "", "flash": False, "head": False, "tool": False, "score": "",
@@ -448,6 +448,8 @@ class SongStage(QWidget):
             d.update(text=w.pl.get("title") or "", song=True, right="%d曲" % len(w.pl.get("items") or ()))
         elif isinstance(w, CategoryHead):
             d.update(text=w.name, song=True, head=True, right="▶" if w.collapsed else "▼")
+        elif isinstance(w, DanSetRow):
+            d.update(text=w.name, song=True, right="%d段位" % w.count)
         elif isinstance(w, GenreRow):
             d.update(text=w.name, song=True, chip=w.color())
         elif hasattr(w, "name"):
