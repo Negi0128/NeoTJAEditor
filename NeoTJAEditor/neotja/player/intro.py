@@ -498,8 +498,8 @@ class IntroPage(Canvas):
         ink = QColor(240, 240, 241)
         tw = look.text_at(p, 1870, 76, "%d / %d" % self.playlist, 54, ink, right=True)
         room = 700 - tw
-        px, lines = look.fit_text(self.pl_title, look.ui_font, 40, room, 92, keep=.8)
-        look.draw_lines(p, 1130, 76 - len(lines) * px * look.LINE / 2, lines, px, look.ui_font, ink)
+        px, lines = look.fit_text(self.pl_title, look.song_font, 42, room, 92, keep=.8)
+        look.draw_lines(p, 1130, 76 - len(lines) * px * look.LINE / 2, lines, px, look.song_font, ink)
         p.fillRect(QRectF(1130, 124, 740, 2), QColor(90, 90, 91))
         r = self.jacket_box()
         paint_jacket(p, self._jacket, r)

@@ -1,7 +1,8 @@
 """Player の画面で共通の色・字・形(黒と灰色、選んだものだけ白)。
 
 画面は 1920x1080 の数で決めて、倍率 s を掛けて描く。
-勘亭流(difficulty.title_font)は曲名まわりだけ。それ以外の字はスーラ
+勘亭流(difficulty.title_font)は曲名まわりと、ジャンル・フォルダ・プレイリストの
+名前。それ以外の字はスーラ
 (difficulty.ui_family。スキンに無ければ Yu Gothic UI)。利用者の指定 2027-01-01。
 """
 import math
@@ -180,6 +181,9 @@ def _fit(text, font, px, room, max_h, keep, floor):
         if size <= floor:
             break
         size = max(floor, size * 0.95)
+    # 折っても大きくならない・1文字だけ次の行へ落ちるなら、折らない
+    if one >= size or one >= size * .7 and len(lines[-1].strip()) < 2:
+        return one, (text,)
     # 最後の行に1文字だけ残らないように、行の長さをならす。
     w = room
     while len(lines) > 1 and w > room * 0.5:

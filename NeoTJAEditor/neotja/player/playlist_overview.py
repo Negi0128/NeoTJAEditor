@@ -116,8 +116,8 @@ class PlaylistOverviewPage(Canvas):
         look.text_at(p, 1130, 76, "%d曲" % self.count, 46, ink)
         p.fillRect(QRectF(1130, 124, 740, 2), QColor(90, 90, 91))
         paint_jacket(p, self._jacket, QRectF(90, 110, 520, 520), 54)
-        px, lines = look.fit_text(self.title, look.ui_font, 92, 930, 130 if self.desc else 220)
-        y = look.draw_lines(p, 90, 668, lines, px, look.ui_font, ink)
+        px, lines = look.fit_text(self.title, look.song_font, 92, 930, 130 if self.desc else 220)
+        y = look.draw_lines(p, 90, 668, lines, px, look.song_font, ink)
         if self.desc:
             px, lines = look.fit_text(self.desc, look.ui_font, 28, 930, 900 - y - 14, keep=1.0)
             look.draw_lines(p, 90, y + 14, lines, px, look.ui_font, QColor(185, 185, 186))

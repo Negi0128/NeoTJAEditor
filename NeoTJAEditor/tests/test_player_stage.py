@@ -87,6 +87,24 @@ class StageTests(unittest.TestCase):
         self.click(3)
         self.assertEqual(len(chosen), 1)
 
+    def test_title_size_does_not_depend_on_where_the_row_is(self):
+        self.open_folder()
+        sizes = []
+        fit = self.st._title_fit
+        self.st._title_fit = lambda s, d, t: (sizes.append((t, fit(s, d, t))), fit(s, d, t))[1]
+        d = dict(self.st.describe(self.st.items[3]), text='とても長い曲名' * 4, right='★10')
+        from PySide6.QtGui import QImage, QPainter
+        s = self.st._s()
+        for x in (500.0, 560.0, 620.0):
+            im = QImage(1280, 200, QImage.Format_ARGB32)
+            p = QPainter(im)
+            self.st._draw_row(p, s, d, x, 0.0, 90.0, 1.0, 1280.0)
+            p.end()
+        self.assertEqual(len({v for _t, v in sizes}), 1)
+        # 選ばれていく途中は、前後のあいだの大きさ。
+        a, m, b = (fit(s, d, t)[0] for t in (0.0, 0.5, 1.0))
+        self.assertAlmostEqual(m, (a + b) / 2)
+
     def test_best_score_and_crown(self):
         self.st.best_of = lambda p, c: (1002340, 'gold') if p.endswith('s1.tja') else None
         self.open_folder()

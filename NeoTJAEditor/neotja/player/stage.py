@@ -42,7 +42,7 @@ ART_KEEP = 16
 TEXT_KEEP = 24
 
 #: 自己ベストの点の右の端と、王冠の真ん中(窓の右の端から)。
-SCORE_X, CROWN_X = 322, 245
+SCORE_X, CROWN_X = 300, 238
 
 
 class _ArtWorker(QThread):
@@ -412,7 +412,8 @@ class SongStage(QWidget):
     best_of = staticmethod(lambda _path, _course: None)
 
     def describe(self, w):
-        """行の部品 → 描くもの。"""
+        """行の部品 → 描くもの。song は勘亭流で書く(曲・ジャンル・フォルダ・
+        プレイリストの名前)。ボタンの字はスーラのまま。"""
         from neotja.player.library_view import (BackRow, CategoryHead, GenreRow, PlaylistSongRow,
                                                 SongRow)
         from neotja.player.playlist_view import PlaylistRow
@@ -432,18 +433,20 @@ class SongStage(QWidget):
             if best is not None:
                 d.update(score="{:,}".format(best[0]), crown=best[1])
         elif isinstance(w, PlaylistRow):
-            d.update(text=w.pl.get("title") or "", right="%d曲" % len(w.pl.get("items") or ()))
+            d.update(text=w.pl.get("title") or "", song=True, right="%d曲" % len(w.pl.get("items") or ()))
         elif isinstance(w, CategoryHead):
-            d.update(text=w.name, head=True, right="▶" if w.collapsed else "▼")
+            d.update(text=w.name, song=True, head=True, right="▶" if w.collapsed else "▼")
         elif isinstance(w, GenreRow):
-            d.update(text=w.name, chip=w.color())
+            d.update(text=w.name, song=True, chip=w.color())
         elif hasattr(w, "name"):
-            d.update(text=w.name)
+            d.update(text=w.name, song=True)
         elif isinstance(w, QPushButton):
             d.update(text=_plain(w.text()), chip=getattr(w, "dot_color", None),
                      right=getattr(w, "stage_right", ""),
                      tool=getattr(w, "stage_tool", False))
         folder = self._folder_of(w)
+        if folder:
+            d["song"] = True
         if folder in self._counts:
             d["right"] = "%d曲" % self._counts[folder]
         return d
@@ -732,7 +735,7 @@ class SongStage(QWidget):
             p.fillPath(c, _lively(d["chip"]))
         cy = y + h / 2
         px = (36 + 18 * t) * s
-        tx, rx = x + 48 * s, right - 60 * s
+        tx = x + 48 * s
         if d["back"]:
             r = h * .17
             p.setPen(QPen(ink, h * .075, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
@@ -751,31 +754,50 @@ class SongStage(QWidget):
                                           QPointF(ax, cy + e * r),
                                           QPointF(ax + r * .45, cy + e * r * .5)]))
             tx += r * 2.2 + 26 * s
-            px *= .84
         if d["num"]:
             look.text_at(p, tx, cy, d["num"], px * .62, look.mix(ink, fill, .35))
             tx += 64 * s
-        if d["right"]:
-            rpx = px * (.6 if d["dim"] else .85)
-            if part:
-                rx -= QFontMetricsF(look.ui_font(rpx)).horizontalAdvance(d["right"]) + 40 * s
-            else:
-                rx -= look.text_at(p, rx, cy, d["right"], rpx, ink, right=True) + 40 * s
-                self._draw_best(p, s, d, cy, t, right, ink, fill)
-            if d["score"]:
-                rx = right - (SCORE_X + 30) * s - QFontMetricsF(
-                    look.ui_font(self._score_px(t) * s)).horizontalAdvance(d["score"])
+        if d["right"] and not part:
+            look.text_at(p, right - 60 * s, cy, d["right"], px * (.6 if d["dim"] else .85), ink,
+                         right=True)
+            self._draw_best(p, s, d, cy, t, right, ink, fill)
         font = look.song_font if d["song"] else look.ui_font
-        size, lines = look.fit_text(d["text"], font, px if d["song"] else px * .94,
-                                    max(20.0, rx - tx), h * .9)
+        size, lines = self._title_fit(s, d, t)
         if len(lines) == 1:
             look.text_at(p, tx, cy, lines[0], size, ink, font=font)
         else:
             look.draw_lines(p, tx, cy - len(lines) * size * look.LINE / 2, lines, size, font, ink)
 
+    def _title_fit(self, s, d, t):
+        """札の曲名の (字の大きさ, 行)。札は斜めに並ぶので、いまの左の端から
+        測ると動いているあいだと止まったあとで大きさが変わる。いつもいちばん
+        狭い所(上の端)で測り、選ばれていく途中は前後の大きさのあいだを取る。"""
+        if 0.0 < t < 1.0:
+            a, b = self._title_fit(s, d, 0.0), self._title_fit(s, d, 1.0)
+            return a[0] + (b[0] - a[0]) * t, (b if t >= .5 else a)[1]
+        h = (ROW_H + (BIG_H - ROW_H) * t) * s
+        px = (36 + 18 * t) * s
+        left = (ROW_X - K * look.BAND_H + 48 - OUT * t) * s     # 選ぶと左へ出る
+        if d["back"]:
+            left += 34 * s + h * .17
+        if d["tool"]:
+            left += h * .44 + 26 * s
+        if d["num"]:
+            left += 64 * s
+        rx = self.width() - 60 * s
+        if d["score"]:
+            rx = self.width() - (SCORE_X + 24) * s - QFontMetricsF(
+                look.ui_font(self._score_px(t) * s)).horizontalAdvance(d["score"])
+        elif d["right"]:
+            k = (.84 if d["tool"] else 1) * (.6 if d["dim"] else .85)
+            rx -= QFontMetricsF(look.ui_font(px * k)).horizontalAdvance(d["right"]) + 40 * s
+        size = px * (1 if d["song"] else .94 * .84 if d["tool"] else .94)
+        return look.fit_text(d["text"], look.song_font if d["song"] else look.ui_font, size,
+                             max(20.0, rx - left), h * .9)
+
     @staticmethod
     def _score_px(t):
-        return 27 + 13 * t
+        return 27 + 8 * t
 
     def _draw_best(self, p, s, d, cy, t, right, ink, fill):
         """自己ベストの点と王冠(★の左。桁や王冠の有無で動かない列)。"""
@@ -784,7 +806,7 @@ class SongStage(QWidget):
         from neotja.player.results import paint_crown
         look.text_at(p, right - SCORE_X * s, cy, d["score"], self._score_px(t) * s,
                      look.mix(ink, fill, .3 * (1 - t)), right=True)
-        w = (62 + 48 * t) * s
+        w = (62 + 36 * t) * s
         paint_crown(p, QRectF(right - CROWN_X * s - w / 2, cy - w * .455, w, w * .91), d["crown"])
 
     def _paint_drop(self, p, s):
@@ -851,8 +873,8 @@ class SongStage(QWidget):
                          QRectF(bg.rect()))
             p.fillRect(QRectF(0, 0, EDGE * s, H), QColor(20, 20, 21, 135))
             p.restore()
-        look.text_at(p, x, (136 - dy) * s, self.lib.stage_title(), 30 * s, QColor(250, 250, 250),
-                     width=720 * s)
+        look.text_at(p, x, (136 - dy) * s, self.lib.stage_title(), 32 * s, QColor(250, 250, 250),
+                     width=720 * s, font=look.song_font)
         if small is not None:
             r = QRectF(x, (178 - dy) * s, 390 * s, 390 * s)
             side = min(small.width(), small.height())
@@ -912,11 +934,11 @@ class SongStage(QWidget):
             p.setBrush(Qt.NoBrush)
             p.drawRect(r)
             y = 670
-        px, lines = look.fit_text(title, look.ui_font, 110 * s, 690 * s, 330 * s)
+        px, lines = look.fit_text(title, look.song_font, 110 * s, 690 * s, 330 * s)
         top = (y - dy) * s - px * look.LINE / 2
         if len(lines) > 1 and pm is None:       # 折ったぶんは上へも広げる
             top -= (len(lines) - 1) * px * look.LINE / 2
-        top = look.draw_lines(p, x, top, lines, px, look.ui_font, QColor(250, 250, 250))
+        top = look.draw_lines(p, x, top, lines, px, look.song_font, QColor(250, 250, 250))
         if sub:
             look.text_at(p, x, top + 40 * s, sub, 44 * s, QColor(200, 200, 201), width=690 * s)
         return d["chip"] if d is not None and not plain else None
