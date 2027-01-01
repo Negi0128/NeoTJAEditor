@@ -291,7 +291,8 @@ def parse_box_def(directory):
     """フォルダの box.def を読む。無ければ None。
 
     戻り値 {"title", "genre", "color"(#rrggbb か None)}。題が無ければ
-    フォルダ名。色は #BGCOLOR: を優先、無ければ #BOXCOLOR:。"""
+    フォルダ名。色は #BGCOLOR: を優先、無ければ #BOXCOLOR:、
+    それも無ければ #BACKCOLOR:。"""
     path = os.path.join(directory, BOX_DEF)
     try:
         with open(path, "rb") as f:
@@ -310,7 +311,7 @@ def parse_box_def(directory):
             vals[key] = val.strip()
     name = os.path.basename(os.path.normpath(directory)) or directory
     color = None
-    for key in ("BGCOLOR", "BOXCOLOR"):
+    for key in ("BGCOLOR", "BOXCOLOR", "BACKCOLOR"):
         if vals.get(key):
             color = _box_color(vals[key])
             if color:
