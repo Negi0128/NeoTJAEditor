@@ -3214,16 +3214,7 @@ class LibraryView(QWidget):
         used, n = {s.name for s in self.dan_sets or ()}, 1
         while "段位パック %d" % n in used:
             n += 1
-        first = "段位パック %d" % n
-        if self.pack_namer is not None:
-            name = self.pack_namer(first)
-        else:
-            from neotja.player.dan_pack import PackDialog
-            dlg = PackDialog(first, by_pad=self._by_pad, parent=self)
-            try:
-                name = dlg.name() if dlg.exec() == QDialog.Accepted else ""
-            finally:
-                dlg.deleteLater()
+        name = self._pack_name("段位パック %d" % n, True)
         if not name:
             return
         try:
@@ -3233,6 +3224,33 @@ class LibraryView(QWidget):
             return
         self._find_dans_again()
         self.dan_set_opened.emit(dan_make.pack_set(path))
+
+    def _pack_name(self, first, new):
+        """名前を聞く。やめたら ""。"""
+        if self.pack_namer is not None:
+            return self.pack_namer(first)
+        from neotja.player.dan_pack import PackDialog
+        dlg = PackDialog(first, new, by_pad=self._by_pad, parent=self)
+        try:
+            return dlg.name() if dlg.exec() == QDialog.Accepted else ""
+        finally:
+            dlg.deleteLater()
+
+    def rename_dan_pack(self, path):
+        from neotja.player import dan_make
+        name = self._pack_name(dan_make.pack_set(path).name, False)
+        if name:
+            try:
+                dan_make.rename_pack(path, name)
+            except OSError:
+                self.sound_requested.emit("error")
+            self._find_dans_again()
+
+    def trash_dan_pack(self, path):
+        from neotja.player import dan_make
+        if not dan_make.trash(path):
+            self.sound_requested.emit("error")
+        self._find_dans_again()
 
     # --- 段位に入れる曲を選ぶ ----------------------------------------------
     def begin_dan_pick(self, title):
@@ -3278,11 +3296,16 @@ class LibraryView(QWidget):
                      if (k + os.sep).startswith(song_lists.path_key(p).rstrip("\\/") + os.sep)), "")
 
     def _dan_menu(self, path, global_pos):
+        from neotja.player import dan_make
         root = self._dan_root(path)
-        if not root:
-            return
         menu = QMenu(self)
-        menu.addAction("外す", lambda: self.remove_dan_folder(root))
+        if dan_make.is_own(path):
+            menu.addAction("名前を変える", lambda: self.rename_dan_pack(path))
+            menu.addAction("ごみ箱へ移す", lambda: self.trash_dan_pack(path))
+        elif root:
+            menu.addAction("外す", lambda: self.remove_dan_folder(root))
+        else:
+            return
         self.exec_menu(menu, global_pos)
 
     def remove_dan_folder(self, root):

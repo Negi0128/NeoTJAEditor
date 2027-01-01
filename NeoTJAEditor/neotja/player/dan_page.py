@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QWidget
 
 from neotja.player import dan_view, look
 
-MAKE = dan_view.MAKE
+MAKE, EXPORT = dan_view.MAKE, dan_view.EXPORT
 MOVE = {Qt.Key_D: -1, Qt.Key_Left: -1, Qt.Key_K: 1, Qt.Key_Right: 1}
 DECIDE = (Qt.Key_F, Qt.Key_J, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space)
 #: 段位を替えたとき、右と左の中身が出てくる動き(秒)と横のずれ。
@@ -24,6 +24,8 @@ class DanPage(QWidget):
     sound_requested = Signal(str)
     #: 「作る」を決めた(自分のパックだけに出る)。
     make_requested = Signal()
+    #: 「書き出し」を決めた(段位の入った自分のパックだけに出る)。
+    export_requested = Signal()
 
     #: 段位 → {"seal": (合格, 輪), "best": {条件: 値}}。PlayerHost が入れる。
     record_of = staticmethod(lambda _dan: None)
@@ -49,9 +51,11 @@ class DanPage(QWidget):
         self._timer.timeout.connect(self._tick)
 
     def set_dans(self, dan_set, own=False):
-        """own は NeoTJAEditor で作ったパック(右端に「作る」が付く)。"""
+        """own は NeoTJAEditor で作ったパック(右端に「作る」「書き出し」が付く)。"""
         self._path, self.title = dan_set.path, dan_set.name
-        self.dans = [None] + list(dan_set.dans) + [MAKE] * own
+        self.dans = [None] + list(dan_set.dans)
+        if own:
+            self.dans += [MAKE] + [EXPORT] * bool(dan_set.dans)
         self.index = min(self._seen.get(self._path, 1), len(self.dans) - 1)
         self._timer.stop()
         self.refresh()
@@ -59,7 +63,7 @@ class DanPage(QWidget):
     def refresh(self):
         """合格の印・自己ベスト・名札を読み直す。"""
         from neotja.player.results import nameplate_pixmap
-        self._records = [(self.record_of(d) if d and d != MAKE else None) or {}
+        self._records = [(self.record_of(d) if d and not isinstance(d, str) else None) or {}
                          for d in self.dans]
         self._nameplate = nameplate_pixmap(self.cfg)
         self._top = self._body = None
@@ -73,9 +77,9 @@ class DanPage(QWidget):
         self.update()
 
     def current(self):
-        """選んでいる段位。「戻る」「作る」なら None。"""
+        """選んでいる段位。「戻る」「作る」「書き出し」なら None。"""
         d = self.dans[self.index]
-        return None if d == MAKE else d
+        return None if isinstance(d, str) else d
 
     # --- 選ぶ ------------------------------------------------------------
     def move_to(self, index, way=0):
@@ -98,6 +102,10 @@ class DanPage(QWidget):
         if self.dans[self.index] == MAKE:
             self.sound_requested.emit("don")
             self.make_requested.emit()
+            return
+        if self.dans[self.index] == EXPORT:
+            self.sound_requested.emit("don")
+            self.export_requested.emit()
             return
         if dan is None:
             self.go_back()
@@ -177,7 +185,7 @@ class DanPage(QWidget):
         if self._top is None:
             def top(p):
                 self._rects = dan_view.paint_tabs(
-                    p, [d.title if d and d != MAKE else d for d in self.dans], self.index, seals, art)
+                    p, [d if d is None or isinstance(d, str) else d.title for d in self.dans], self.index, seals, art)
                 dan_view.paint_nameplate(p, self._nameplate)
             self._top = self._layer(top, look.BASE)
         dan = self.current()

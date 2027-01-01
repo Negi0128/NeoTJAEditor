@@ -29,8 +29,8 @@ BLACK, AMBER, REDS, TEAL, SILVER, GOLDS, CREAM, FRAME = range(8)
 FLAT = ("#262627", "#f5bf62", "#f4512f", "#378896", "#d5deec", "#f2c431", "#fbe6c3")
 
 
-#: 自分のパックの右端に出す、段位を作る札。
-MAKE = "作る"
+#: 自分のパックの右端に出す札。段位を作る・パックを書き出す。
+MAKE, EXPORT = "作る", "書き出し"
 
 
 def short(name):
@@ -109,7 +109,7 @@ def paint_tabs(p, names, index, seals, art):
         on = k == index
         r = QRectF(left + i * PITCH + (PITCH - TAB_W) / 2, TAB_Y + (12 if on else 0), TAB_W, TAB_H)
         rects.append((k, r))
-        kind = BLACK if name in (None, MAKE) else tab_kind(name)
+        kind = BLACK if name in (None, MAKE, EXPORT) else tab_kind(name)
         _board(p, r, kind, sheet)
         # 字は AC と同じ黒。黒い札だけ白。
         _vertical(p, r.adjusted(10, 58, -10, -18), "戻る" if name is None else short(name),

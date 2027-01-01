@@ -134,16 +134,21 @@ class DanFlow(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
+    def _start(self, page):
+        """段位を決めて、板の「演奏」を選ぶ。"""
+        QTest.keyClick(page, Qt.Key_F)
+        QTest.keyClick(self.host.dan_menu, Qt.Key_F)
+
     def test_warns_before_a_dan_without_plate(self):
         page, got = self._open(), []
         self.host.dan_started.connect(got.append)
         warn = self.host.plate_warning
-        QTest.keyClick(page, Qt.Key_F)
+        self._start(page)
         self.assertEqual((warn.isVisible(), warn.name, got), (True, "十段", []))
         self.assertFalse(warn.grab().isNull())
         QTest.keyClick(warn, Qt.Key_Escape)                 # 戻る
         self.assertEqual((warn.isVisible(), got), (False, []))
-        QTest.keyClick(page, Qt.Key_F)
+        self._start(page)
         QTest.keyClick(warn, Qt.Key_K)
         QTest.keyClick(warn, Qt.Key_J)                      # このまま始める
         self.assertEqual([d.title for d in got], ["十段"])
@@ -152,7 +157,7 @@ class DanFlow(unittest.TestCase):
         page, got = self._open(), []
         self.host.dan_started.connect(got.append)
         warn = self.host.plate_warning
-        QTest.keyClick(page, Qt.Key_F)
+        self._start(page)
         self._ask("")                                       # 取り消し
         QTest.keyClick(warn, Qt.Key_F)
         self.assertEqual((warn.isVisible(), got), (True, []))
@@ -164,17 +169,17 @@ class DanFlow(unittest.TestCase):
         QTest.keyClick(warn, Qt.Key_F)
         self.assertEqual(len(got), 1)
         self.assertEqual(self.cfg["player_dan_plates"], {"十段": os.path.normpath(path)})
-        QTest.keyClick(page, Qt.Key_F)                      # もう警告しない
+        self._start(page)                      # もう警告しない
         self.assertEqual((warn.isVisible(), len(got)), (False, 2))
         os.remove(path)
-        QTest.keyClick(page, Qt.Key_F)                      # 消えたら、また知らせる
+        self._start(page)                      # 消えたら、また知らせる
         self.assertTrue(warn.isVisible())
 
     def test_plate_in_dan_folder_needs_no_warning(self):
         page, got = self._open(), []
         self.host.dan_started.connect(got.append)
         self._png("10 道場/十段/Dan_Plate.png")
-        QTest.keyClick(page, Qt.Key_F)
+        self._start(page)
         self.assertEqual((self.host.plate_warning.isVisible(), len(got)), (False, 1))
 
     def test_setting_only_on_dan_page(self):

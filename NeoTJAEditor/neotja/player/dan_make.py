@@ -420,6 +420,15 @@ def rename_pack(path, name):
            _encode("#TITLE:%s\n#GENRE:段位道場\n" % (_line(name) or "段位パック")))
 
 
+def trash(path):
+    """自分の段位・パックをごみ箱へ移す。できたら True。"""
+    from PySide6.QtCore import QFile
+    if not is_own(path) or not os.path.isdir(path):
+        return False
+    got = QFile.moveToTrash(path)
+    return bool(got[0] if isinstance(got, tuple) else got)
+
+
 def _move(src, dst):
     """フォルダを移す。演奏した直後は音源をまだ読んでいることがあるので、少し待つ。"""
     for left in range(15, -1, -1):

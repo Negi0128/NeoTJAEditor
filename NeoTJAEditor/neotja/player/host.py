@@ -135,7 +135,7 @@ class PlayerHost(QWidget):
         self.dan_page = DanPage(config_data)
         self.dan_page.sound_requested.connect(self.sounds.play)
         self.dan_page.back_requested.connect(self._dan_back)
-        self.dan_page.chosen.connect(self._on_dan_chosen)
+        self.dan_page.chosen.connect(self._open_dan_menu)
         self.library.dan_set_opened.connect(self.show_dans)
         self.body.addWidget(self.dan_page)
         # 段位の成績(合格の印・自己ベストの控えと、その画面)。
@@ -145,6 +145,8 @@ class PlayerHost(QWidget):
         self.dan_make.song_requested.connect(self._pick_dan_song)
         self.dan_make.picked.connect(self._on_dan_make)
         self.dan_page.make_requested.connect(self.make_dan)
+        self.dan_page.export_requested.connect(
+            lambda: self._ask_export(self._dan_set.dans, self._dan_set.name))
         self.library.dan_song_picked.connect(self._on_dan_song)
         self.body.addWidget(self.dan_make)
 
@@ -212,6 +214,9 @@ class PlayerHost(QWidget):
         dp.plate_cleared.connect(self._on_plate_cleared)
         self.drawer.closed.connect(self._focus_after_drawer)
         # 段位パネルの画像が無いときの警告。
+        from neotja.player.dan_menu import DanMenu
+        self.dan_menu = DanMenu(self.body)
+        self.dan_menu.sound_requested.connect(self.sounds.play)
         from neotja.player.dan_plate import PlateWarning
         self.plate_warning = PlateWarning(self.body)
         self.plate_warning.sound_requested.connect(self.sounds.play)
@@ -362,8 +367,89 @@ class PlayerHost(QWidget):
         self.library.show_section("dans")
         self._set_page(self.library, fade="cross", done=self.library.focus_list)
 
+    def _open_dan_menu(self, dan):
+        """段位を決めた。演奏・編集などを選ぶ板を出す。"""
+        from neotja.player import dan_make, dan_plate
+        items = [("play", "演奏"), ("edit", "編集"), ("export", "書き出し")]
+        if dan_make.is_own(dan.path):
+            items.append(("delete", "削除"))
+        self.dan_menu.open(dan_plate.name_of(dan), items,
+                           lambda key: self._on_dan_menu(key, dan), self.dan_page)
+
+    def _on_dan_menu(self, key, dan):
+        from neotja.player import dan_plate
+        name = dan_plate.name_of(dan)
+        if key == "play":
+            self._on_dan_chosen(dan)
+        elif key == "edit":
+            self.edit_dan(dan)
+        elif key == "export":
+            self._ask_export([dan], dan.caption or name)
+        elif key == "delete":
+            self.dan_menu.open("%s を削除しますか？" % name, [("yes", "削除")],
+                               lambda _k: self._delete_dan(dan), self.dan_page, index=1)
+
+    def _delete_dan(self, dan):
+        """自分で作った段位をごみ箱へ。"""
+        from neotja.player import dan_make, dan_plate
+        if self._core is not None:
+            self._core.stop_audio()
+        if not dan_make.trash(os.path.dirname(dan.path)):
+            self.sounds.play("error")
+            self._dan_toast(self.dan_page, "削除できませんでした")
+            return
+        at = self.dan_page.index
+        self.show_dans(dan_make.pack_set(self._dan_set.path))
+        self.dan_page.select(at)
+        self.library.find_dans()
+        self._dan_toast(self.dan_page, "%s をごみ箱へ移しました" % dan_plate.name_of(dan))
+
+    #: 書き出している係(dan_menu.Exporter)。
+    _exporter = None
+
+    def _ask_export(self, dans, name):
+        """書き出す形を選ぶ。"""
+        self.dan_menu.open("書き出し", [("tnde", "TNDE"), ("anasoko", "Anasoko")],
+                           lambda form: self._export_dans(dans, name, form), self.dan_page)
+
+    def _export_dans(self, dans, name, form):
+        from neotja.player.dan_menu import Exporter
+        if self._exporter is not None:
+            self.sounds.play("error")
+            return
+        self._dan_toast(self.dan_page, "書き出しています")
+        w = self._exporter = Exporter(dans, name, form, self)
+        w.done.connect(self._on_exported)
+        w.finished.connect(self._export_over)
+        w.start()
+
+    def _export_over(self):
+        w, self._exporter = self._exporter, None
+        if w is not None:
+            w.deleteLater()
+
+    def _on_exported(self, path, why):
+        if self._shutting_down:
+            return
+        page = self.body.currentWidget()
+        if not path:
+            self.sounds.play("error")
+            self._dan_toast(page, why)
+        elif page is self.dan_page and not self.dan_menu.isVisible():
+            self.dan_menu.open("書き出しました", [("open", "フォルダを開く")],
+                               lambda _k: self.open_folder(os.path.dirname(path)), page)
+        else:
+            self._dan_toast(page, "%s を書き出しました" % os.path.basename(path))
+
+    @staticmethod
+    def open_folder(path):
+        try:
+            os.startfile(path)      # noqa: S606
+        except OSError:
+            pass
+
     def _on_dan_chosen(self, dan):
-        """段位を決めた。札の画像が無ければ、始める前に知らせる。"""
+        """段位を始める。札の画像が無ければ、始める前に知らせる。"""
         from neotja.player import dan_plate
         if dan_plate.find(self.cfg, dan):
             self.start_dan(dan)
@@ -696,7 +782,7 @@ class PlayerHost(QWidget):
         if self.notice.isVisible():
             self.notice.close_notice()
             return
-        if self.plate_warning.isVisible():
+        if self.plate_warning.isVisible() or self.dan_menu.isVisible():
             return
         if page is self.home:
             if self.home.settings_open():
@@ -750,7 +836,7 @@ class PlayerHost(QWidget):
         super().resizeEvent(ev)
         self._fit_top()
         self.body.fit_canvas()
-        for w in (self.drawer, self.notice):
+        for w in (self.drawer, self.notice, self.plate_warning, self.dan_menu):
             if w.isVisible():
                 w.setGeometry(self.body.rect())
 
@@ -913,6 +999,7 @@ class PlayerHost(QWidget):
         self.drawer.drop()
         self.notice.drop()
         self.plate_warning.hide()
+        self.dan_menu.hide()
         full = page in (self.intro, self.play_page, self.results,
                         self.opened, getattr(self, "playlist_overview", None))
 
@@ -1043,6 +1130,8 @@ class PlayerHost(QWidget):
         self._warm_timer.stop()
         self._reload_timer.stop()
         self.changes.shutdown()
+        if self._exporter is not None:      # 走ったまま壊すと落ちる
+            self._exporter.wait(60000)
         cancel_slide()
         self.body.cancel()
         from neotja.player.core import audio_friendly_gil

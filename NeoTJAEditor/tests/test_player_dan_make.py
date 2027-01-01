@@ -1,5 +1,6 @@
 """段位を作る: 下書き・書き出し・作る画面・曲選びと保存の流れ。"""
 import os
+import shutil
 import tempfile
 import time
 import unittest
@@ -257,6 +258,75 @@ class Flow(Base):
         self.host.body._finish_now()
         self.assertIs(self.host.body.currentWidget(), self.page)
         self.assertEqual(self.page.draft.songs, [None] * 3)
+
+    def _pack(self):
+        """段位を1つ入れたパックを開く。"""
+        pack = dan_make.create_pack("大会")
+        dan_make.save(self.draft(), pack)
+        self.host.show_dans(dan_make.pack_set(pack))
+        self.host.body._finish_now()
+        return self.host.dan_page
+
+    def test_menu_edit_and_delete(self):
+        host, page = self.host, self._pack()
+        self.assertEqual(page.dans[2:], ["作る", "書き出し"])
+        QTest.keyClick(page, Qt.Key_F)
+        menu = host.dan_menu
+        self.assertEqual([k for k, _t in menu.items], ["play", "edit", "export", "delete", ""])
+        menu.grab()
+        QTest.keyClick(menu, Qt.Key_Escape)
+        self.assertFalse(menu.isVisible())
+        host._on_dan_menu("edit", page.current())
+        host.body._finish_now()
+        self.assertEqual([s.title for s in self.page.draft.songs], ["A", "B", "C"])
+        self._keys(Qt.Key_Escape)
+        with mock.patch.object(dan_make, "trash", side_effect=lambda p: (
+                shutil.rmtree(p), True)[1]) as gone:
+            host._on_dan_menu("delete", page.current())
+            self.assertEqual(menu.items[menu.index][0], "")     # はじめは「戻る」
+            QTest.keyClick(menu, Qt.Key_F)
+            gone.assert_not_called()
+            host._on_dan_menu("delete", page.current())
+            QTest.keyClick(menu, Qt.Key_D)
+            QTest.keyClick(menu, Qt.Key_F)
+            gone.assert_called_once()
+        self.assertEqual(page.dans, [None, "作る"])
+
+    def test_export_pack(self):
+        host, page = self.host, self._pack()
+        page.select(3)
+        QTest.keyClick(page, Qt.Key_F)
+        QTest.keyClick(host.dan_menu, Qt.Key_K)
+        QTest.keyClick(host.dan_menu, Qt.Key_F)
+        end = time.monotonic() + 10
+        while host._exporter is not None and time.monotonic() < end:
+            self.app.processEvents()
+            time.sleep(.005)
+        out = os.path.join(str(user_dirs.user_dir("dan_exports")), "大会 (Anasoko).zip")
+        self.assertTrue(os.path.isfile(out))
+        self.assertEqual(host.dan_menu.title, "書き出しました")
+        with mock.patch.object(host, "open_folder") as show:
+            QTest.keyClick(host.dan_menu, Qt.Key_F)
+        show.assert_called_once_with(os.path.dirname(out))
+
+    def test_edit_of_another_place_makes_a_copy(self):
+        """ほかの所の段位は書き換えず、自分のパックに入る。"""
+        other = os.path.join(self.tmp, "道場", "01 十段")
+        os.makedirs(other)
+        src = dan_make.write_tnde(self.draft(), other)
+        with open(src, "rb") as f:
+            was = f.read()
+        host = self.host
+        host.show_dans(dan.find_sets(os.path.join(self.tmp, "道場"))[0])
+        self.assertNotIn("作る", host.dan_page.dans)
+        host.edit_dan(host._dan_set.dans[0])
+        self.page.draft.gauge = (90, 95)
+        host._on_dan_make("save")
+        host.body._finish_now()
+        self.assertEqual(host.dan_page.current().gauge, (90, 95))
+        self.assertTrue(dan_make.is_own(host.dan_page.current().path))
+        with open(src, "rb") as f:
+            self.assertEqual(f.read(), was)
 
     def test_trial_comes_back(self):
         self.lib.create_dan_pack()

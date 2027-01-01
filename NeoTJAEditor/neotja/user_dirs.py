@@ -38,6 +38,7 @@ SUBDIRS = {
     "plugins": "プラグイン",
     # Player で作った段位(neotja/player/dan_make.py)。
     "dans": "段位",
+    "dan_exports": "段位の書き出し",
 }
 #: 置き場所を差し替える環境変数。
 ENV_VAR = "NEOTJA_USER_DIR"
