@@ -755,7 +755,11 @@ class SettingsAction(_GlassButton):
         paint_glass(p, self.inner(), BTN_RADIUS * self.scale, self.scale,
                     lit=self.lit() and self.isEnabled(), down=self.isDown(),
                     focus=self.hasFocus(), base_alpha=175, edge=QColor(255, 255, 255, 106))
-        p.setFont(thin_font(20 * self.scale, QFont.Bold))
+        f = thin_font(20 * self.scale, QFont.Bold)
+        room, wide = self.inner().width() * .94, QFontMetricsF(f).horizontalAdvance(self.text())
+        if wide > room:
+            f.setPixelSize(max(8, int(f.pixelSize() * room / wide)))
+        p.setFont(f)
         p.setPen(QColor(241, 241, 241))
         p.drawText(self.inner(), Qt.AlignCenter, self.text())
         p.end()
@@ -769,6 +773,8 @@ class _SettingGrid(QGridLayout):
     #: 行の高さと、かたまりの間(1600x830 の絵での数)。
     PITCH = 46
     GAP = 18
+    #: ボタンどうしを離す幅(GAP の何倍か)。
+    APART = 0.8
     #: 入りきらないときに詰める限り。これより多ければ、ずらして見せる。
     TIGHT = 0.77
 
@@ -776,6 +782,8 @@ class _SettingGrid(QGridLayout):
         super().__init__()
         self.scale = 1.0
         self.gap_rows = ()
+        #: ボタンが続く行。上のボタンと重ならないように少し離す。
+        self.apart_rows = ()
         #: 行 → 真ん中の高さ。pitch は実際の行の高さ。
         self.centers = {}
         self.pitch = float(self.PITCH)
@@ -792,7 +800,7 @@ class _SettingGrid(QGridLayout):
     def _units(self):
         rows = self._rows()
         gaps = sum(1 for g in self.gap_rows if any(r > g for r in rows))
-        return len(rows), gaps
+        return len(rows), gaps + self.APART * sum(1 for r in self.apart_rows if r in rows)
 
     def sizeHint(self):
         n, gaps = self._units()
@@ -817,6 +825,8 @@ class _SettingGrid(QGridLayout):
         for row in sorted(rows):
             if any(prev < g < row for g in self.gap_rows):
                 y += self.GAP * k
+            if row in self.apart_rows:
+                y += self.GAP * self.APART * k
             prev = row
             cy = y + self.pitch / 2.0
             self.centers[row] = cy
@@ -861,6 +871,9 @@ class SettingsPanel(QFrame):
     sound_requested = Signal(str)
     #: 曲の一覧・譜面・ジャケットを読み直す。
     reload_requested = Signal()
+    #: 段位パネルの画像を選ぶ・選んだ画像を外す(段位を選ぶ画面だけ)。
+    plate_requested = Signal()
+    plate_cleared = Signal()
 
     #: かたまりの見出し。
     HEADS = ("画面表示設定", "プレイ設定", "音声設定")
@@ -928,7 +941,18 @@ class SettingsPanel(QFrame):
         self._reload_timer.setSingleShot(True)
         self._reload_timer.timeout.connect(lambda: self.set_reload_text(""))
         self.grid.addWidget(self.btn_reload, 0, 0, 1, 2)
-        row = self._add_head(1)
+        # 段位設定。段位を選ぶ画面で開いたときだけ出す(set_dan)。
+        self.dan_head = QLabel("段位設定")
+        self.dan_head.setObjectName("setGroup")
+        self.btn_plate = SettingsAction("")
+        self.btn_plate.clicked.connect(self.plate_requested)
+        self.btn_plate_off = SettingsAction("選んだ画像を外す")
+        self.btn_plate_off.clicked.connect(self.plate_cleared)
+        self.grid.addWidget(self.dan_head, 2, 0)
+        self.grid.addWidget(self.btn_plate, 3, 0, 1, 2)
+        self.grid.addWidget(self.btn_plate_off, 4, 0, 1, 2)
+        self.grid.apart_rows = (4,)
+        row = self._add_head(5)
         for i, (key, text) in enumerate(self.ROWS, start=row):
             lbl = QLabel(text)
             lbl.setObjectName("setLabel")
@@ -987,6 +1011,20 @@ class SettingsPanel(QFrame):
             w.installEventFilter(self)
         self.pad = PadNav(lambda: [self.btn_close] + self.rows(),
                           self.sound_requested.emit, first=lambda: self.rows()[0])
+        self.set_dan("")
+
+    def set_dan(self, name, picked=False):
+        """段位設定の対象(段位の名前)。"" なら出さない。"""
+        if not picked and self.btn_plate_off.hasFocus():
+            self.btn_plate.setFocus(Qt.OtherFocusReason)
+        self.btn_plate.setText("「%s」のパネル画像を選ぶ" % name)
+        for w in (self.dan_head, self.btn_plate):
+            w.setVisible(bool(name))
+        self.btn_plate_off.setVisible(bool(name) and picked)
+        self.grid.gap_rows = tuple(([1] if name else []) + self._gap_rows)
+        self.grid.invalidate()
+        self.btn_plate.update()
+        self.body.update()
 
     def _add_head(self, row):
         """間を空けて見出しを置く。次の行の番号を返す。"""
@@ -1000,7 +1038,7 @@ class SettingsPanel(QFrame):
 
     def _all_rows(self):
         audio = list(self.audio_switches.values())
-        return ([self.btn_reload] + [w for w in self.switches.values() if w not in audio]
+        return ([self.btn_reload, self.btn_plate, self.btn_plate_off] + [w for w in self.switches.values() if w not in audio]
                 + [self.btn_art] + list(self.steppers.values()) + [self.btn_calib] + audio
                 + list(self.volume_sliders.values()))
 
@@ -1072,16 +1110,16 @@ class SettingsPanel(QFrame):
         self._head.setContentsMargins(int(38 * s), 0, int(30 * s), 0)
         self._box.setContentsMargins(int(38 * s), 0, int(30 * s), 0)
         self.grid.scale = s
-        self.grid.gap_rows = tuple(self._gap_rows)
         f = thin_font(30 * s, QFont.Bold)
         self.lbl_head.setFont(f)
         for lbl in self.labels:
             lbl.setFont(thin_font(20 * s, QFont.DemiBold))
         self.btn_close.scale = s
         self.btn_close.setFixedSize(self.btn_close.sizeHint())
-        for lbl in self.heads:
+        for lbl in self.heads + [self.dan_head]:
             lbl.setFont(thin_font(23 * s, QFont.Bold))
-        for b in (self.btn_art, self.btn_calib, self.btn_reload):
+        for b in (self.btn_art, self.btn_calib, self.btn_reload, self.btn_plate,
+                  self.btn_plate_off):
             b.scale = s
             b.setFixedHeight(int(60 * s))
             b.update()
@@ -1100,7 +1138,8 @@ class SettingsPanel(QFrame):
 
     def paint_rows(self, body):
         """行の区切りの線と、選んでいる行の帯。"""
-        actions = (self.btn_art, self.btn_calib, self.btn_reload)
+        actions = (self.btn_art, self.btn_calib, self.btn_reload, self.btn_plate,
+                   self.btn_plate_off)
         p = QPainter(body)
         # 行の区切りは薄く、かたまりの区切り(空けた行の真ん中)は少し強く。
         # 指定ボタンは自分の縁があるので、その上下には引かない。
@@ -1126,9 +1165,9 @@ class SettingsPanel(QFrame):
         rows = sorted(cy)
         for a, b in zip(rows, rows[1:]):
             y = int(round((cy[a] + cy[b]) / 2.0))
-            if any(a < g < b for g in self._gap_rows):
+            if any(a < g < b for g in self.grid.gap_rows):
                 p.setPen(strong)
-            elif a in btns or b in btns or a in self._head_rows:
+            elif a in btns or b in btns or a in self._head_rows or a == 2:
                 continue
             else:
                 p.setPen(thin)

@@ -43,6 +43,8 @@ class PlayerHost(QWidget):
     #: 設定の「ウィンドウモード」を変えた(窓は MainWindow が持つ)。
     window_mode_changed = Signal()
     song_chosen = Signal(str)
+    #: 段位を始めた(dan.Dan)。
+    dan_started = Signal(object)
     play_requested = Signal(str, str)     # (tja, コースキー)
     record_requested = Signal(str, str)
     #: 通常プレイで譜面が終わりまで流れた(tja, コースキー)。結果画面の入口。
@@ -133,6 +135,7 @@ class PlayerHost(QWidget):
         self.dan_page = DanPage(config_data)
         self.dan_page.sound_requested.connect(self.sounds.play)
         self.dan_page.back_requested.connect(self._dan_back)
+        self.dan_page.chosen.connect(self._on_dan_chosen)
         self.library.dan_set_opened.connect(self.show_dans)
         self.body.addWidget(self.dan_page)
         self.library.song_chosen.connect(self._on_song_chosen)
@@ -186,7 +189,14 @@ class PlayerHost(QWidget):
         dp.number_changed.connect(self.difficulty._on_number_setting)
         dp.calibrate_requested.connect(self._on_calibrate)
         dp.volume_changed.connect(self.set_audio_level)
+        dp.plate_requested.connect(self._on_plate_setting)
+        dp.plate_cleared.connect(self._on_plate_cleared)
         self.drawer.closed.connect(self._focus_after_drawer)
+        # 段位パネルの画像が無いときの警告。
+        from neotja.player.dan_plate import PlateWarning
+        self.plate_warning = PlateWarning(self.body)
+        self.plate_warning.sound_requested.connect(self.sounds.play)
+        self.plate_warning.picked.connect(self._on_plate_warning)
         for pn in (self.difficulty.settings, hs, dp):
             pn.reload_requested.connect(lambda p=pn: self.reload_songs(p))
         # 前に読んだときから変わった TJA と、その一覧。
@@ -331,6 +341,76 @@ class PlayerHost(QWidget):
         self.library.show_section("dans")
         self._set_page(self.library, fade="cross", done=self.library.focus_list)
 
+    def _on_dan_chosen(self, dan):
+        """段位を決めた。札の画像が無ければ、始める前に知らせる。"""
+        from neotja.player import dan_plate
+        if dan_plate.find(self.cfg, dan):
+            self.start_dan(dan)
+        else:
+            self.plate_warning.open_for(dan)
+
+    def _on_plate_warning(self, kind):
+        dan = self.dan_page.current()
+        if kind == "pick":
+            got = self._pick_plate(dan)
+            if got is None:         # 取り消し
+                return
+            if not got:
+                self.plate_warning.open_for(dan, broken=True)
+                return
+            self.plate_warning.close_warning()
+        self.start_dan(dan)
+
+    def start_dan(self, dan):
+        """段位を始める。"""
+        self.dan_started.emit(dan)
+
+    def _pick_plate(self, dan):
+        """札の画像を選ばせて覚える。取り消しは None、読めない画像は False。"""
+        from PySide6.QtWidgets import QFileDialog
+        from neotja.player import dan_plate
+        was = dan_plate.chosen(self.cfg, dan)
+        start = os.path.dirname(was or dan.path)
+        path, _ = QFileDialog.getOpenFileName(
+            self, "「%s」のパネル画像" % dan_plate.name_of(dan), start, dan_plate.FILTER)
+        if not path:
+            return None
+        if not dan_plate.readable(path):
+            return False
+        dan_plate.choose(self.cfg, dan, path)
+        self._save_settings()
+        return True
+
+    def _save_settings(self):
+        try:
+            self._save_cb()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _sync_plate_setting(self):
+        """設定の板の「段位設定」を、いま選んでいる段位に合わせる。"""
+        from neotja.player import dan_plate
+        dan = (self.dan_page.current()
+               if self.body.currentWidget() is self.dan_page else None)
+        self.drawer.panel.set_dan(dan_plate.name_of(dan) if dan else "",
+                                  bool(dan and dan_plate.chosen(self.cfg, dan)))
+
+    def _on_plate_setting(self):
+        self.sounds.play("don")
+        dan = self.dan_page.current()
+        if dan is not None and self._pick_plate(dan) is False:
+            self.sounds.play("error")
+        self._sync_plate_setting()
+
+    def _on_plate_cleared(self):
+        from neotja.player import dan_plate
+        self.sounds.play("don")
+        dan = self.dan_page.current()
+        if dan is not None:
+            dan_plate.choose(self.cfg, dan, "")
+            self._save_settings()
+        self._sync_plate_setting()
+
     def reload_songs(self, panel=None):
         """設定の「曲を再読み込み」。足した曲・書き換えた TJA・差し替えた
         ジャケットを、いま見えている画面に出す。"""
@@ -395,6 +475,8 @@ class PlayerHost(QWidget):
         if self.notice.isVisible():
             self.notice.close_notice()
             return
+        if self.plate_warning.isVisible():
+            return
         if page is self.home:
             if self.home.settings_open():
                 self.home.settings.closed.emit()
@@ -405,6 +487,7 @@ class PlayerHost(QWidget):
             self.drawer.close_panel()
         elif page in (self.library, self.dan_page, self.opened, self.results,
                       self.playlist_overview):
+            self._sync_plate_setting()
             self.drawer.open_panel()
 
     def _on_home_setting(self, key, value):
@@ -607,6 +690,7 @@ class PlayerHost(QWidget):
         左から滑ってくる)/ "black"。"""
         self.drawer.drop()
         self.notice.drop()
+        self.plate_warning.hide()
         full = page in (self.intro, self.play_page, self.results,
                         self.opened, getattr(self, "playlist_overview", None))
 

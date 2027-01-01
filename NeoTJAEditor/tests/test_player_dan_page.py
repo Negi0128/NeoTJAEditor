@@ -107,6 +107,81 @@ class DanFlow(unittest.TestCase):
         QTest.mouseClick(page, Qt.LeftButton, pos=at)
         self.assertEqual(len(got), 1)
 
+    def _png(self, name="p.png"):
+        from PySide6.QtGui import QImage
+        im = QImage(20, 40, QImage.Format_ARGB32)
+        im.fill(0xff00ff00)
+        path = os.path.join(self.tmp.name, name)
+        im.save(path)
+        return path
+
+    def _ask(self, path):
+        p = mock.patch("PySide6.QtWidgets.QFileDialog.getOpenFileName", lambda *a: (path, ""))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_warns_before_a_dan_without_plate(self):
+        page, got = self._open(), []
+        self.host.dan_started.connect(got.append)
+        warn = self.host.plate_warning
+        QTest.keyClick(page, Qt.Key_F)
+        self.assertEqual((warn.isVisible(), warn.name, got), (True, "十段", []))
+        self.assertFalse(warn.grab().isNull())
+        QTest.keyClick(warn, Qt.Key_Escape)                 # 戻る
+        self.assertEqual((warn.isVisible(), got), (False, []))
+        QTest.keyClick(page, Qt.Key_F)
+        QTest.keyClick(warn, Qt.Key_K)
+        QTest.keyClick(warn, Qt.Key_J)                      # このまま始める
+        self.assertEqual([d.title for d in got], ["十段"])
+
+    def test_pick_from_warning(self):
+        page, got = self._open(), []
+        self.host.dan_started.connect(got.append)
+        warn = self.host.plate_warning
+        QTest.keyClick(page, Qt.Key_F)
+        self._ask("")                                       # 取り消し
+        QTest.keyClick(warn, Qt.Key_F)
+        self.assertEqual((warn.isVisible(), got), (True, []))
+        self._ask(os.path.join(self.tmp.name, "10 道場", "十段", "a.tja"))
+        QTest.keyClick(warn, Qt.Key_F)                      # 画像ではない
+        self.assertEqual((warn.broken, got), (True, []))
+        path = self._png()
+        self._ask(path)
+        QTest.keyClick(warn, Qt.Key_F)
+        self.assertEqual(len(got), 1)
+        self.assertEqual(self.cfg["player_dan_plates"], {"十段": os.path.normpath(path)})
+        QTest.keyClick(page, Qt.Key_F)                      # もう警告しない
+        self.assertEqual((warn.isVisible(), len(got)), (False, 2))
+        os.remove(path)
+        QTest.keyClick(page, Qt.Key_F)                      # 消えたら、また知らせる
+        self.assertTrue(warn.isVisible())
+
+    def test_plate_in_dan_folder_needs_no_warning(self):
+        page, got = self._open(), []
+        self.host.dan_started.connect(got.append)
+        self._png("10 道場/十段/Dan_Plate.png")
+        QTest.keyClick(page, Qt.Key_F)
+        self.assertEqual((self.host.plate_warning.isVisible(), len(got)), (False, 1))
+
+    def test_setting_only_on_dan_page(self):
+        panel = self.host.drawer.panel
+        page = self._open()
+        self.host.toggle_settings()
+        self.assertIn("十段", panel.btn_plate.text())
+        self.assertEqual((panel.btn_plate.isHidden(), panel.btn_plate_off.isHidden()),
+                         (False, True))
+        self._ask(self._png())
+        panel.btn_plate.click()
+        self.assertFalse(panel.btn_plate_off.isHidden())
+        panel.btn_plate_off.click()
+        self.assertEqual(self.cfg["player_dan_plates"], {})
+        self.assertTrue(panel.btn_plate_off.isHidden())
+        self.host.drawer.drop()
+        page.go_back()
+        self._wait()
+        self.host.toggle_settings()
+        self.assertTrue(panel.btn_plate.isHidden())
+
     def test_colours_follow_rank(self):
         kinds = [dan_view.tab_kind(n) for n in
                  ("五級", "初段", "十段", "玄人", "達人", "外伝", "太鼓神")]

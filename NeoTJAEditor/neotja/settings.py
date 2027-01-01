@@ -32,7 +32,8 @@ _SETTINGS_KEYS = (
     "daw_unlocked",
     # 同居 Player(v15.5〜)の選曲: 最近開いた楽曲・保存済み楽曲(元ファイルへの
     # 参照)・登録フォルダ。default_settings() と両方に要る。
-    "player_recent", "player_saved", "player_folders", "player_dan_folders", "player_sort",
+    "player_recent", "player_saved", "player_folders", "player_dan_folders", "player_dan_plates",
+    "player_sort",
     # 難易度選択: 譜面ごとのジャケット・背景(表示用)と、表示の ON/OFF。
     "player_chart_art", "player_show_jacket", "player_show_bg", "player_show_lyric",
     "player_wasapi_exclusive", "player_clear_voice", "player_window_mode",
@@ -375,6 +376,8 @@ def default_settings() -> dict:
         "player_folders": [],
         # 段位道場だけで探すフォルダ(道の文字列)。player_folders の中も探す。
         "player_dan_folders": [],
+        # 段位の演奏画面に出すパネルの画像 {段位の名前: 道}。
+        "player_dan_plates": {},
         # 選曲の並べ方。mode は登録フォルダ・保存済み、recent_mode は最近開いた
         # 楽曲。reverse はその並べ方の素直な向きの逆か。
         "player_sort": {"mode": "name", "recent_mode": "recent", "reverse": False},

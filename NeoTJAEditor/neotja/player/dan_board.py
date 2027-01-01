@@ -81,10 +81,11 @@ class DanBoard:
         self.rainbow = art.get("rainbow") or []
         self._title, self._plate_pm, self._plate_box = "", None, None
 
-    def set_dan(self, dan):
-        """出す段位。札の絵はここで1回だけ読む。"""
+    def set_dan(self, dan, plate=None):
+        """出す段位。札の絵(plate、無ければ段位のフォルダのもの)はここで1回だけ読む。"""
+        plate = dan.plate if plate is None else plate
         self._title, self._plate_pm = dan.title, None
-        im = QImage(dan.plate) if dan.plate else QImage()
+        im = QImage(plate) if plate else QImage()
         if not im.isNull():
             # 大きさも余白も作った人しだいなので、影を除いた板の所を測って置く。
             self._plate_pm, self._plate_box = QPixmap.fromImage(im), _solid(im)
