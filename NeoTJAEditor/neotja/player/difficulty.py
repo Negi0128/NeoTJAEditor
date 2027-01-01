@@ -802,6 +802,77 @@ class SettingsAction(_GlassButton):
         p.end()
 
 
+class _SettingGrid(QGridLayout):
+    """設定の行。名前・右の部品・選んでいる帯が同じ高さにそろうように、行の
+    真ん中を1か所で決めて置く。部品の周りには光のための余白(GLOW)があり、
+    ふつうの並べ方では板に入りきらず、名前と部品が別々の高さになっていた。"""
+
+    #: 行の高さと、かたまりの間(1600x830 の絵での数)。
+    PITCH = 46
+    GAP = 18
+
+    def __init__(self):
+        super().__init__()
+        self.scale = 1.0
+        self.gap_rows = ()
+        #: 行 → 真ん中の高さ。pitch は実際の行の高さ。
+        self.centers = {}
+        self.pitch = float(self.PITCH)
+
+    def _rows(self):
+        out = {}
+        for i in range(self.count()):
+            w = self.itemAt(i).widget()
+            if w is not None and not w.isHidden():
+                row, col, _rs, span = self.getItemPosition(i)
+                out.setdefault(row, []).append((col, span, w))
+        return out
+
+    def _units(self):
+        rows = self._rows()
+        gaps = sum(1 for g in self.gap_rows if any(r > g for r in rows))
+        return len(rows), gaps
+
+    def sizeHint(self):
+        n, gaps = self._units()
+        return QSize(int(430 * self.scale),
+                     int((n * self.PITCH + gaps * self.GAP) * self.scale))
+
+    def minimumSize(self):
+        return QSize(0, 0)
+
+    def setGeometry(self, r):
+        super().setGeometry(r)
+        rows = self._rows()
+        n, gaps = self._units()
+        if not n:
+            return
+        k = min(self.scale, r.height() / float(n * self.PITCH + gaps * self.GAP))
+        self.pitch = self.PITCH * k
+        glow = int(GLOW * self.scale)
+        right = r.right() + 1 - int(8 * self.scale)     # 区切りの線の右の端
+        y, prev = float(r.top()), -1
+        self.centers = {}
+        for row in sorted(rows):
+            if any(prev < g < row for g in self.gap_rows):
+                y += self.GAP * k
+            prev = row
+            cy = y + self.pitch / 2.0
+            self.centers[row] = cy
+            y += self.pitch
+            left = right
+            for col, span, w in sorted(rows[row], key=lambda c: -c[0]):
+                h = w.height() if w.minimumHeight() == w.maximumHeight() else w.sizeHint().height()
+                top = int(round(cy - h / 2.0))
+                if span > 1:
+                    w.setGeometry(r.left() - glow, top, right - r.left() + 2 * glow, h)
+                elif col == 1:
+                    left = right + glow - w.width()
+                    w.move(left, top)
+                else:
+                    w.setGeometry(r.left(), top, max(10, left - r.left()), h)
+
+
 class SettingsPanel(QFrame):
     """右から重ねる設定。後ろの並びは動かさない。"""
 
@@ -861,7 +932,7 @@ class SettingsPanel(QFrame):
         v.addLayout(head)
         # 表示 / 演奏 / 音量 の3つのかたまり。見出しは足さず、間を空けて
         # 少し強い線で分ける(行の間は薄い線)。
-        self.grid = QGridLayout()
+        self.grid = _SettingGrid()
         v.addLayout(self.grid)
         v.addStretch(1)
         self.labels = []
@@ -987,10 +1058,8 @@ class SettingsPanel(QFrame):
         self.scale = s
         self._v.setContentsMargins(int(38 * s), int(30 * s), int(30 * s), int(30 * s))
         self._v.setSpacing(int(22 * s))
-        self.grid.setVerticalSpacing(int(10 * s))
-        self.grid.setColumnStretch(0, 1)
-        for r in self._gap_rows:
-            self.grid.setRowMinimumHeight(r, int(22 * s))
+        self.grid.scale = s
+        self.grid.gap_rows = tuple(self._gap_rows)
         f = thin_font(30 * s, QFont.Bold)
         self.lbl_head.setFont(f)
         self.lbl_auto.setFixedSize(int(104 * s), int(30 * s))
@@ -1019,28 +1088,26 @@ class SettingsPanel(QFrame):
         m = int(38 * self.scale)
         thin = QPen(QColor(255, 255, 255, 26), 1)
         strong = QPen(QColor(161, 161, 161, 110), 1)
-        g = int(GLOW * self.scale)
         # 選んでいる行の帯(選曲の表と同じ)。指定ボタンは自分の縁が光る。
+        cy = self.grid.centers
+        row_of = {}
+        for i in range(self.grid.count()):
+            w = self.grid.itemAt(i).widget()
+            if w is not None and not w.isHidden():
+                row_of[w] = self.grid.getItemPosition(i)[0]
+        ph = self.grid.pitch
         for w in self.rows():
-            if w.hasFocus() and w not in (self.btn_art, self.btn_calib):
-                r = w.geometry()
+            if w.hasFocus() and w not in (self.btn_art, self.btn_calib) and row_of.get(w) in cy:
+                top = cy[row_of[w]] - ph / 2.0
                 band = QColor(SELECT_COLOR)
                 band.setAlpha(30)
-                p.fillRect(QRectF(m / 2, r.top(), self.width() - m, r.height()), band)
-                p.fillRect(QRectF(m / 2, r.top(), 3, r.height()), QColor(SELECT_COLOR))
-        rows = [lbl for lbl in self.labels if lbl.objectName() == "setLabel"]
-        if self.with_art:
-            rows.insert(len(self.ROWS), self.btn_art)
-        rows.insert(len(self.ROWS) + int(self.with_art) + len(self.NUMBERS), self.btn_calib)
-        btns = (self.btn_art, self.btn_calib)
-        gaps = set(self._gap_rows)
+                p.fillRect(QRectF(m / 2, top, self.width() - m, ph), band)
+                p.fillRect(QRectF(m / 2, top, 3, ph), QColor(SELECT_COLOR))
+        btns = {row_of.get(self.btn_art), row_of.get(self.btn_calib)}
+        rows = sorted(cy)
         for a, b in zip(rows, rows[1:]):
-            ra = self.grid.getItemPosition(self.grid.indexOf(a))[0]
-            rb = self.grid.getItemPosition(self.grid.indexOf(b))[0]
-            ga = a.geometry().adjusted(0, g, 0, -g) if a in btns else a.geometry()
-            gb = b.geometry().adjusted(0, g, 0, -g) if b in btns else b.geometry()
-            y = (ga.bottom() + gb.top()) // 2
-            if any(ra < x < rb for x in gaps):
+            y = int(round((cy[a] + cy[b]) / 2.0))
+            if any(a < g < b for g in self._gap_rows):
                 p.setPen(strong)
             elif a in btns or b in btns:
                 continue
