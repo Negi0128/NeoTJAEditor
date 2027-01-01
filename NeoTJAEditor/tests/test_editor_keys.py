@@ -61,7 +61,7 @@ class EditorKeyTests(unittest.TestCase):
         self.assertIn(ek.CFG, settings._SETTINGS_KEYS)
 
     def test_broken_values(self):
-        got = ek.load({ek.CFG: {"don": [V, V, "x", True, int(Qt.Key_G)], "ka": 3, "roll": []}})
+        got = ek.load({ek.CFG: {"don": [V, V, "x", True, int(Qt.Key_H)], "ka": 3, "roll": []}})
         self.assertEqual((got["don"], got["ka"], got["roll"]), ([V], ek.default()["ka"], []))
         self.assertEqual(ek.add(ek.default(), "don", int(Qt.Key_W))["flip"], [])
 
@@ -82,6 +82,39 @@ class EditorKeyTests(unittest.TestCase):
             QTest.keyClick(w, k)
         self.assertEqual([k for k, _a in w.got],
                          [int(k) for k in (Qt.Key_F, Qt.Key_Tab, Qt.Key_L, Qt.Key_X)])
+
+    def test_moving_keys(self):
+        B, left = int(Qt.Key_B), int(Qt.Key_Left)
+        for scope in ("edit", "play"):
+            w = self._pane(scope, play=[B], prev=[X], first=[left], gogo=[N])
+            for k in (Qt.Key_B, Qt.Key_X, Qt.Key_Left, Qt.Key_Space, Qt.Key_Right):
+                QTest.keyClick(w, k)
+            self.assertEqual([k for k, _a in w.got], [int(k) for k in (
+                Qt.Key_Space, Qt.Key_Left, Qt.Key_Home, Qt.Key_Right)])
+            self.doCleanups()
+        self.assertEqual(ek.text_of(left), "←")
+
+    @real_qt_test
+    def test_play_key_works_with_the_focus_on_a_button(self):
+        from PySide6.QtWidgets import QPushButton
+        with editor_session() as (win, _root):
+            hits, clicks = [], []
+            win.preview_dock._toggle_play_pause = lambda: hits.append(1)
+            b = QPushButton(win)
+            b.clicked.connect(lambda: clicks.append(1))
+            win.show()
+            b.show()
+            win.activateWindow()
+            b.setFocus()
+            self.app.processEvents()
+            if QApplication.focusWidget() is not b:
+                self.skipTest("フォーカスが取れない")
+            QTest.keyClick(b, Qt.Key_Space)
+            self.assertEqual((len(hits), len(clicks)), (1, 0))
+            win.config_data[ek.CFG] = dict(ek.default(), play=[V])
+            QTest.keyClick(b, Qt.Key_V)
+            QTest.keyClick(b, Qt.Key_Space)
+            self.assertEqual((len(hits), len(clicks)), (2, 1))
 
     def test_text_fields_are_untouched(self):
         w = self._pane("edit", don=[V])
@@ -104,9 +137,9 @@ class EditorKeyTests(unittest.TestCase):
         b = p.add_button("don")
         b.click()
         self.assertEqual(b.text(), "キーを押す")
-        QTest.keyClick(b, Qt.Key_G)                 # ほかの役目のキーは断る。待ったまま
+        QTest.keyClick(b, Qt.Key_H)                 # ほかの役目のキーは断る。待ったまま
         self.assertTrue(b.waiting)
-        self.assertIn("ゴーゴー", p.note.text())
+        self.assertIn("凡例", p.note.text())
         QTest.keyClick(b, Qt.Key_Tab)               # 範囲選択から移る
         self.assertEqual((p.keys["don"][-1], p.keys["range"]), (int(Qt.Key_Tab), []))
         self.assertEqual(p.note.text(), "")

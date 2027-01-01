@@ -24,25 +24,30 @@ GROUPS = (
         ("range", "範囲選択", (Qt.Key_Tab,)),
         ("delete", "削除", (Qt.Key_Delete,)))),
     ("再生・移動キー", (
+        ("play", "再生・停止", (Qt.Key_Space,)),
+        ("prev", "前へ", (Qt.Key_Left,)),
+        ("next", "次へ", (Qt.Key_Right,)),
+        ("first", "先頭へ", (Qt.Key_Home,)),
+        ("last", "末尾へ", (Qt.Key_End,)),
         ("faster", "再生速度を上げる", (Qt.Key_C,)),
         ("slower", "再生速度を下げる", (Qt.Key_Z,)))),
     ("命令キー", (
-        ("lyric", "LYRIC", (Qt.Key_L,)),)),
+        ("gogo", "GOGO", (Qt.Key_G,)),
+        ("barline", "小節線", (Qt.Key_S,)),
+        ("lyric", "LYRIC", (Qt.Key_L,)))),
 )
 BASE = {a: tuple(int(k) for k in keys) for _g, rows in GROUPS for a, _n, keys in rows}
 NAMES = {a: n for _g, rows in GROUPS for a, n, _k in rows}
 #: Alt(大きい音符)・Shift と一緒に押せるもの。
 PLACE = ("don", "ka", "roll", "balloon")
-#: 効く所。再生画面では、打面と再生速度だけ(Tab などは再生画面の別の役目)。
-SCOPE = {"edit": tuple(BASE), "play": ("don", "ka", "faster", "slower")}
+#: 効く所。再生画面では、打面と再生・移動だけ(Tab などは再生画面の別の役目)。
+SCOPE = {"edit": tuple(BASE),
+         "play": ("don", "ka", "play", "prev", "next", "first", "last", "faster", "slower")}
 
 #: ほかの役目が決まっているキー。割り当てられない。
-TAKEN = {int(Qt.Key_Space): "再生 / 一時停止", int(Qt.Key_G): "ゴーゴー",
-         int(Qt.Key_S): "小節線", int(Qt.Key_H): "凡例", int(Qt.Key_P): "チェックポイント",
-         int(Qt.Key_Backspace): "カーソルの音符を消す", int(Qt.Key_Home): "曲頭へ",
-         int(Qt.Key_End): "最終小節へ", int(Qt.Key_PageUp): "小節移動",
-         int(Qt.Key_PageDown): "小節移動", int(Qt.Key_Left): "移動",
-         int(Qt.Key_Right): "移動", int(Qt.Key_Up): "音符の間隔",
+TAKEN = {int(Qt.Key_H): "凡例", int(Qt.Key_P): "チェックポイント",
+         int(Qt.Key_Backspace): "カーソルの音符を消す", int(Qt.Key_PageUp): "小節移動",
+         int(Qt.Key_PageDown): "小節移動", int(Qt.Key_Up): "音符の間隔",
          int(Qt.Key_Down): "音符の間隔", int(Qt.Key_Return): "一時停止",
          int(Qt.Key_Enter): "一時停止"}
 TAKEN.update({int(Qt.Key_0) + i: "音符の数字" for i in range(10)})
@@ -56,6 +61,8 @@ def default():
 def refused(code):
     """割り当てられない理由。割り当てられるなら ""。"""
     k = code & ~_NUMPAD
+    if any(k in keys for keys in BASE.values()):
+        return ""
     if k in TAKEN:
         return "%s は「%s」で使っています" % (text_of(k), TAKEN[k])
     return "このキーは使えません" if k in _KEEP or k == int(Qt.Key_Backtab) else ""

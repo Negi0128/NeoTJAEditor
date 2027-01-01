@@ -400,6 +400,8 @@ def default_settings() -> dict:
         "editor_keys": {"don": [70, 74], "ka": [68, 75], "roll": [82, 85],
                         "balloon": [69, 73], "flip": [87], "size": [81],
                         "range": [16777217], "delete": [16777223],
+                        "play": [32], "prev": [16777234], "next": [16777236],
+                        "first": [16777232], "last": [16777233], "gogo": [71], "barline": [83],
                         "faster": [67], "slower": [90], "lyric": [76]},
         "player_auto": True,
         "player_show_fps": False,

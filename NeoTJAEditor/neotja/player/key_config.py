@@ -25,7 +25,8 @@ _KEEP = frozenset(int(k) for k in (
     Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Shift, Qt.Key_Control, Qt.Key_Alt,
     Qt.Key_AltGr, Qt.Key_Meta, Qt.Key_CapsLock, Qt.Key_NumLock, Qt.Key_ScrollLock,
     Qt.Key_unknown, 0))
-_TEXT = {int(Qt.Key_Backspace): "BS", int(Qt.Key_Delete): "Del", int(Qt.Key_Insert): "Ins",
+_TEXT = {int(Qt.Key_Left): "←", int(Qt.Key_Right): "→",
+         int(Qt.Key_Backspace): "BS", int(Qt.Key_Delete): "Del", int(Qt.Key_Insert): "Ins",
          int(Qt.Key_PageUp): "PgUp", int(Qt.Key_PageDown): "PgDn",
          int(Qt.Key_Henkan): "変換", int(Qt.Key_Muhenkan): "無変換",
          int(Qt.Key_Hiragana_Katakana): "かな"}

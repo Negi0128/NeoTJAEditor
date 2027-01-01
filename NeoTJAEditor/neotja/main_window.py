@@ -4133,8 +4133,8 @@ class MainWindow(QMainWindow):
                 from neotja import editor_keys as keys
             if keys.translate(self.config_data, obj, event):
                 return True
-        if (t == QEvent.KeyPress and event.key() == Qt.Key_Space
-                and self._space_plays(obj, event)):
+        if (t == QEvent.KeyPress and self._space_plays(obj, event)
+                and self._is_play_key(event)):
             self.preview_dock._toggle_play_pause()
             event.accept()
             return True
@@ -4163,8 +4163,13 @@ class MainWindow(QMainWindow):
             return True
         return super().eventFilter(obj, event)
 
+    def _is_play_key(self, event):
+        """「再生・停止」に割り当てたキーか(初期設定は Space)。"""
+        from neotja import editor_keys
+        return editor_keys.code_of(event) in editor_keys.load(self.config_data)["play"]
+
     def _space_plays(self, obj, event):
-        """Space を再生/一時停止に回すか(利用者の指定 2026-12-04)。
+        """Space(再生・停止のキー)を再生/一時停止に回すか(利用者の指定 2026-12-04)。
 
         窓の中で、左の TJA 欄以外にフォーカスがあるときに再生する。ボタンに
         フォーカスがあると、今までは Space がそのボタンを押していた。
