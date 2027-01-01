@@ -5,11 +5,9 @@
 むずかしい/おに の4枚と、右に「プレイ」「録画」。上の隅に「戻る」「設定」。
 
 - 譜面に無いコースは暗く、レベルは「—」、選べない。
-- おに と 裏 は同じ1枚を分け合う。名前はどちらも「おに」で、マークの色
-  (表=桃・裏=紫)で見分ける。裏があるときだけ、カードの右上の角から
-  はみ出す丸い「⇔」で切り替える。切り替えるとマーク・★・プレイ/録画の
-  対象が一緒に変わる。マークの位置と大きさは動かさない。
-- 裏しか無い譜面は、最初から裏を選んでおく。
+- おに と 裏 の両方がある譜面は5枚並べる(利用者の指定 2027-01-01)。名前は
+  どちらも「おに」で、マークと線の色(表=桃・裏=紫)で見分ける。
+- 裏しか無い譜面は4枚のまま、おにの枠に裏を出して最初から選んでおく。
 - 設定は右から半透明で重ねる(後ろの並びは縮めない)。
 
 マークは System 素材(Select_Cards.png = TNDE の Difficulty_Bar)の絵の上側を
@@ -37,8 +35,8 @@ from neotja.player import song_lists
 from neotja.player.pad_nav import DECIDE, MOVE, PadNav, is_pad_key
 from neotja.theme import COLORS
 
-#: 4枚の並び。最後の1枚は おに と 裏 で分け合う。
-SLOTS = ("Easy", "Normal", "Hard", "Oni")
+#: 札の並び。Edit(裏)の枠は、おに と 裏 の両方があるときだけ出す。
+SLOTS = ("Easy", "Normal", "Hard", "Oni", "Edit")
 #: カードに出す名前(裏も「おに」)。
 SLOT_NAMES = {"Easy": "かんたん", "Normal": "ふつう", "Hard": "むずかしい",
               "Oni": "おに", "Edit": "おに"}
@@ -509,72 +507,6 @@ def _draw_gear(p, c, rad, s):
     path.closeSubpath()
     p.drawPath(path)
     p.drawEllipse(c, rad * 0.32, rad * 0.32)
-
-
-class GlassCircle(_GlassButton):
-    """丸いガラスのボタン。「⇔」(swap)と「×」(close)。記号は線で描く。"""
-
-    def __init__(self, icon, parent=None):
-        super().__init__(parent)
-        self.icon_kind = icon
-
-    def paintEvent(self, ev):
-        s = self.scale
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        ir = self.inner()
-        d = min(ir.width(), ir.height())
-        ir = QRectF(ir.center().x() - d / 2, ir.center().y() - d / 2, d, d)
-        r = paint_glass(p, ir, d / 2, s, lit=self.lit(), down=self.isDown(),
-                        focus=self.hasFocus(), base_alpha=225 if self.icon_kind == "swap" else 110,
-                        edge=QColor(255, 255, 255, 200) if self.icon_kind == "swap" else TOP_EDGE)
-        c = r.center()
-        pen = QPen(QColor(255, 255, 255), 2.3 * s, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-        p.setPen(pen)
-        if self.icon_kind == "close":
-            k = d * 0.17
-            p.drawLine(QPointF(c.x() - k, c.y() - k), QPointF(c.x() + k, c.y() + k))
-            p.drawLine(QPointF(c.x() - k, c.y() + k), QPointF(c.x() + k, c.y() - k))
-        else:
-            w = d * 0.28
-            h = d * 0.075
-            p.drawLine(QPointF(c.x() - w + h, c.y() - h), QPointF(c.x() + w - h, c.y() - h))
-            p.drawLine(QPointF(c.x() - w + h, c.y() + h), QPointF(c.x() + w - h, c.y() + h))
-            for sgn in (-1, 1):
-                tip = QPointF(c.x() + sgn * w, c.y())
-                p.drawLine(tip, QPointF(c.x() + sgn * (w - h * 2.6), c.y() - h * 2.6))
-                p.drawLine(tip, QPointF(c.x() + sgn * (w - h * 2.6), c.y() + h * 2.6))
-        p.end()
-
-
-class SwapButton(GlassCircle):
-    """おに/裏 を切り替える丸い「⇔」。"""
-
-    def __init__(self, parent=None):
-        super().__init__("swap", parent)
-        self.setToolTip("おに / 裏")
-        self.setFocusPolicy(Qt.NoFocus)
-
-    def paintEvent(self, ev):
-        from neotja.player import look
-        s, on = self.scale, self.hasFocus()
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        r = self.inner().adjusted(1, 1, -1, -1)
-        p.setPen(QPen(look.SELECT if not on else QColor(28, 28, 29), max(1.5, 3 * s)))
-        p.setBrush(look.SELECT if on else QColor(70, 70, 71) if self.lit() else QColor(36, 36, 37))
-        p.drawEllipse(r)
-        ink = look.TEXT_ON if on else QColor(240, 240, 241)
-        p.setPen(QPen(ink, max(2.0, 4 * s), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.setBrush(Qt.NoBrush)
-        c, u = r.center(), r.width() * .27
-        for d in (-1, 1):       # 上は左向き、下は右向きの矢印
-            y = c.y() + d * u * .48
-            p.drawLine(QPointF(c.x() - u, y), QPointF(c.x() + u, y))
-            p.drawPolyline(QPolygonF([QPointF(c.x() + d * u * .5, y - u * .42),
-                                      QPointF(c.x() + d * u, y),
-                                      QPointF(c.x() + d * u * .5, y + u * .42)]))
-        p.end()
 
 
 class ActionButton(_GlassButton):
@@ -1276,7 +1208,6 @@ class DifficultyPage(QWidget):
         self.subtitle = ""
         self.levels = {}           # コースキー -> レベル(None 可)
         self.selected = None       # SLOTS の名前
-        self.oni_side = "Oni"      # おにの枠でいま見せているもの(Oni / Edit)
         self._jacket = None
         self._bg = None
         self._video_bg = None
@@ -1297,9 +1228,6 @@ class DifficultyPage(QWidget):
             # 押せるのは譜面にあるコースだけ(無いカードは clicked を出さない)。
             c.clicked.connect(self._card_clicked)
             self.cards[slot] = c
-        self.btn_swap = SwapButton(self)
-        self.btn_swap.clicked.connect(lambda: self.sound_requested.emit("swap"))
-        self.btn_swap.clicked.connect(self.toggle_ura)
         self.btn_record = FlatButton("録画", parent=self)
         self.btn_record.clicked.connect(lambda: self.sound_requested.emit("don"))
         self.btn_record.clicked.connect(
@@ -1336,7 +1264,7 @@ class DifficultyPage(QWidget):
         self._move.setTimerType(Qt.PreciseTimer)
         self._move.setInterval(6)
         self._move.timeout.connect(self._tick)
-        for b in (self.btn_swap, self.btn_back, self.btn_settings, self.btn_record):
+        for b in (self.btn_back, self.btn_settings, self.btn_record):
             b.installEventFilter(self)
 
         self.setStyleSheet(self._qss(1.0))
@@ -1350,15 +1278,8 @@ class DifficultyPage(QWidget):
         """札の (伸び具合, 白さ) の行き先。"""
         if slot != self.selected:
             return 0.0, 0.0
-        off = any(b.hasFocus() for b in (self.btn_swap, self.btn_back, self.btn_settings, self.btn_record))
+        off = any(b.hasFocus() for b in (self.btn_back, self.btn_settings, self.btn_record))
         return 1.0, 0.25 if off else 1.0
-
-    def _place_swap(self):
-        """⇔ を、おにの札の右上の角へ(札の伸び縮みに付いて動く)。"""
-        c, k, d = self.cards["Oni"], self._k(), self.btn_swap.width()
-        r = c.geometry()
-        self.btn_swap.move(int(r.right() - d / 2 - 14 * k),
-                           int(r.top() + c.box().top() - d / 2 + 18 * k))
 
     def _start_move(self):
         if not self._move.isActive():
@@ -1385,7 +1306,6 @@ class DifficultyPage(QWidget):
             else:
                 busy = True
             c.update()
-        self._place_swap()
         if not busy:
             self._move.stop()
 
@@ -1401,14 +1321,9 @@ class DifficultyPage(QWidget):
         self.title = info.get("title", "")
         self.subtitle = info.get("subtitle", "")
         self.levels = dict(info.get("courses") or [])
-        has_oni, has_ura = "Oni" in self.levels, "Edit" in self.levels
-        self.oni_side = "Edit" if (has_ura and not has_oni) else "Oni"
         # 最初は おに(裏だけなら裏)。おにの枠が空なら、入っている中で難しいもの。
-        if has_oni or has_ura:
-            self.selected = "Oni"
-        else:
-            have = [s for s in SLOTS if s in self.levels]
-            self.selected = have[-1] if have else None
+        have = [s for s in SLOTS if self.slot_available(s)]
+        self.selected = "Oni" if "Oni" in have else (have[-1] if have else None)
         self._load_art()
         self.settings.set_values(self.cfg)
         self._sync()
@@ -1455,14 +1370,20 @@ class DifficultyPage(QWidget):
 
     # ------------------------------------------------------------------
     # コース
+    def has_both(self):
+        """おに と 裏 の両方があるか(あれば5枚並べる)。"""
+        return "Oni" in self.levels and "Edit" in self.levels
+
+    def slots(self):
+        """いま並べる枠。"""
+        return SLOTS if self.has_both() else SLOTS[:-1]
+
     def slot_key(self, slot):
-        return self.oni_side if slot == "Oni" else slot
+        """枠に出すコース。裏しか無い譜面は、おにの枠に裏を出す。"""
+        return "Edit" if slot == "Oni" and "Oni" not in self.levels else slot
 
     def slot_available(self, slot):
-        return self.slot_key(slot) in self.levels
-
-    def has_ura_toggle(self):
-        return "Oni" in self.levels and "Edit" in self.levels
+        return slot in self.slots() and self.slot_key(slot) in self.levels
 
     def current_course(self):
         if self.selected is None or not self.slot_available(self.selected):
@@ -1470,17 +1391,11 @@ class DifficultyPage(QWidget):
         return self.slot_key(self.selected)
 
     def select_slot(self, slot):
+        if slot == "Edit" and not self.has_both():
+            slot = "Oni"        # 裏だけの譜面
         if slot in SLOTS and self.slot_available(slot):
             self.selected = slot
             self._sync()
-
-    def toggle_ura(self):
-        """おに ⇔ 裏。対象もおにの枠へ移す。"""
-        if not self.has_ura_toggle():
-            return
-        self.oni_side = "Edit" if self.oni_side == "Oni" else "Oni"
-        self.selected = "Oni"
-        self._sync()
 
     def _card_clicked(self, slot):
         """選んでいないコースを押したら選ぶ、選んでいるコースなら始める。"""
@@ -1502,9 +1417,9 @@ class DifficultyPage(QWidget):
     def _sync(self):
         for slot, card in self.cards.items():
             key = self.slot_key(slot)
+            card.setVisible(slot in self.slots())
             card.set_state(key, key in self.levels, self.levels.get(key),
                            slot == self.selected)
-        self.btn_swap.setVisible(self.has_ura_toggle())
         ok = self.current_course() is not None
         self.btn_record.setEnabled(ok)
         self._start_move()
@@ -1535,10 +1450,10 @@ class DifficultyPage(QWidget):
                     self.select_slot(have[j])
             return
         if k in (Qt.Key_Up, Qt.Key_Down):
-            # ⇔ と同じ(表/裏の切り替え)。
-            if self.has_ura_toggle():
-                self.sound_requested.emit("swap")
-                self.toggle_ura()
+            # おに ⇔ 裏。
+            if self.has_both():
+                self.sound_requested.emit("ka")
+                self.select_slot("Edit" if self.selected == "Oni" else "Oni")
             return
         if k in (Qt.Key_Return, Qt.Key_Enter):
             if self.settings_open():
@@ -1554,9 +1469,9 @@ class DifficultyPage(QWidget):
 
     def _pad_items(self):
         """太鼓のキーでたどる順(見た目の左から、上の段・下の段)。
-        コース・表裏・戻る・設定・録画。端まで行ったら反対の端へ。"""
+        コース・戻る・設定・録画。端まで行ったら反対の端へ。"""
         return ([s for s in SLOTS if self.slot_available(s)]
-                + [b for b in (self.btn_swap, self.btn_back, self.btn_settings, self.btn_record)
+                + [b for b in (self.btn_back, self.btn_settings, self.btn_record)
                    if b.isVisible() and b.isEnabled()])
 
     def _pad_key(self, ev):
@@ -1693,18 +1608,13 @@ class DifficultyPage(QWidget):
         k, x = self._k(), self._left() + 110 * self._k()
         from neotja.player import look
         dy = look.BAND_H
-        for slot in SLOTS:
+        n = len(self.slots())
+        cw = (1700 - 20 * (n - 1)) / n
+        for slot in self.slots():
             c = self.cards[slot]
             c.scale = k
-            c.setGeometry(QRect(int(x), int((550 - dy) * k), int(410 * k), int(360 * k) + 1))
-            x += 430 * k
-        oni = self.cards["Oni"].geometry()
-        # ⇔ は伸びた札の右上の角に。押せる大きさは小さい窓でも 48px 以上。
-        d = max(48, int(64 * k)) + int(2 * GLOW * k)
-        self.btn_swap.scale = k
-        self.btn_swap.resize(d, d)
-        self._place_swap()
-        self.btn_swap.raise_()
+            c.setGeometry(QRect(int(x), int((550 - dy) * k), int(cw * k), int(360 * k) + 1))
+            x += (cw + 20) * k
         x, w3 = self._left() + 110 * k, (1700 - 40) / 3.0
         for b in (self.btn_back, self.btn_settings, self.btn_record):
             b.scale = k

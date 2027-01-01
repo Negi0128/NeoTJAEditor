@@ -80,7 +80,7 @@ class DifficultyPageTests(unittest.TestCase):
             self.assertEqual(page.cards['Oni'].level_text(), '★10')
             page.select_slot('Easy')                      # 選べない
             self.assertEqual(page.current_course(), 'Oni')
-            self.assertFalse(page.btn_swap.isVisibleTo(page))
+            self.assertFalse(page.cards['Edit'].isVisibleTo(page))
             got = []
             page.play_requested.connect(lambda p, c: got.append((p, c)))
             page.record_requested.connect(lambda p, c: got.append(('rec', c)))
@@ -90,30 +90,31 @@ class DifficultyPageTests(unittest.TestCase):
             page.deleteLater()
 
     @real_qt_test
-    def test_ura_toggle_switches_target_and_keeps_mark_slot(self):
+    def test_ura_makes_five_cards(self):
         with tempfile.TemporaryDirectory() as d:
             path = _chart(Path(d) / 'u.tja', [('Edit', 10), ('Oni', 9), ('Hard', 7)])
+            one = _chart(Path(d) / 'n.tja', [('Oni', 9)])
             page, _cfg, _ = self._page()
             page.set_song(path)
-            self.assertTrue(page.btn_swap.isVisibleTo(page))
             self.assertEqual(page.current_course(), 'Oni')          # 最初は おに
-            page.select_slot('Hard')
-            card = page.cards['Oni']
-            geo = card.geometry()
-            page.btn_swap.click()
-            self.assertEqual(page.current_course(), 'Edit')        # 対象も裏へ
-            self.assertEqual(card.key, 'Edit')
-            self.assertEqual(card.level_text(), '★10')
-            self.assertEqual(card.geometry(), geo)                 # 位置・大きさは同じ
-            self.assertTrue(card.selected)
-            # ⇔ はカードの右上の角からはみ出す(押す場所は 48px 以上)。
-            sw = page.btn_swap.geometry()
-            self.assertGreaterEqual(min(sw.width(), sw.height()), 48)
-            self.assertGreater(sw.right(), geo.right() - 8)
-            self.assertLess(sw.center().y(), geo.top() + 40)
-            page.btn_swap.click()
-            self.assertEqual(page.current_course(), 'Oni')
-            self.assertEqual(card.level_text(), '★9')
+            cards = [page.cards[s] for s in page.slots()]
+            self.assertEqual([c.key for c in cards], ['Easy', 'Normal', 'Hard', 'Oni', 'Edit'])
+            self.assertEqual([c.level_text() for c in cards[2:]], ['★7', '★9', '★10'])
+            self.assertTrue(all(c.isVisibleTo(page) for c in cards))
+            for a, b in zip(cards, cards[1:]):
+                self.assertLess(a.geometry().right(), b.geometry().left())
+            right = page.btn_record.geometry().right()
+            self.assertLess(abs(cards[-1].geometry().right() - right), 4)
+            got = []
+            page.play_requested.connect(lambda _p, c: got.append(c))
+            cards[4].click()                                        # 1回目は選ぶだけ
+            self.assertEqual((page.current_course(), got), ('Edit', []))
+            cards[4].click()
+            self.assertEqual(got, ['Edit'])
+            page.set_song(one)                                      # 裏が無ければ4枚に戻る
+            self.assertEqual(len(page.slots()), 4)
+            self.assertFalse(page.cards['Edit'].isVisibleTo(page))
+            self.assertLess(abs(page.cards['Oni'].geometry().right() - right), 4)
             page.deleteLater()
 
     @real_qt_test
@@ -123,7 +124,7 @@ class DifficultyPageTests(unittest.TestCase):
             page, _cfg, _ = self._page()
             page.set_song(path)
             self.assertEqual(page.current_course(), 'Edit')
-            self.assertFalse(page.btn_swap.isVisibleTo(page))
+            self.assertFalse(page.cards['Edit'].isVisibleTo(page))
             self.assertEqual(page.cards['Oni'].key, 'Edit')
             self.assertTrue(page.cards['Oni'].available)
             page.select_slot('Normal')
@@ -199,10 +200,11 @@ class DifficultyKeysTests(unittest.TestCase):
             path = _chart(Path(d) / 'u.tja', [('Edit', 10), ('Oni', 9), ('Hard', 7)])
             page, _cfg, _ = self._page()
             page.set_song(path)
+            page.activateWindow()               # フォーカスを見るので前へ
+            QTest.qWaitForWindowActive(page, 1000)
             page.setFocus()
             QTest.keyClick(page, Qt.Key_Down)
             self.assertEqual(page.current_course(), 'Edit')
-            self.assertEqual(page.cards['Oni'].level_text(), '★10')
             QTest.keyClick(page, Qt.Key_Up)
             self.assertEqual(page.current_course(), 'Oni')
             got = []

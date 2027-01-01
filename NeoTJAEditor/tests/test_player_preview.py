@@ -441,7 +441,6 @@ class UiSoundTests(unittest.TestCase):
                 from PySide6.QtTest import QTest
                 QTest.mouseClick(page.cards['Easy'], Qt.LeftButton, pos=QPoint(60, 60))
                 self.assertEqual(len(eng.core.posts), 1)         # 無いカードは鳴らない
-                page.btn_swap.click()                            # 裏が無いので押されない扱いでも可
                 page.btn_settings.click()
                 page.settings.switches['player_show_lyric'].click()
                 n = len([c for c in eng.core.posts if c[0] == 'ui_now'])

@@ -559,13 +559,9 @@ class PlayerHost(QWidget):
             after()
 
     def _select_course(self, course):
-        """難易度選択で course を選んだ状態にする(裏ならおにの枠を裏へ)。"""
+        """難易度選択で course を選んだ状態にする。"""
         d = self.difficulty
-        if course in ("Oni", "Edit") and d.has_ura_toggle():
-            d.oni_side = course
-            d.select_slot("Oni")
-        elif course != "Edit":
-            d.select_slot(course)
+        d.select_slot(course)
         d._sync()
         d.update()
 
