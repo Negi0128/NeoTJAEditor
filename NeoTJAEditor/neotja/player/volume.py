@@ -78,6 +78,12 @@ class VolumeSlider(QWidget):
         g = GLOW * self.scale
         return QRectF(self.rect()).adjusted(g, g, -g, -g)
 
+    #: 太鼓のキーで直しているあいだ(pad_nav)。
+    pad_editing = False
+
+    def pad_step(self, d):
+        self.setValue(self._value + 5 * d, emit=True)
+
     def _track(self):
         r = self.inner()
         s = self.scale
@@ -141,7 +147,9 @@ class VolumeSlider(QWidget):
         lit = self._hover or self.hasFocus() or self._drag
         p.setPen(QPen(QColor(SELECT_COLOR) if self.hasFocus()
                       else QColor(255, 255, 255, 90 if lit else 55), 1.0 * s))
-        p.setBrush(QColor(10, 20, 36, 150))
+        fill = QColor(SELECT_COLOR)
+        fill.setAlpha(80)
+        p.setBrush(fill if self.pad_editing else QColor(29, 29, 29, 150))
         p.drawRoundedRect(r, BTN_RADIUS * s, BTN_RADIUS * s)
         t = self._track()
         p.setPen(Qt.NoPen)

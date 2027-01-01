@@ -12,9 +12,15 @@
 あとで結果画面などの切り替えにもそのまま使う。
 """
 
+import shiboken6
 from PySide6.QtCore import QEasingCurve, QEvent, Qt, QVariantAnimation
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QApplication, QStackedWidget, QWidget
+
+
+#: 横へ滑らせる切り替えの動く幅(画面の幅に対して)と長さ(ms)。
+SLIDE_RATIO = 0.09
+SLIDE_MS = 150
 
 
 class _FadeOverlay(QWidget):
@@ -32,6 +38,8 @@ class _FadeOverlay(QWidget):
         #: under を撮る口(1回目に要ったときに呼ぶ)。
         self.under_fn = None
         self.opacity = 0.0
+        #: cross のとき新しい画面が入ってくる向き(+1 右から / -1 左から / 0 その場)。
+        self.step = 0
         self.hide()
 
     def set_opaque(self, on):
@@ -48,6 +56,15 @@ class _FadeOverlay(QWidget):
                 if self.under is None:
                     fn = self.under_fn
                     self.under = fn() if fn is not None else None
+                if self.under is not None and self.step:
+                    # 前の画面はその場に置いたまま、新しい画面を濃くしながら
+                    # 横から滑らせて定位置へ(端に隙間が出ない)。
+                    p.drawPixmap(self.rect(), self.pixmap)
+                    p.setOpacity(1.0 - op)
+                    dx = int(round(self.step * SLIDE_RATIO * self.width() * op * op))
+                    p.drawPixmap(self.rect().translated(dx, 0), self.under)
+                    p.end()
+                    return
                 if self.under is not None:
                     p.drawPixmap(self.rect(), self.under)
                 else:
@@ -68,6 +85,76 @@ class _FadeOverlay(QWidget):
         ev.accept()
 
 
+class _SlideOver(_FadeOverlay):
+    """1回きりの切り替え(slide_over)。終わったら自分で片付く。"""
+
+    def __init__(self, parent, old, new, step, ms):
+        super().__init__(parent)
+        self.setGeometry(parent.rect())
+        self.pixmap, self.under, self.step = old, new, step
+        self.under_fn = _no_grab         # under はもう撮ってある
+        self.opacity = 1.0
+        self.set_opaque(True)
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(ms)
+        self._anim.setStartValue(1.0)
+        self._anim.setEndValue(0.0)
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._anim.valueChanged.connect(self._tick)
+        self._anim.finished.connect(self._finish)
+        self.show()
+        self.raise_()
+        self._anim.start()
+
+    def _tick(self, v):
+        self.opacity = float(v)
+        self.update()
+
+    def _stop(self):
+        global _slide
+        self._anim.stop()
+        self.hide()
+        self.pixmap = self.under = self.under_fn = None
+        if _slide is self:
+            _slide = None
+
+    def _finish(self):
+        """動き終わった。アニメの合図の中なので、捨てるのは後で。"""
+        self._stop()
+        self.deleteLater()
+
+
+#: いま動いている slide_over。いつも1つだけ。
+_slide = None
+
+
+def _no_grab():
+    return None
+
+
+def cancel_slide():
+    """動いている slide_over を今すぐ片付ける。
+
+    後で捨てる(deleteLater)形だと、窓を閉じてそのまま終わるときに捨てる番が
+    回って来ず、終了の片付けの順で落ちることがあった。ここで消しきる。"""
+    ov = _slide
+    if ov is not None:
+        ov._stop()
+        if shiboken6.isValid(ov):
+            shiboken6.delete(ov)
+
+
+def slide_over(parent, old, step, ms=SLIDE_MS):
+    """parent の上で、前の絵 old から今の中身へ滑らせる(1回きり)。
+
+    ランチャー ⇔ Player のように、ふつうの QStackedWidget を替えたあとに使う。"""
+    global _slide
+    cancel_slide()
+    if old is None or old.isNull() or not parent.isVisible():
+        return
+    _slide = _SlideOver(parent, old, parent.grab(), step, ms)
+
+
 class FadeStack(QStackedWidget):
     """フェードで切り替えられる QStackedWidget。"""
 
@@ -83,13 +170,35 @@ class FadeStack(QStackedWidget):
         self._ms = 350
         #: 黒を自分で描いてもらっている画面(フェードの間だけ)。
         self._dim_widget = None
+        #: 絵を重ねる相手。上の帯も一緒に切り替えるなら、帯を含む親を渡す。
+        self._canvas = self
+        #: 画面を替える直前に1回だけ呼ぶもの(上の帯の出し入れ)。
+        self._switch_cb = None
+
+    def set_canvas(self, widget):
+        self._canvas = widget
+        self._overlay.setParent(widget)
+        self._overlay.hide()
+
+    def fit_canvas(self):
+        """重ねる相手の大きさが変わった(相手の resizeEvent から呼ぶ)。
+
+        イベントフィルタで見張らない — アプリを終えるときの片付けの最中にも
+        呼ばれて、落ちることがあった。"""
+        self._overlay.setGeometry(self._canvas.rect())
+
+    def _switch(self, widget):
+        cb, self._switch_cb = self._switch_cb, None
+        if cb is not None:
+            cb()
+        self.setCurrentWidget(widget)
 
     def is_fading(self):
         return self._phase is not None
 
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
-        self._overlay.setGeometry(self.rect())
+        self._overlay.setGeometry(self._canvas.rect())
 
     # ------------------------------------------------------------------
     # 出す前に大きさを決める。QStackedWidget は**いま出ている画面だけ**に
@@ -128,26 +237,37 @@ class FadeStack(QStackedWidget):
         self.presize(self.widget(index))
         super().setCurrentIndex(index)
 
-    def fade_to(self, widget, mode="cross", ms=350, done=None):
-        """widget へフェードで切り替える。done は終わったときに呼ぶ。"""
+    def fade_to(self, widget, mode="cross", ms=350, done=None, step=0,
+                on_switch=None):
+        """widget へフェードで切り替える。done は終わったときに呼ぶ。
+        step は cross のとき新しい画面が入ってくる向き(進む +1 / 戻る -1)。
+        on_switch は画面が替わる直前に呼ぶ。"""
         self._finish_now()
         self._target = widget
         self._done_cb = done
+        self._switch_cb = on_switch
         self._ms = max(1, int(ms))
         ov = self._overlay
-        ov.setGeometry(self.rect())
+        ov.setGeometry(self._canvas.rect())
+        ov.step = 0
         self.presize(widget)
         ov.under = None
         ov.under_fn = None
         ov.set_opaque(False)
         if mode == "cross":
             cur = self.currentWidget()
-            ov.pixmap = cur.grab() if cur is not None else None
-            self.setCurrentWidget(widget)
+            whole = self._canvas is not self
+            ov.pixmap = ((self._canvas if whole else cur).grab()
+                         if cur is not None else None)
+            self._switch(widget)
             if ov.pixmap is not None:
+                # 帯ごと撮るときは、重ねた絵が写らないように出す前に撮る。
+                ov.under = self._canvas.grab() if whole else None
                 ov.under_fn = widget.grab
+                ov.step = step
                 ov.set_opaque(True)
-            self._start("out", 1.0, 0.0, self._ms)
+            # 押したらすぐ動き出す(ゆっくり始めると遅れて感じる)。
+            self._start("out", 1.0, 0.0, self._ms, QEasingCurve.OutCubic)
         else:
             ov.pixmap = None
             cur = self.currentWidget()
@@ -162,7 +282,7 @@ class FadeStack(QStackedWidget):
         ov.show()
         ov.raise_()
 
-    def _start(self, phase, a, b, ms):
+    def _start(self, phase, a, b, ms, curve=QEasingCurve.InOutQuad):
         self._phase = phase
         self._anim.stop()
         # 値を入れ替えるだけで前の位置の値が流れてくる(終わった位置で
@@ -171,7 +291,7 @@ class FadeStack(QStackedWidget):
         self._anim.setDuration(max(1, ms))
         self._anim.setStartValue(float(a))
         self._anim.setEndValue(float(b))
-        self._anim.setEasingCurve(QEasingCurve.InOutQuad)
+        self._anim.setEasingCurve(curve)
         self._anim.blockSignals(False)
         self._anim.start()
 
@@ -192,14 +312,14 @@ class FadeStack(QStackedWidget):
             if _dim_capable(target):
                 # 先に真っ黒にしてから出す(1コマも素の絵を見せない)。
                 _set_dim(target, 1.0)
-                self.setCurrentWidget(target)
+                self._switch(target)
                 self._overlay.hide()
                 if prev is not None and prev is not target:
                     _set_dim(prev, 0.0)
                 self._dim_widget = target
                 self._start("out", 1.0, 0.0, ms)
                 return
-            self.setCurrentWidget(target)
+            self._switch(target)
             if prev is not None:
                 _set_dim(prev, 0.0)
             if getattr(target, "native_gl", False):
@@ -243,7 +363,7 @@ class FadeStack(QStackedWidget):
             return
         self._anim.stop()
         if self._target is not None:
-            self.setCurrentWidget(self._target)
+            self._switch(self._target)
         self._phase = None
         self._clear_dim()
         self._release_overlay()

@@ -64,7 +64,7 @@ def _host():
     host = PlayerHost(cfg, lambda: None)
     host.resize(1600, 900)
     host.show()
-    host.on_shown()
+    host.on_shown(); host.enter_section()
     return host
 
 

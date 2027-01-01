@@ -2477,12 +2477,18 @@ class PreviewDock(QDockWidget):
             return w
         return None
 
+    #: クリアボイスの ON/OFF を見る設定。Player は自分の設定を見る。
+    clear_voice_key = "clear_voice_enabled"
+    #: 曲の終わりの演出に要る長さ(秒)。Player だけ、譜面の終わりからこれだけは
+    #: 流してから終わる(声が途中で切れないように)。
+    end_effect_room = 0.0
+
     def _play_end_sound(self, kind):
         """曲の終わりの演出の声(TNDE の Sounds をデコードした wav)を1回鳴らす。
 
         ミキサーのときだけ。初回に読んで "end_<種類>" に積み、以降は鳴らすだけ。
         打音の ON/OFF(F1)は見ない — 譜面の打音ではないため。"""
-        if not self.config_data.get("clear_voice_enabled", True):
+        if not self.config_data.get(self.clear_voice_key, True):
             return
         audio = getattr(self, "audio", None)
         core = getattr(audio, "core", None)
@@ -2501,20 +2507,21 @@ class PreviewDock(QDockWidget):
         from neotja.mixer_engine import _load_sfx_or_none
         loaded = self.__dict__.setdefault("_end_sound_loaded", {})
         slot = "end_" + kind
-        if slot not in loaded:
+        sr = audio.device_sr
+        if loaded.get(slot, (None,))[0] != sr:       # 機器を替えたら積み直す
             path = os.path.join(str(_settings.skin_dir()), end_effect.SOUND[kind])
-            pcm = _load_sfx_or_none(path, audio.device_sr) if os.path.exists(path) else None
+            pcm = _load_sfx_or_none(path, sr) if os.path.exists(path) else None
             if pcm is not None:
                 audio.core.post(("sfx", slot, pcm))
-            loaded[slot] = pcm is not None      # 積んでから印を付ける
-        return loaded[slot]
+            loaded[slot] = (sr, pcm is not None)      # 積んでから印を付ける
+        return loaded[slot][1]
 
     def _preload_end_sounds(self):
         """声を裏で先に読む(演出の頭で読むと 50ms ほど止まる)。1回だけ。"""
         audio = getattr(self, "audio", None)
-        if (getattr(self, "_end_sound_preloaded", False)
-                or getattr(audio, "core", None) is None
-                or not self.config_data.get("clear_voice_enabled", True)):
+        if (getattr(audio, "core", None) is None
+                or getattr(self, "_end_sound_preloaded", None) == audio.device_sr
+                or not self.config_data.get(self.clear_voice_key, True)):
             return
         from neotja import end_effect
         from neotja import settings as _settings
@@ -2523,7 +2530,7 @@ class PreviewDock(QDockWidget):
                  if os.path.exists(os.path.join(base, rel))]
         if not kinds:
             return          # 素材がまだ無い。次に譜面を開いたときにまた見る
-        self._end_sound_preloaded = True
+        self._end_sound_preloaded = audio.device_sr
 
         def work():
             for kind in kinds:
@@ -5255,8 +5262,8 @@ class PreviewDock(QDockWidget):
         譜面(無音 WAV に後ろの余白を焼いてある)には足さない。"""
         if not self._mixer_active or self._silent_note:
             return 0.0
-        over = max(0.0, float(self._chart_end_audio or 0.0) - float(song_sec))
-        return self._postroll_sec + over
+        end = float(self._chart_end_audio or 0.0) - float(song_sec)
+        return max(self._postroll_sec + max(0.0, end), end + self.end_effect_room)
 
     # ------------------------------------------------------------------
     # 先読み(NeoTJAPlayer の曲名表示のあいだに本編の音源を読んでおく)

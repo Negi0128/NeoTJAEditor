@@ -110,7 +110,7 @@ class TableTests(unittest.TestCase):
                         r.info.get('courses') for r in lib.folder_list.rows()):
                     break
                 _wait(10)
-            _wait(100)
+            _wait(350)             # 一覧が横から入ってくる動きが終わるまで
             titles = lambda: [r.info['title'] for r in lib.folder_list.rows()
                               if isinstance(r, SongRow)]
             head = lib.page_folder.sort

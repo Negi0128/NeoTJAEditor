@@ -354,7 +354,7 @@ class HostDetailTests(unittest.TestCase):
         host = PlayerHost({'master_volume': 0.0, 'preview_volume': 0.5}, lambda: None)
         host.resize(1600, 900)
         host.show()
-        host.on_shown()
+        host.on_shown(); host.enter_section()
         host.library.choose(a)
         host.sounds.play = lambda kind: None
         host.sounds.pi = lambda: None

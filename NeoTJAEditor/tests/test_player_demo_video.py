@@ -70,7 +70,7 @@ class VideoSyncTests(unittest.TestCase):
             cfg={'master_volume':0.0}
             song_lists.set_chart_art(cfg,path,background=str(movie))
             with patch.object(PlayerHost,'core_factory',FakeCore), patch.object(demo_video,'DemoVideo',Video):
-                host=PlayerHost(cfg,lambda:None);host.show();host.on_shown()
+                host=PlayerHost(cfg,lambda:None);host.show();host.on_shown(); host.enter_section()
                 try:
                     host.show_difficulty(path)
                     video=host._demo_video;self.assertIsNotNone(video)

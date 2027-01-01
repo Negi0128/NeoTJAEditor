@@ -15,6 +15,7 @@ from neotja.main_window import MainWindow
 class Window(QMainWindow):
     _toggle_player_fullscreen=MainWindow._toggle_player_fullscreen
     _restore_player_fullscreen=MainWindow._restore_player_fullscreen
+    _enter_player_fullscreen=MainWindow._enter_player_fullscreen
     player=True
     def is_player_visible(self):return self.player
 

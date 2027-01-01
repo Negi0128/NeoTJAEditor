@@ -8,14 +8,15 @@
 薄シアンの縁、ほぼ四角の角、太めの UI 書体、選んでいる項目はシアンの縁。
 
 操作: ↑↓ で選んで Enter、数字 1〜4 で直接、Esc は「続ける」。マウスで押しても
-よい。動かしたとき・決めたときに「ピ」(sound_requested)。
+よい。動かすと「カッ」、決めると "menu" の音(sound_requested)。
+太鼓のキーでも同じ: D 前へ / K 次へ / F・J 決定。
 
 止める・流す・画面を替えるのはここではしない。決まった項目を chosen で
 知らせるだけ(PlayerHost がやる)。
 """
 
-from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtCore import QEasingCurve, QRectF, Qt, QVariantAnimation, Signal
+from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
 from neotja.player.difficulty import (BASE_H, BASE_W, BTN_RADIUS, SELECT_COLOR,
@@ -60,10 +61,20 @@ class _MenuItem(QAbstractButton):
         self.setFocusPolicy(Qt.NoFocus)
         self.setMouseTracking(True)
 
-    def enterEvent(self, ev):
-        if self.isEnabled():
+    def _hover(self):
+        # 開いた所に止まっていただけのマウスでは選ばない(太鼓で叩くと、
+        # 触っていないのに違う項目が決まってしまう)。
+        if self.isEnabled() and QCursor.pos() != self.menu.mouse_at_open:
+            self.menu.mouse_at_open = None
             self.menu.set_current(self.number - 1, sound=False)
+
+    def enterEvent(self, ev):
+        self._hover()
         super().enterEvent(ev)
+
+    def mouseMoveEvent(self, ev):
+        self._hover()
+        super().mouseMoveEvent(ev)
 
     def paintEvent(self, ev):
         s = self.scale
@@ -74,7 +85,7 @@ class _MenuItem(QAbstractButton):
         cur = self.isEnabled() and self.menu.current == self.number - 1
         r = paint_glass(p, QRectF(self.rect()).adjusted(1, 1, -1, -1), BTN_RADIUS * s, s,
                         lit=cur, down=self.isDown(), focus=cur, base_alpha=175,
-                        edge=QColor(220, 228, 238, 150))
+                        edge=QColor(227, 227, 227, 150))
         # 数字の箱(左)。
         box = 40 * s
         bx = r.left() + 22 * s
@@ -99,7 +110,7 @@ class PauseMenu(QWidget):
 
     #: 決まった項目の合図(ITEMS の1つ目)。
     chosen = Signal(str)
-    #: 操作音("pi")。
+    #: 操作音("don" 決定 / "ka" 選ぶ)。
     sound_requested = Signal(str)
 
     def __init__(self, parent=None):
@@ -128,6 +139,14 @@ class PauseMenu(QWidget):
         #: 動かしても止めたまま(続けるのは「演奏を続ける」だけ)。
         self.volume = VolumeRows(self, focusable=False, label_px=22)
         self._panel = QRectF()
+        #: 出てくる途中の度合い(0→1)。暗さと、板が下から上がる分に使う。
+        self._shown = 1.0
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(self.OPEN_MS)
+        self._anim.setStartValue(0.0)
+        self._anim.setEndValue(1.0)
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._anim.valueChanged.connect(self._on_open_value)
         self.hide()
 
     # ------------------------------------------------------------------
@@ -167,19 +186,36 @@ class PauseMenu(QWidget):
 
     def open(self, backdrop=None, backdrop_rect=None):
         """出す。いつも「演奏を続ける」から。"""
+        self.mouse_at_open = QCursor.pos()
         self.backdrop = backdrop
         self.backdrop_rect = backdrop_rect
         self.current = 0
         p = self.parentWidget()
         if p is not None:
             self.setGeometry(p.rect())
+        self._anim.stop()
+        self._shown = 0.0
         self._layout()
         self.show()
+        self._anim.start()
         self.raise_()
         self.setFocus(Qt.OtherFocusReason)
         self.update()
 
+    #: 出てくる長さ(ms)と、板が上がってくる高さ(倍率 1 の px)。
+    OPEN_MS = 90
+    #: 開いたときのマウスの位置。動かしたら None。
+    mouse_at_open = None
+    RISE = 46
+
+    def _on_open_value(self, v):
+        self._shown = float(v)
+        self._layout()
+        self.update()
+
     def close_menu(self):
+        self._anim.stop()
+        self._shown = 1.0
         self.hide()
         self.backdrop = None
         self.backdrop_rect = None
@@ -194,7 +230,7 @@ class PauseMenu(QWidget):
         if index != self.current:
             self.current = index
             if sound:
-                self.sound_requested.emit("pi")
+                self.sound_requested.emit("ka")
             for it in self.items:
                 it.update()
 
@@ -211,7 +247,7 @@ class PauseMenu(QWidget):
         it = self.item(key)
         if it is None or not it.isEnabled():
             return
-        self.sound_requested.emit("pi")
+        self.sound_requested.emit("menu")
         self.chosen.emit(key)
 
     def _click(self, key):
@@ -221,11 +257,14 @@ class PauseMenu(QWidget):
         k = ev.key()
         if k == Qt.Key_Escape:
             self.choose("resume")
-        elif k == Qt.Key_Up:
+        elif k in (Qt.Key_Up, Qt.Key_D):
             self._step(-1)
-        elif k == Qt.Key_Down:
+        elif k in (Qt.Key_Down, Qt.Key_K):
             self._step(1)
-        elif k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+        elif k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space, Qt.Key_F, Qt.Key_J):
+            if ev.isAutoRepeat():
+                ev.accept()
+                return
             self.choose(self.items[self.current].key)
         elif Qt.Key_1 <= k <= Qt.Key_9:
             i = k - Qt.Key_1
@@ -257,7 +296,7 @@ class PauseMenu(QWidget):
         ph = (PAD * s * 2 + HEAD_H * s + ITEM_GAP * s + n * ITEM_H * s + (n - 1) * ITEM_GAP * s
               + VOL_GAP * s + vol_h)
         x = (self.width() - pw) / 2.0
-        y = (self.height() - ph) / 2.0
+        y = (self.height() - ph) / 2.0 + (1.0 - self._shown) * self.RISE * s
         self._panel = QRectF(x, y, pw, ph)
         iy = y + PAD * s + HEAD_H * s + ITEM_GAP * s
         for it in self.items:
@@ -278,7 +317,7 @@ class PauseMenu(QWidget):
             r = self.backdrop_rect or QRectF(self.rect())
             p.drawImage(QRectF(r), self.backdrop)
         # 後ろ(止まった再生画面)を暗く沈める。
-        p.fillRect(self.rect(), QColor(0, 0, 0, 175))
+        p.fillRect(self.rect(), QColor(0, 0, 0, int(175 * self._shown)))
         # 板は不透明な紺(後ろの絵が透けて輪郭が溶けないように)。
         paint_glass(p, self._panel, BTN_RADIUS * s, s, base_alpha=250, edge=TOP_EDGE)
         f = thin_font(30 * s, QFont.Bold)
@@ -290,11 +329,11 @@ class PauseMenu(QWidget):
         p.drawText(head, Qt.AlignLeft | Qt.AlignVCenter, "一時停止")
         # 見出しの下の細い線。
         ly = head.bottom() + ITEM_GAP * s / 2
-        p.setPen(QPen(QColor(150, 215, 235, 90), 1.0 * max(1.0, s)))
+        p.setPen(QPen(QColor(255, 255, 255, 40), 1.0 * max(1.0, s)))
         p.drawLine(int(head.left()), int(ly), int(head.right()), int(ly))
         # 項目と音量のあいだの線。
         vy = getattr(self, "_vol_line", None)
         if vy is not None:
-            p.setPen(QPen(QColor(147, 163, 191, 115), 1.0 * max(1.0, s)))
+            p.setPen(QPen(QColor(161, 161, 161, 115), 1.0 * max(1.0, s)))
             p.drawLine(int(head.left()), int(vy), int(head.right()), int(vy))
         p.end()

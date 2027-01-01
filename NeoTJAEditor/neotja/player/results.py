@@ -16,7 +16,7 @@ TNDE の 6_Result/Crown.png(skin キャッシュの Result_Crown.png)の一番�
 import os
 from types import SimpleNamespace
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QFont, QFontMetricsF,
                            QLinearGradient, QPainter, QPainterPath, QPen, QPixmap)
 from PySide6.QtWidgets import QWidget
@@ -24,7 +24,7 @@ from PySide6.QtWidgets import QWidget
 from neotja import settings as settings_mod
 from neotja.player import song_lists
 from neotja.player.difficulty import (BASE_H, BASE_W, BTN_RADIUS, FALLBACK_MARK, GLOW,
-                                      NAVY, SLOT_NAMES, TOP_EDGE, _GlassButton,
+                                      NAVY, SLOT_NAMES, _GlassButton,
                                       course_mark, draw_outlined, paint_glass,
                                       thin_font, title_font)
 
@@ -36,7 +36,10 @@ CROWN_LABELS = {"silver": "クリア", "gold": "フルコンボ", "rainbow": "�
 #: クリアできなかったときの札(王冠の場所に灰色の枠と一緒に)。
 FAILED_LABEL = "失敗"
 #: 小さな字の色・細い区切り線(選曲の表と同じ)。
-SMALL_TEXT = QColor("#93a3bf")
+SMALL_TEXT = QColor("#c4c4c4")
+#: 成績パネルの地(上の帯・まん中・下の表)と縁。利用者の選択(C案) 2027-01-01。
+PANEL_TOP, PANEL_MID, PANEL_LOW = QColor(82, 82, 83), QColor(44, 44, 45), QColor(32, 32, 33)
+PANEL_EDGE = QColor(120, 120, 121)
 HAIRLINE = QColor(255, 255, 255, 26)
 
 _crown_cache = {}
@@ -160,7 +163,7 @@ def draw_crown_fallback(p, rect, kind):
             g.setColorAt(i / 7.0, QColor(col))
         brush = QBrush(g)
     else:
-        top, bot = (("#f7f9fc", "#9aa4b2") if kind == "silver" else ("#ffe58a", "#c98a12"))
+        top, bot = (("#f9f9f9", "#a3a3a3") if kind == "silver" else ("#ffe58a", "#c98a12"))
         g = QLinearGradient(c.topLeft(), c.bottomLeft())
         g.setColorAt(0, QColor(top))
         g.setColorAt(1, QColor(bot))
@@ -210,7 +213,7 @@ class ResultButton(_GlassButton):
         r = paint_glass(p, self.inner(), BTN_RADIUS * s, s, lit=self._hover or self.hasFocus(),
                         down=self.isDown(), focus=self.hasFocus(),
                         primary=self.primary, base_alpha=235,
-                        edge=QColor(220, 228, 238, 150))
+                        edge=QColor(227, 227, 227, 150))
         f = thin_font(27 * s, QFont.Bold if self.primary else QFont.DemiBold)
         f.setLetterSpacing(QFont.AbsoluteSpacing, 4 * s)
         p.setFont(f)
@@ -222,7 +225,7 @@ class ResultButton(_GlassButton):
 class ResultsPage(QWidget):
     retry_requested = Signal()
     library_requested = Signal()
-    #: 操作音("pi" / "don")。
+    #: 操作音("don" 決定 / "ka" 選ぶ)。
     sound_requested = Signal(str)
 
     def __init__(self, config_data, parent=None):
@@ -244,12 +247,14 @@ class ResultsPage(QWidget):
         self._bg_scaled = None
         #: 王冠の素材の場所(試験で差し替える)。None なら skin キャッシュ。
         self.crown_sheet = None
+        self._reveal_timer = QTimer(self)
+        self._reveal_timer.timeout.connect(self._reveal_next)
         self.setFocusPolicy(Qt.StrongFocus)
         self.btn_retry = ResultButton("もう一度プレイする", primary=True, parent=self)
         self.btn_back = ResultButton("選曲画面に戻る", parent=self)
         self.btn_retry.clicked.connect(lambda: self.sound_requested.emit("don"))
         self.btn_retry.clicked.connect(self.retry_requested)
-        self.btn_back.clicked.connect(lambda: self.sound_requested.emit("pi"))
+        self.btn_back.clicked.connect(lambda: self.sound_requested.emit("back"))
         self.btn_back.clicked.connect(self.library_requested)
         for b in (self.btn_retry, self.btn_back):
             b.installEventFilter(self)
@@ -270,6 +275,8 @@ class ResultsPage(QWidget):
         self.level = level
         self.values = dict(values or {})
         self.crown = crown_kind(self.values)
+        self._reveal_timer.stop()
+        self._step = len(self.REVEAL) + 1
         if gauge is None or gauge.isNull():
             # 再生画面から絵が来なかった: 同じ素材・同じ描き方で作る。
             gauge = skin_gauge_strip(self.values.get("gauge_ratio"))
@@ -290,6 +297,55 @@ class ResultsPage(QWidget):
         self._bg_scaled = None
         self.btn_retry.setFocus(Qt.OtherFocusReason)
         self.update()
+
+    # ------------------------------------------------------------------
+    # 数字を1つずつ出す(出るたびに "pom"、最後に王冠と、その王冠の音)
+    REVEAL = ("good", "ok", "bad", "rolls", "max_combo", "score")
+    REVEAL_MS = 150
+    CROWN_WAIT_MS = 350
+    #: いくつ出したか。REVEAL の数に、王冠で1つ足したら全部。ふだんは全部。
+    _step = len(REVEAL) + 1
+
+    def _num(self, key):
+        if self.REVEAL.index(key) >= self._step:
+            return ""
+        return _fmt(self.values.get(key))
+
+    def revealing(self):
+        return self._step < len(self.REVEAL) + 1
+
+    def hide_values(self):
+        """数字と王冠をまだ出さない(画面が開くまで)。"""
+        self._step = 0
+        self.update()
+
+    def start_reveal(self):
+        self._reveal_timer.start(self.REVEAL_MS)
+
+    def _reveal_next(self):
+        if not self.isVisible() or not self.revealing():
+            self._reveal_timer.stop()
+            self._step = len(self.REVEAL) + 1
+            return
+        self._step += 1
+        if self._step == len(self.REVEAL):
+            self._reveal_timer.start(self.CROWN_WAIT_MS)
+        if self.revealing():
+            self.sound_requested.emit("pom")
+        else:
+            self._crown_in()
+        self.update()
+
+    def finish_reveal(self):
+        """残りをいっぺんに出す。"""
+        self._step = len(self.REVEAL) + 1
+        self._crown_in()
+        self.update()
+
+    def _crown_in(self):
+        self._reveal_timer.stop()
+        if self.crown:
+            self.sound_requested.emit("crown_" + self.crown)
 
     def crown_pixmap(self):
         return crown_pixmap(self.crown, self.crown_sheet)
@@ -323,18 +379,23 @@ class ResultsPage(QWidget):
     def _key(self, ev):
         k = ev.key()
         if k == Qt.Key_Escape:
-            self.sound_requested.emit("pi")
+            self.sound_requested.emit("back")
             self.library_requested.emit()
             return True
         if k in (Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right, Qt.Key_Tab,
-                 Qt.Key_Backtab):
+                 Qt.Key_Backtab, Qt.Key_D, Qt.Key_K):
             nxt = self.btn_back if self.btn_retry.hasFocus() else self.btn_retry
             nxt.setFocus(Qt.TabFocusReason)
-            self.sound_requested.emit("pi")
+            self.sound_requested.emit("ka")
             self.btn_retry.update()
             self.btn_back.update()
             return True
-        if k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+        if k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space, Qt.Key_F, Qt.Key_J):
+            if ev.isAutoRepeat():
+                return True
+            if self.revealing():        # 出し切る前の1打は、残りを出すだけ
+                self.finish_reveal()
+                return True
             (self.btn_back if self.btn_back.hasFocus() else self.btn_retry).click()
             return True
         return False
@@ -393,15 +454,13 @@ class ResultsPage(QWidget):
         if bg is not None:
             p.drawPixmap(0, 0, bg)
         else:
-            grad = QLinearGradient(0, 0, 0, h)
-            grad.setColorAt(0, NAVY.lighter(108))
-            grad.setColorAt(1, NAVY.darker(115))
-            p.fillRect(self.rect(), QBrush(grad))
+            p.fillRect(self.rect(), NAVY)       # 選曲と同じ黒
         # 左側は文字が読めるよう少し暗く(難易度選択の上の暗がりと同じ考え方)。
-        side = QLinearGradient(0, 0, w * 0.6, 0)
-        side.setColorAt(0, QColor(0, 0, 0, 120 if bg is not None else 40))
-        side.setColorAt(1, QColor(0, 0, 0, 0))
-        p.fillRect(QRectF(0, 0, w * 0.6, h), QBrush(side))
+        if bg is not None:
+            side = QLinearGradient(0, 0, w * 0.6, 0)
+            side.setColorAt(0, QColor(0, 0, 0, 120))
+            side.setColorAt(1, QColor(0, 0, 0, 0))
+            p.fillRect(QRectF(0, 0, w * 0.6, h), QBrush(side))
         self._paint_header(p, s)
         self._paint_panel(p, s)
         p.end()
@@ -416,10 +475,10 @@ class ResultsPage(QWidget):
             p.drawPixmap(jr, self._jacket, QRectF(self._jacket.rect()))
         else:
             p.setPen(QPen(QColor(255, 255, 255, 150), 1.6 * s))
-            p.setBrush(QColor(10, 18, 32, 150))
+            p.setBrush(QColor(28, 28, 28, 150))
             p.drawRect(jr)
             p.setFont(thin_font(30 * s, QFont.DemiBold))
-            p.setPen(QColor(235, 240, 248))
+            p.setPen(QColor(239, 239, 239))
             p.drawText(jr, Qt.AlignCenter, "No\nImage")
         x = jr.right() + 36 * s
         avail = self.width() - x - 60 * s
@@ -438,7 +497,18 @@ class ResultsPage(QWidget):
 
     def _paint_panel(self, p, s):
         r = self.panel_rect()
-        paint_glass(p, r, BTN_RADIUS * s, s, base_alpha=255, edge=TOP_EDGE)
+        rad = BTN_RADIUS * s
+        shape = QPainterPath()
+        shape.addRoundedRect(r, rad, rad)
+        p.save()
+        p.setClipPath(shape)
+        p.fillRect(r, PANEL_MID)
+        p.fillRect(QRectF(r.left(), r.top(), r.width(), 118 * s), PANEL_TOP)
+        p.fillRect(QRectF(r.left(), r.top() + 330 * s, r.width(), r.height()), PANEL_LOW)
+        p.restore()
+        p.setPen(QPen(PANEL_EDGE, 1.2 * s))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(r, rad, rad)
         pad = 40 * s
         x0, x1 = r.left() + pad, r.right() - pad
         v = self.values
@@ -481,7 +551,7 @@ class ResultsPage(QWidget):
             edge = QColor(SMALL_TEXT)
             edge.setAlpha(130)
             p.setPen(QPen(edge, 1.0))
-            p.setBrush(QColor(12, 24, 44, 200))
+            p.setBrush(QColor(31, 31, 31, 200))
             p.drawRoundedRect(br, 3 * s, 3 * s)
             p.setFont(bfnt)
             p.setPen(SMALL_TEXT)
@@ -496,27 +566,30 @@ class ResultsPage(QWidget):
         p.setFont(thin_font(20 * s, QFont.Bold))
         p.setPen(SMALL_TEXT)
         p.drawText(QRectF(x0, sy, 200 * s, 26 * s), Qt.AlignLeft | Qt.AlignVCenter, "スコア")
-        score_txt = _fmt(v.get("score"))
-        score_w = draw_kantei(p, score_txt, 64 * s, QRectF(x0, sy + 22 * s, 400 * s, 84 * s),
+        score_txt = self._num("score")
+        # 区切り線の位置は、出す前から出したあとの幅で決めておく。
+        score_w = QFontMetricsF(title_font(64 * s)).horizontalAdvance(_fmt(v.get("score")))
+        draw_kantei(p, score_txt, 64 * s, QRectF(x0, sy + 22 * s, 400 * s, 84 * s),
                               Qt.AlignLeft, s)
         div_x = max(x0 + 360 * s, x0 + score_w + 34 * s)
         p.setPen(QPen(HAIRLINE, 1.0))
         p.drawLine(QPointF(div_x, sy + 26 * s), QPointF(div_x, sy + 100 * s))
-        if not self.crown and self.values and not self.values.get("cleared"):
+        crown_shown = not self.revealing()
+        if crown_shown and not self.crown and self.values and not self.values.get("cleared"):
             # クリアできなかった: 王冠の場所に灰色の枠と「失敗」(クリアの札と同じ書き方)。
             cr = QRectF(div_x + 26 * s, sy + 18 * s, 101 * s * 0.9, 92 * s * 0.9)
             draw_crown_outline(p, cr, s)
             draw_kantei(p, FAILED_LABEL, 30 * s,
                         QRectF(cr.right() + 14 * s, cr.top(), x1 - cr.right(), cr.height()),
                         Qt.AlignLeft, s, fill=SMALL_TEXT.name())
-        if self.crown:
+        if crown_shown and self.crown:
             cr = QRectF(div_x + 26 * s, sy + 18 * s, 101 * s * 0.9, 92 * s * 0.9)
             cpm = self.crown_pixmap()
             if cpm is not None:
                 p.drawPixmap(cr, cpm, QRectF(cpm.rect()))
             else:
                 draw_crown_fallback(p, cr, self.crown)
-            col = "#ffe28c" if self.crown != "silver" else "#e1e8f0"
+            col = "#ffe28c" if self.crown != "silver" else "#e7e7e7"
             draw_kantei(p, CROWN_LABELS[self.crown], 30 * s,
                         QRectF(cr.right() + 14 * s, cr.top(), x1 - cr.right(), cr.height()),
                         Qt.AlignLeft, s, fill=col)
@@ -529,27 +602,26 @@ class ResultsPage(QWidget):
             p.setPen(line)
             p.drawLine(QPointF(x0, ry + i * row_h), QPointF(x1, ry + i * row_h))
         third = (x1 - x0) / 3.0
-        cells = (("good", "良", v.get("good")), ("ok", "可", v.get("ok")),
-                 ("bad", "不可", v.get("bad")))
-        for i, (key, text, num) in enumerate(cells):
+        cells = (("good", "良"), ("ok", "可"), ("bad", "不可"))
+        for i, (key, text) in enumerate(cells):
             cx = x0 + i * third
             cell = QRectF(cx + 16 * s, ry, third - 32 * s, row_h)
             self._paint_judge_label(p, key, text, QRectF(cell.left(), ry, 80 * s, row_h), s)
-            draw_kantei(p, _fmt(num), 36 * s, cell, Qt.AlignRight, s)
+            draw_kantei(p, self._num(key), 36 * s, cell, Qt.AlignRight, s)
             if i:
                 p.setPen(line)
                 p.drawLine(QPointF(cx, ry + 14 * s), QPointF(cx, ry + row_h - 14 * s))
         ry2 = ry + row_h
         half = (x1 - x0) / 2.0
         lf2 = thin_font(24 * s, QFont.DemiBold)
-        for i, (text, num) in enumerate((("連打数", v.get("rolls")),
-                                         ("最大コンボ数", v.get("max_combo")))):
+        for i, (text, key) in enumerate((("連打数", "rolls"),
+                                         ("最大コンボ数", "max_combo"))):
             cx = x0 + i * half
             cell = QRectF(cx + 16 * s, ry2, half - 32 * s, row_h)
             p.setFont(lf2)
             p.setPen(SMALL_TEXT)
             p.drawText(cell, Qt.AlignLeft | Qt.AlignVCenter, text)
-            draw_kantei(p, _fmt(num), 36 * s, cell, Qt.AlignRight, s)
+            draw_kantei(p, self._num(key), 36 * s, cell, Qt.AlignRight, s)
             if i:
                 p.setPen(line)
                 p.drawLine(QPointF(cx, ry2 + 14 * s), QPointF(cx, ry2 + row_h - 14 * s))
@@ -588,7 +660,7 @@ class ResultsPage(QWidget):
         path.addRoundedRect(bar, 13 * s, 13 * s)
         p.save()
         p.setClipPath(path)
-        p.fillRect(bar, QColor(30, 40, 58, 230))
+        p.fillRect(bar, QColor(41, 41, 41, 230))
         fill = QRectF(bar.left(), bar.top(), bar.width() * ratio, bar.height())
         g = QLinearGradient(bar.topLeft(), bar.topRight())
         g.setColorAt(0, QColor("#ff6a5a"))

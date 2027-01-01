@@ -15,6 +15,9 @@ class CalibrationResultDialog(_GlassDialog):
     value が None(打数が足りない・ばらつきが大きい)なら値は出さず、
     閉じるだけ。accept() = 反映する。"""
 
+    #: 調整の最後の1打で「反映」が決まらないように、少し待つ。
+    PAD_HOLD_MS = 900
+
     def __init__(self, current, value, mean, n, sd, parent=None):
         super().__init__(parent)
         self.setObjectName("calibDialog")

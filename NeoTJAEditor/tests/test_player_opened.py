@@ -79,7 +79,7 @@ class OpenedTests(unittest.TestCase):
         host = PlayerHost({'master_volume': 0.0}, lambda: saves.append(1))
         host.resize(1600, 900)
         host.show()
-        host.on_shown()
+        host.on_shown(); host.enter_section()
         return host, a, saves
 
     @real_qt_test

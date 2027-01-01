@@ -319,7 +319,7 @@ class HostPreviewTests(unittest.TestCase):
             host = PlayerHost({'master_volume': 0.0}, lambda: None)
             host.resize(1600, 900)
             host.show()
-            host.on_shown()
+            host.on_shown(); host.enter_section()
             self.assertEqual(FakeCore.instances, [])   # 開くまで作らない
             host.library.choose(a)
             core = FakeCore.instances[0]
@@ -331,7 +331,7 @@ class HostPreviewTests(unittest.TestCase):
             # Play は曲名表示へ進み、試聴はその場では止めない(test_player_intro.py)。
             host.show_difficulty(a)
             core.log.clear()
-            host.difficulty.btn_play.click()
+            host.difficulty.play()
             self.assertNotIn(('stop',), core.log)
             self.assertIs(host.body.currentWidget(), host.intro)
             host.stop_preview()
@@ -369,7 +369,7 @@ class HostPreviewTests(unittest.TestCase):
                 win.player_page.library.choose(a)
                 core = FakeCore.instances[0]
                 core.log.clear()
-                win.player_page.btn_back.click()    # ランチャーへ
+                win.player_page.back_requested.emit()    # ランチャーへ
                 self.assertEqual(core.log, [('stop',)])
                 self.assertFalse(win.is_player_visible())
 
@@ -395,23 +395,15 @@ class FakeEngine:
 
 
 class UiSoundTests(unittest.TestCase):
-    def test_pi_is_synthesized_once_and_played_through_mixer(self):
-        from neotja.player.ui_sound import UiSounds, synth_pi, PI_SLOT
-        pcm = synth_pi(48000)
-        self.assertEqual(pcm.shape, (int(48000 * 0.07), 2))
-        self.assertLess(float(abs(pcm).max()), 0.4)
-        self.assertLess(float(abs(pcm[-5:]).max()), 0.01)      # 末尾はプチッとしない
+    def test_don_and_ka_go_through_mixer(self):
+        from neotja.player.ui_sound import UiSounds
         eng = FakeEngine()
         snd = UiSounds(lambda: eng)
-        snd.pi()
-        snd.pi()
-        kinds = [c[0] for c in eng.core.posts]
-        self.assertEqual(kinds, ['sfx', 'ui_now', 'ui_now'])     # 合成は1回だけ
-        self.assertEqual(eng.core.posts[0][1], PI_SLOT)
-        snd.don()
+        snd.play('ka')
+        snd.play('don')
         # F1(打音の ON/OFF)を見ない ui_now で鳴らす。
-        self.assertEqual(eng.core.posts[-1], ('ui_now', 'don'))
-        UiSounds(lambda: None).pi()                               # 道が無くても落ちない
+        self.assertEqual(eng.core.posts, [('ui_now', 'ka'), ('ui_now', 'don')])
+        UiSounds(lambda: None).don()                              # 道が無くても落ちない
 
     @real_qt_test
     def test_clicks_make_sounds_without_touching_preview(self):
@@ -427,16 +419,24 @@ class UiSoundTests(unittest.TestCase):
                                   audio_provider=lambda: eng)
                 host.resize(1600, 900)
                 host.show()
-                host.on_shown()
+                host.on_shown(); host.enter_section()
                 host.library.nav_saved.click()
-                self.assertEqual([c[0] for c in eng.core.posts], ['sfx', 'ui_now'])
+                self.assertEqual([c[0] for c in eng.core.posts], ['ui_now'])
                 host.library.choose(a)
                 core = FakeCore.instances[0]
                 core.log.clear()
                 page = host.difficulty
                 eng.core.posts.clear()
-                page.cards['Oni'].clicked.emit('Oni')           # 譜面にあるカード → ピ
-                self.assertEqual(eng.core.posts, [('ui_now', 'ui_pi')])
+                # 選んでいるカードを押すと始まる(ドン)。ほかのカードは選ぶだけ(カッ)。
+                started = []
+                page.play_requested.disconnect()
+                page.play_requested.connect(lambda _p, c: started.append(c))
+                page.cards['Oni'].clicked.emit('Oni')
+                self.assertEqual((eng.core.posts, started), ([('ui_now', 'don')], ['Oni']))
+                eng.core.posts.clear()
+                page.selected = 'Hard'
+                page.cards['Oni'].clicked.emit('Oni')
+                self.assertEqual((eng.core.posts, started), ([('ui_now', 'ka')], ['Oni']))
                 from PySide6.QtCore import QPoint, Qt
                 from PySide6.QtTest import QTest
                 QTest.mouseClick(page.cards['Easy'], Qt.LeftButton, pos=QPoint(60, 60))

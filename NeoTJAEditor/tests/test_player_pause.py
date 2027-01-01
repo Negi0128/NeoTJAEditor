@@ -248,11 +248,12 @@ class HostPauseTests(unittest.TestCase):
         host = PlayerHost({'master_volume': 0.0, 'preview_volume': 0.5}, lambda: None)
         host.resize(1600, 900)
         host.show()
-        host.on_shown()
+        host.on_shown(); host.enter_section()
         host.library.choose(a)
         self.sounds = []
         host.sounds.play = lambda kind: self.sounds.append(kind)
-        host.sounds.pi = lambda: self.sounds.append('pi')
+        host.sounds.don = lambda: self.sounds.append('don')
+        host.sounds.ka = lambda: self.sounds.append('ka')
         core = self.FakeCore.instances[-1]
         host._enter_play(a, course)
         _wait(700)
@@ -297,7 +298,7 @@ class HostPauseTests(unittest.TestCase):
                              ['演奏を続ける', '初めからやり直す', '詳細モードに移行する',
                               '選曲画面にもどる'])
             self.assertEqual(menu.current, 0)
-            self.assertIn('pi', self.sounds)
+            self.assertIn("menu", self.sounds)
             # 2回目の Esc は「続ける」。
             QTest.keyClick(menu, Qt.Key_Escape)
             self.assertFalse(menu.is_open())

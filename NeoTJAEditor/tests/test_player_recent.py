@@ -82,7 +82,7 @@ def _host(cfg):
     host = PlayerHost(cfg, lambda: None)
     host.resize(1600, 900)
     host.show()
-    host.on_shown()
+    host.on_shown(); host.enter_section()
     return host
 
 
@@ -124,7 +124,7 @@ class RecentTests(unittest.TestCase):
             self.assertEqual(_recent_titles(host), ['C'])
             # Play で入る(保存もする)。選曲へ戻ると一覧も新しくなる。
             host.library.choose(b)
-            host.difficulty.btn_play.click()
+            host.difficulty.play()
             self.assertEqual([e['title'] for e in song_lists.recent(cfg)], ['B', 'C'])
             self.assertTrue(saves)
             host.stop_preview()

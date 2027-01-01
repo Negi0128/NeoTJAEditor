@@ -242,7 +242,7 @@ class HostLockTests(unittest.TestCase):
             host = PlayerHost({'master_volume': 0.0}, lambda: None)
             host.resize(1200, 800)
             host.show()
-            host.on_shown()
+            host.on_shown(); host.enter_section()
             # Player を出しているあいだはどの画面でも保つ(選曲から)。
             self.assertTrue(host.wants_aspect_lock())
             self.assertIs(host.aspect_widget(), host)

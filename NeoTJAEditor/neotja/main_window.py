@@ -945,6 +945,9 @@ class MainWindow(QMainWindow):
         self.start_screen.settings_requested.connect(self.open_settings)
         self.start_screen.file_dropped.connect(self._open_dropped)
         self.start_screen.player_requested.connect(self._show_player)
+        from neotja.player.ui_sound import UiSounds
+        self._start_sounds = UiSounds(lambda: self.preview_dock.audio)
+        self.start_screen.sound_requested.connect(self._start_sounds.play)
         self.start_screen.multi_create_requested.connect(self.collab_create_room)
         self.start_screen.multi_join_requested.connect(self.collab_join)
         self.start_screen.set_player_locked(not self.player_unlocked())
@@ -969,6 +972,7 @@ class MainWindow(QMainWindow):
         self.start_screen.set_recent(self.config_data.get("recent_files", []))
         self.toolbar_top.hide()
         self.central_stack.setCurrentIndex(0)
+        self.start_screen.setFocus(Qt.OtherFocusReason)     # 太鼓のキーをここで受ける
 
     def back_to_launcher(self):
         """メニューの「ランチャーに戻る」。譜面を閉じて起動画面へ。
@@ -1037,6 +1041,7 @@ class MainWindow(QMainWindow):
                               editor_audio_cb=self._apply_volumes_from_config)
             host.back_requested.connect(self._leave_player)
             host.play_entering.connect(self._snap_player_aspect)
+            host.window_mode_changed.connect(self._sync_player_fullscreen)
             self.player_page = host
             self.central_stack.addWidget(host)
         # Editor の再生が鳴っていたら止める(Player の音と重ねない)。
@@ -1046,6 +1051,9 @@ class MainWindow(QMainWindow):
                 audio.pause()
         except Exception:  # noqa: BLE001
             pass
+        from neotja.player.transitions import slide_over
+        old = self.central_stack.grab() if self.central_stack.isVisible() else None
+        self._sync_player_fullscreen()          # 設定がウィンドウモードでなければ全画面
         self.menuBar().hide()
         self.toolbar_top.hide()
         if getattr(self, "_editor_window_icon", None) is None:
@@ -1058,6 +1066,7 @@ class MainWindow(QMainWindow):
             pass
         self.central_stack.setCurrentWidget(host)
         host.on_shown()
+        slide_over(self.central_stack, old, 1)
         self.setWindowTitle("NeoTJAPlayer")
         self._install_player_aspect()
         # 通常の窓なら、入ったところで 16:9 に合わせる(以後は縁を引きずっても
@@ -1155,11 +1164,29 @@ class MainWindow(QMainWindow):
         """Playerの全画面。元の最大化/通常サイズへ戻せるよう保持する。"""
         if not self.is_player_visible():
             return
+        cfg = getattr(self, "config_data", None)
         if self.isFullScreen():
             self._restore_player_fullscreen()
-            return
+        else:
+            self._enter_player_fullscreen()
+        if cfg is not None:                     # F11 と設定のスイッチは同じもの
+            cfg["player_window_mode"] = not self.isFullScreen()
+            settings_mod.save_settings(cfg)
+            self.player_page.difficulty.settings.set_values(cfg)
+
+    def _enter_player_fullscreen(self):
         self._player_fullscreen_restore = (self.windowState(), self.saveGeometry())
         self.showFullScreen()
+
+    def _sync_player_fullscreen(self):
+        """Player の窓を設定(ウィンドウモード)に合わせる。"""
+        want = not self.config_data.get("player_window_mode", False)
+        if not self.isVisible() or want == self.isFullScreen():
+            return
+        if want:
+            self._enter_player_fullscreen()
+        else:
+            self._restore_player_fullscreen()
 
     def _restore_player_fullscreen(self):
         saved = getattr(self, "_player_fullscreen_restore", None)
@@ -1182,6 +1209,9 @@ class MainWindow(QMainWindow):
         page = getattr(self, "player_page", None)
         if page is not None:
             page.stop_preview()
+            leave = getattr(page, "release_exclusive", None)
+            if leave is not None:
+                leave()
             release = getattr(page, "release_audio_cache", None)
             if release is not None:
                 release()
@@ -1203,8 +1233,11 @@ class MainWindow(QMainWindow):
 
     def _leave_player(self):
         """Player の「戻る」。ランチャーへ。"""
+        from neotja.player.transitions import slide_over
+        old = self.central_stack.grab() if self.central_stack.isVisible() else None
         self._restore_from_player()
         self._show_start_screen()
+        slide_over(self.central_stack, old, -1)
         self._refresh_title()
 
     def _apply_splitter_rules(self):
@@ -2505,6 +2538,8 @@ class MainWindow(QMainWindow):
         tm.addAction("ノーツ間隔リサイズ", self.open_measure_converter)
         tm.addSeparator()
         tm.addAction("あべこべ反転  Ctrl+M", self.reverse_don_ka)
+        tm.addSeparator()
+        tm.addAction("歌詞とジャケットの一覧  Ctrl+Alt+L", self.open_lyric_sheet)
         # 「同時再生」はここには置かない。再生ウィンドウの**モード**なので、
         # 入り口はモード切替ボタン1つに寄せる(利用者の指定 2026-10-04)。
 
@@ -2538,8 +2573,6 @@ class MainWindow(QMainWindow):
         sm.addAction("環境設定...", self.open_settings)
         sm.addAction("プラグイン設定...", self.open_plugin_settings)
         mb.addAction("バージョン変更", self.open_version_change)
-        tm.addSeparator()
-        tm.addAction("歌詞とジャケットの一覧  Ctrl+Alt+L", self.open_lyric_sheet)
 
         hm = mb.addMenu("ヘルプ")
         hm.addAction("ヘルプを表示", self.open_help)
@@ -2641,6 +2674,9 @@ class MainWindow(QMainWindow):
             sc.setContext(Qt.WidgetWithChildrenShortcut)
             sc.activated.connect(lambda key=k: self._insert_custom(key))
 
+        QShortcut(QKeySequence("Ctrl+Alt+L"), self).activated.connect(
+            self.open_lyric_sheet)
+
         for k in ("F2", "F3"):
             sc = QShortcut(QKeySequence(k), self)
             sc.activated.connect(lambda key=k: self.run_simulator(key))
@@ -2674,9 +2710,6 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     def _on_text_changed(self):
         # 構文の色を塗り直しただけ(解析結果を貼ったとき)でも textChanged は
-        QShortcut(QKeySequence("Ctrl+Alt+L"), self).activated.connect(
-            self.open_lyric_sheet)
-
         # 出る。本文は変わっていないので、ここで解析を予約し直すと、止まって
         # から 600ms 後に同じ本文の解析と貼り付けをもう一度やることになる
         # (密な譜面で 400ms 近く止まっていた。実測 2026-11-14)。
@@ -2829,39 +2862,6 @@ class MainWindow(QMainWindow):
             return False
         return self.set_lyric_jacket(text, dlg.path())
 
-    def _save_jackets(self):
-        """TJA を書いた直後に呼ぶ。対応表を譜面の隣へ書く。
-
-        書けなくても TJA の保存は成り立っているので、窓は出さずに
-        ステータスバーで知らせ、* を残して次の保存でもう一度書く。"""
-        try:
-            self.lyric_jackets.save(self.current_file)
-        except Exception as e:  # noqa: BLE001
-            self.statusBar().showMessage(
-                "ジャケットの対応表を書けませんでした: %s" % e, 10000)
-            return False
-        self._jacket_dirty = False
-        return True
-
-    def _push_recent(self, path):
-        if not path:
-            return
-        # 合作のルームの譜面は並べない(利用者の指定 2026-12-22: 合作は
-        # ルームの中だけで完結させ、最近使った項目とは混ぜない)。
-        try:
-            from neotja.collab import in_collab_dir
-            if in_collab_dir(path):
-                return
-        except Exception:  # noqa: BLE001
-            pass
-        path = os.path.abspath(path)
-        recent = [p for p in self.config_data.get("recent_files", []) if p != path]
-        recent.insert(0, path)
-        self.config_data["recent_files"] = recent[:10]
-        settings_mod.save_settings(self.config_data)
-        self._rebuild_recent_menu()
-
-    def _rebuild_recent_menu(self):
     def open_lyric_sheet(self):
         """歌詞とジャケットを一覧で直す(利用者の指定 2026-12-30)。"""
         from neotja.dialogs.lyric_sheet_dialog import LyricSheetDialog
@@ -2969,6 +2969,39 @@ class MainWindow(QMainWindow):
             self.lyric_jackets = new
             self._jackets_changed()
 
+    def _save_jackets(self):
+        """TJA を書いた直後に呼ぶ。対応表を譜面の隣へ書く。
+
+        書けなくても TJA の保存は成り立っているので、窓は出さずに
+        ステータスバーで知らせ、* を残して次の保存でもう一度書く。"""
+        try:
+            self.lyric_jackets.save(self.current_file)
+        except Exception as e:  # noqa: BLE001
+            self.statusBar().showMessage(
+                "ジャケットの対応表を書けませんでした: %s" % e, 10000)
+            return False
+        self._jacket_dirty = False
+        return True
+
+    def _push_recent(self, path):
+        if not path:
+            return
+        # 合作のルームの譜面は並べない(利用者の指定 2026-12-22: 合作は
+        # ルームの中だけで完結させ、最近使った項目とは混ぜない)。
+        try:
+            from neotja.collab import in_collab_dir
+            if in_collab_dir(path):
+                return
+        except Exception:  # noqa: BLE001
+            pass
+        path = os.path.abspath(path)
+        recent = [p for p in self.config_data.get("recent_files", []) if p != path]
+        recent.insert(0, path)
+        self.config_data["recent_files"] = recent[:10]
+        settings_mod.save_settings(self.config_data)
+        self._rebuild_recent_menu()
+
+    def _rebuild_recent_menu(self):
         menu = getattr(self, "_recent_menu", None)
         if menu is None:
             return
@@ -3023,8 +3056,11 @@ class MainWindow(QMainWindow):
 
     def _save_window_state(self):
         try:
+            # Player の全画面のまま閉じたら、全画面にする前の大きさを残す。
+            full = getattr(self, "_player_fullscreen_restore", None)
+            geo = full[1] if full is not None else self.saveGeometry()
             self.config_data["window_geometry"] = bytes(
-                self.saveGeometry().toBase64()).decode("ascii")
+                geo.toBase64()).decode("ascii")
             if hasattr(self, "splitter"):
                 self.config_data["splitter_state_v15"] = bytes(
                     self.splitter.saveState().toBase64()).decode("ascii")
@@ -4701,6 +4737,9 @@ class MainWindow(QMainWindow):
             return None
         new = res["text"]
         after_op = new
+        if shared and self._collab.is_away():
+            self.statusBar().showMessage("合作: 入り直しています。少し待ってください", 4000)
+            return None
         if shared:
             p0, e0, _n0 = note_edit.text_diff_range(text, new)
             who = self._collab_locked_for(text, p0, e0 - p0)
@@ -4794,6 +4833,27 @@ class MainWindow(QMainWindow):
         self._shown_preview = (final, patched, shown[2])
         return True
 
+    def _patch_preview_remote(self, before, after):
+        """合作で届いた書き込みが音符だけなら、解析を待たずに画面へ入れる。
+
+        解析は書き込みが静まってから走るので、皆が書いていると人の音符が
+        なかなか出なかった。直せないものは今までどおり解析に任せる(どちらに
+        しても後で走り、結果が同じなら貼り直さない)。"""
+        shown = self._shown_preview
+        if shown is None or shown[0] != before or not shown[1]:
+            return False
+        try:
+            timing = self.preview_dock.chart_edit.note_timing
+            out = edit_fast.after_remote(shown[1], timing, before, after)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+            return False
+        if out is None:
+            return False
+        self.preview_dock.apply_note_patch(after, out)
+        self._shown_preview = (after, out, shown[2])
+        return True
+
     # ------------------------------------------------------------------
     # 作譜ペインの右クリックから、エディタの道具を呼ぶ
     # ------------------------------------------------------------------
@@ -4849,9 +4909,6 @@ class MainWindow(QMainWindow):
 
     #: 位置を比べるときの余裕。画面の位置は 1/192 に丸めてあるのに、本文側は
     #: 「小節の何個目 / 全部で何個」なので、小節を 10 等分したような所では
-        if shared and self._collab.is_away():
-            self.statusBar().showMessage("合作: 入り直しています。少し待ってください", 4000)
-            return None
     #: 両者が 1/192 未満だけ食い違う。端の音符が落ちないよう、その幅ぶん
     #: 外へ広げて渡す(1/384 = 1/192 の半分。隣の目盛は拾わない)。
     _SPAN_TOL = 1.0 / 384.0
@@ -4945,27 +5002,6 @@ class MainWindow(QMainWindow):
             # 一緒に選ぶと空行が1つずつ増えていく。
             while end > start and text[end - 1] in ("\n", "\r"):
                 end -= 1
-    def _patch_preview_remote(self, before, after):
-        """合作で届いた書き込みが音符だけなら、解析を待たずに画面へ入れる。
-
-        解析は書き込みが静まってから走るので、皆が書いていると人の音符が
-        なかなか出なかった。直せないものは今までどおり解析に任せる(どちらに
-        しても後で走り、結果が同じなら貼り直さない)。"""
-        shown = self._shown_preview
-        if shown is None or shown[0] != before or not shown[1]:
-            return False
-        try:
-            timing = self.preview_dock.chart_edit.note_timing
-            out = edit_fast.after_remote(shown[1], timing, before, after)
-        except Exception:  # noqa: BLE001
-            traceback.print_exc()
-            return False
-        if out is None:
-            return False
-        self.preview_dock.apply_note_patch(after, out)
-        self._shown_preview = (after, out, shown[2])
-        return True
-
             tc.setPosition(to_qt(text, start))
             tc.setPosition(to_qt(text, end), QTextCursor.KeepAnchor)
         else:
@@ -5443,6 +5479,8 @@ class MainWindow(QMainWindow):
         cs.locksChanged.connect(lambda: self._collab_lobby and self._collab_lobby.refresh())
         self.preview_dock.audio.playingChanged.connect(self._collab_play_changed)
         cs.locksChanged.connect(self._collab_lock_check)
+        cs.awayChanged.connect(lambda _on: self._collab_lock_check())
+        cs.awayChanged.connect(lambda _on: self._collab_update_title())
         self.editor.cursorPositionChanged.connect(self._collab_lock_check)
         # 自分の居場所を流す。文字のカーソルと作譜ペインのカーソル、どちらが
         # 動いても同じ所へ集める。
@@ -5572,6 +5610,25 @@ class MainWindow(QMainWindow):
 
     def collab_join(self):
         """招待コードで入室して待合室へ。"""
+        self._collab_join_with("")
+
+    def collab_open_link(self, code):
+        """開かれた招待リンク(room_link)。名前を確かめる画面を出すところまで。
+        まだ出せないときは False(あとでもう一度呼ばれる)。"""
+        if (not self.isVisible() or QApplication.activeModalWidget() is not None
+                or QApplication.activePopupWidget() is not None):
+            return False
+        if self.isMinimized():
+            self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        self.raise_()
+        self.activateWindow()
+        if self._collab is not None and self._collab.is_on():
+            self._collab_tell("いまのルームを退室してから、もう一度リンクを開いてください。")
+            return True
+        self._collab_join_with(code)
+        return True
+
+    def _collab_join_with(self, code):
         if not self._unsaved_check():
             return
         got = self._collab_ask("join", code)
@@ -5591,8 +5648,6 @@ class MainWindow(QMainWindow):
         cid = self.config_data.get("collab_id")
         if not cid:
             import uuid
-        cs.awayChanged.connect(lambda _on: self._collab_lock_check())
-        cs.awayChanged.connect(lambda _on: self._collab_update_title())
             cid = self.config_data["collab_id"] = uuid.uuid4().hex
             settings_mod.save_settings(self.config_data)
         return cid
@@ -5722,25 +5777,6 @@ class MainWindow(QMainWindow):
             page.chat.add(who, self._collab_peer_color(who), text)
         lobby = self._collab_lobby
         if lobby is not None:
-        self._collab_join_with("")
-
-    def collab_open_link(self, code):
-        """開かれた招待リンク(room_link)。名前を確かめる画面を出すところまで。
-        まだ出せないときは False(あとでもう一度呼ばれる)。"""
-        if (not self.isVisible() or QApplication.activeModalWidget() is not None
-                or QApplication.activePopupWidget() is not None):
-            return False
-        if self.isMinimized():
-            self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
-        self.raise_()
-        self.activateWindow()
-        if self._collab is not None and self._collab.is_on():
-            self._collab_tell("いまのルームを退室してから、もう一度リンクを開いてください。")
-            return True
-        self._collab_join_with(code)
-        return True
-
-    def _collab_join_with(self, code):
             lobby.add_chat(who, text)
         if page is None and (lobby is None or not lobby.isVisible()):
             self._collab_unread += 1
@@ -6055,6 +6091,10 @@ class MainWindow(QMainWindow):
             t.stop()
             self._collab_here_last = None
 
+    #: 居場所の描き直しをまとめる間(ミリ秒)。画面の1コマより短くする。
+    COLLAB_PEERS_MS = 8
+    _collab_peers_timer = None
+
     def _collab_take_presence(self, who, pos, chart_t):
         """相手の居場所が届いた。作譜ペインと文字エディタの両方へ出す。"""
         if not who:
@@ -6111,6 +6151,8 @@ class MainWindow(QMainWindow):
         ce.set_peer_marks(marks, self.collab_follow_who)
         self._collab_paint_editor_peers(here)
 
+    _collab_lines_key = None
+
     def _collab_paint_editor_peers(self, here):
         """文字エディタの側。相手の居る行に色を敷く(名札は出さない。
         利用者の指定 2026-12-24)。
@@ -6121,6 +6163,12 @@ class MainWindow(QMainWindow):
         sels = []
         doc = self.editor.document()
         last = doc.characterCount() - 1
+        # 再生中は譜面時刻だけが動き続ける。行も本文も同じなら敷き直さない。
+        key = (doc.revision(), [(who, v[0], self._collab_peer_color(who))
+                                for who, v in sorted((here or {}).items())])
+        if key == self._collab_lines_key:
+            return
+        self._collab_lines_key = key
         for who, (pos, _ct, _when) in sorted((here or {}).items()):
             sel = QTextEdit.ExtraSelection()
             c = QTextCursor(doc)
@@ -6210,10 +6258,6 @@ class MainWindow(QMainWindow):
             now = self.editor.toPlainText()
             p = from_qt(now, pos)
             cs.lock_measures(collab_ot.measures_touched(now, p, len(ins)))
-    #: 居場所の描き直しをまとめる間(ミリ秒)。画面の1コマより短くする。
-    COLLAB_PEERS_MS = 8
-    _collab_peers_timer = None
-
 
     def _collab_take_ops(self, ops):
         """同時に書く: 他人の書き換え(順番どおりにずらし済み)を当てる。"""
@@ -6221,7 +6265,7 @@ class MainWindow(QMainWindow):
         from neotja.text_pos import to_qt
         self._collab_do_revert()        # 戻し待ちがあれば先に。元がずれるので
         doc = self.editor.document()
-        cur = self.editor.toPlainText()
+        cur = before = self.editor.toPlainText()
         self._collab_applying = True
         try:
             c = QTextCursor(doc)
@@ -6238,6 +6282,7 @@ class MainWindow(QMainWindow):
         finally:
             self._collab_applying = False
         self.setWindowModified(True)
+        self._patch_preview_remote(before, cur)
         self._collab_lock_check()
 
     _collab_lock_who = ""
@@ -6259,12 +6304,15 @@ class MainWindow(QMainWindow):
                 self._collab_lock_who = ""
                 self.editor.setReadOnly(self._collab_limited)
             return
+        if cs.is_away():
+            # 切れている間に書いても届かない。入り直すまで打てなくする。
+            self._collab_lock_who = "(入り直し中)"
+            self.editor.setReadOnly(True)
+            return
         from neotja.text_pos import from_qt
         text = self.editor.toPlainText()
         tc = self.editor.textCursor()
         a = from_qt(text, tc.selectionStart())
-    _collab_lines_key = None
-
         b = from_qt(text, tc.selectionEnd())
         who = self._collab_locked_for(text, a, b - a)
         if who != self._collab_lock_who:
@@ -6275,12 +6323,6 @@ class MainWindow(QMainWindow):
                     "合作: この小節は%sです" % who, 4000)
 
     def _collab_take_full(self, text, _rev):
-        # 再生中は譜面時刻だけが動き続ける。行も本文も同じなら敷き直さない。
-        key = (doc.revision(), [(who, v[0], self._collab_peer_color(who))
-                                for who, v in sorted((here or {}).items())])
-        if key == self._collab_lines_key:
-            return
-        self._collab_lines_key = key
         """本文を丸ごと貰った(入った直後・ずれを直すとき)。
 
         **入った直後は、貰った譜面を合作フォルダへ保存してそれを開く。**
@@ -6395,7 +6437,6 @@ class MainWindow(QMainWindow):
     collab_follow_who = ""
     #: この時刻までは自分の再生/停止を知らせない(合わせただけのものを
     #: 自分の操作として送り返すと、互いに追っているとき止まらなくなる)。
-        self._patch_preview_remote(before, cur)
     _collab_play_quiet = 0.0
     _collab_play_applying = False
 
@@ -6417,11 +6458,6 @@ class MainWindow(QMainWindow):
         """許可の無い人は、音符・HS・ゴーゴー・小節線の表示だけ書ける
         (利用者の指定 2026-12-23)。ほかの口はここで押せなくする。"""
         if limited == self._collab_limited:
-        if cs.is_away():
-            # 切れている間に書いても届かない。入り直すまで打てなくする。
-            self._collab_lock_who = "(入り直し中)"
-            self.editor.setReadOnly(True)
-            return
             return
         self._collab_limited = limited
         on = not limited
@@ -6498,7 +6534,7 @@ class MainWindow(QMainWindow):
         last = None
         try:
             for op in group:
-        cur = before = self.editor.toPlainText()
+                cur = self.editor.toPlainText()
                 if collab_ot.base_length(op) != len(cur):
                     break               # ずれた(届いた丸ごとの本文などで)。ここでやめる
                 for pos, rm, ins in collab_ot.to_edits(op):

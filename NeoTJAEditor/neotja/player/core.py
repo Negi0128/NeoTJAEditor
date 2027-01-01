@@ -162,6 +162,10 @@ class PlayerCore:
             postroll_sec=5.0,
         )
         self.dock.hide()
+        self.dock.clear_voice_key = "player_clear_voice"
+        from neotja import recorder
+        if recorder.end_effect_available():
+            self.dock.end_effect_room = recorder.END_EFFECT_RECORD_SEC
         # 読み終わった曲を少し持っておく(試聴・曲名表示の先読み・本編で
         # 同じ曲を何度も読み直さない)。Player の PreviewDock だけ。
         from neotja.audio_engine import DecodeCache
@@ -707,6 +711,9 @@ class PlayerCore:
         sub = (h.get("subtitle") or "").lstrip("-")
         return h.get("title") or "", sub, read_courses(content, self.analyzer)
 
+    #: ジャンルの帯に出す名前。空なら置き場所から。連続再生ではプレイリストの題。
+    genre_name = ""
+
     def load(self, path, course_key=None, play_mode=PLAY_MODE_WATCH):
         """TJA を1つ読み込んで再生ウィンドウへ流す。成功したら True。
 
@@ -723,6 +730,8 @@ class PlayerCore:
         if course_key:
             self.course_override = course_key
         preview = self.build_preview(content)
+        from neotja import genre
+        preview["genre"] = self.genre_name or genre.for_path(path)
         clicks = self.analyzer.build_metronome_clicks(
             content, None, self.dock.duration_seconds())
         self.dock.refresh_from_content(content, path, clicks, preview,

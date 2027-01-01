@@ -133,7 +133,7 @@ class HostVolumeTests(unittest.TestCase):
         try:
             host.resize(1600, 900)
             host.show()
-            host.on_shown()
+            host.on_shown(); host.enter_section()
             core = host._ensure_core()
             saves.clear()
             # 選曲の上の段のスピーカー → 小窓。

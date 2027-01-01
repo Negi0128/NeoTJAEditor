@@ -16,7 +16,7 @@ NeoTJAEditor.exe に同居させる)。
 import os
 import time
 
-from PySide6.QtCore import Qt, Signal, QPointF, QRectF, QTimer
+from PySide6.QtCore import Qt, Signal, QPointF, QRectF, QTimer, QVariantAnimation
 from PySide6.QtGui import QBrush, QColor, QPainter, QRadialGradient
 from PySide6.QtWidgets import (
     QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
@@ -27,15 +27,20 @@ from neotja.player.intro import IntroPage, IntroSequence
 from neotja.player.opened import OpenedPage
 from neotja.player.play_page import PlayPage
 from neotja.player.results import ResultsPage
-from neotja.player.transitions import FadeStack
+from neotja.player.transitions import SLIDE_MS, FadeStack, cancel_slide
 from neotja.player.library_view import LibraryView, library_qss
 from neotja.start_screen import StartScreen, dropped_tja_path, wordmark_family
 from neotja.theme import COLORS, glass_colors
 from neotja.theme import with_alpha as _c, rgba as _rgba
 
+#: 黒を挟む切り替え(再生・結果へ)の長さ(ms)。
+BLACK_MS = 220
+
 
 class PlayerHost(QWidget):
     back_requested = Signal()
+    #: 設定の「ウィンドウモード」を変えた(窓は MainWindow が持つ)。
+    window_mode_changed = Signal()
     song_chosen = Signal(str)
     play_requested = Signal(str, str)     # (tja, コースキー)
     record_requested = Signal(str, str)
@@ -59,7 +64,11 @@ class PlayerHost(QWidget):
         # 操作音。鳴らす道は呼び出し側(MainWindow)の音声エンジンを借りる
         # (neotja/player/ui_sound.py の説明)。
         from neotja.player.ui_sound import UiSounds
-        self.sounds = UiSounds(audio_provider)
+        self._editor_audio = audio_provider
+        #: 排他モードで鳴らしているあいだは、操作音も Player の音声エンジンから
+        #: (機器を1つの流れだけが掴むので、Editor のエンジンは手放してある)。
+        self._exclusive_on = False
+        self.sounds = UiSounds(self._sound_engine, config_data)
         self.setAcceptDrops(True)
         self.cfg = config_data
         self._save_cb = save_cb
@@ -78,14 +87,15 @@ class PlayerHost(QWidget):
         top = QWidget()
         self.top_bar = top
         top.setObjectName("playerTop")
+        top.setAttribute(Qt.WA_StyledBackground)
         th = QHBoxLayout(top)
         th.setContentsMargins(16, 12, 28, 10)
         th.setSpacing(14)
         self.btn_back = QPushButton("‹   戻る")
         self.btn_back.setObjectName("back")
         self.btn_back.setCursor(Qt.PointingHandCursor)
-        self.btn_back.clicked.connect(lambda: self.sounds.pi())
-        self.btn_back.clicked.connect(self.back_requested)
+        self.btn_back.clicked.connect(lambda: self.sounds.play("back"))
+        self.btn_back.clicked.connect(self.show_home)
         th.addWidget(self.btn_back, 0, Qt.AlignVCenter)
         self.lbl_name = QLabel()
         self.lbl_name.setObjectName("playerName")
@@ -99,13 +109,26 @@ class PlayerHost(QWidget):
         v.addWidget(top)
         rule = QFrame()
         self.top_rule = rule
-        rule.setObjectName("rule")
+        rule.setObjectName("playerRule")
         rule.setFixedHeight(1)
         v.addWidget(rule)
 
         # 画面の切り替えはフェードで(transitions.FadeStack)。
         self.body = FadeStack()
+        self.body.set_canvas(self)      # 上の帯も一緒に切り替える
+        self._warm_timer = QTimer(self)
+        self._warm_timer.setSingleShot(True)
+        self._warm_timer.setInterval(SLIDE_MS + 60)
+        self._warm_timer.timeout.connect(self._warm_core)
         v.addWidget(self.body, 1)
+        # 入口(やることを選ぶ画面)。
+        from neotja.player.home import HomePage
+        self.home = HomePage(config_data)
+        self.home.chosen.connect(self._on_home)
+        self.home.sound_requested.connect(self.sounds.play)
+        self.body.addWidget(self.home)
+        #: 開いた曲の画面・判定の調整を、入口から始めたか(戻る先)。
+        self._opened_from_home = False
         self.library = LibraryView(config_data, save_cb)
         self.library.song_chosen.connect(self._on_song_chosen)
         # 1回目の押下は選ぶだけで、その曲の DEMOSTART から試聴する(少し待って
@@ -117,6 +140,8 @@ class PlayerHost(QWidget):
         self._select_timer.timeout.connect(self._start_selected_preview)
         self._select_path = str()
         self.library.sound_requested.connect(self.sounds.play)
+        self.library.jump_seconds = lambda: self.sounds.seconds("jump")
+        self.library.record_finished.connect(self._on_list_recorded)
         self.library.file_opened.connect(self.show_opened)
         self.library.list_switched.connect(self._on_list_switched)
         self.library.preview_toggled.connect(self._on_preview_toggled)
@@ -138,6 +163,14 @@ class PlayerHost(QWidget):
         #: 判定の自動調整中なら、戻る先 (path, course)。
         self._calib = None
         self.difficulty.settings.changed.connect(self._on_demo_setting)
+        self.difficulty.settings.changed.connect(self._on_exclusive_setting)
+        # 入口の設定。保存の道は難易度選択のものと同じ。
+        hs = self.home.settings
+        hs.changed.connect(self._on_home_setting)
+        hs.changed.connect(self._on_exclusive_setting)
+        hs.number_changed.connect(self.difficulty._on_number_setting)
+        hs.calibrate_requested.connect(self._on_calibrate)
+        hs.volume_changed.connect(self.set_audio_level)
         #: 試聴を鳴らす係(PlayerCore)。初めて難易度選択を開いたときに作る。
         #: PlayerCore は裏に PreviewDock(音声エンジン一式)を持つので、
         #: 選曲だけで終わる人にまで音声デバイスを開かせない。
@@ -189,6 +222,13 @@ class PlayerHost(QWidget):
         # から同じ値を変える。保存は動かし終わってからまとめて1回。
         self.volume_popover = VolumePopover(self)
         self.volume_popover.rows.changed.connect(self.set_audio_level)
+        from neotja.player.pad_nav import PadNav
+        self.volume_pad = PadNav(
+            lambda: list(self.volume_popover.rows.sliders.values()) + [self.btn_volume],
+            self.sounds.play)
+        # 左の列の太鼓のキーは、上の段の「戻る」と音量にも届く。
+        self.library.side_before = [self.btn_back]
+        self.library.side_after = [self.btn_volume]
         self.difficulty.settings.volume_changed.connect(self.set_audio_level)
         self.play_page.menu.volume.changed.connect(self.set_audio_level)
         self._volume_save = QTimer(self)
@@ -201,20 +241,96 @@ class PlayerHost(QWidget):
 
     # ------------------------------------------------------------------
     def on_shown(self):
-        """ランチャーから入ったとき。選曲の最初の画面へ。"""
+        """ランチャーから入ったとき。入口の画面へ。"""
         # Editor 側で変えた音量を、こちらの欄にも出す。
         self._sync_volume_widgets()
+        self._leaving = False
+        self.sync_exclusive()
+        self.sounds.preload()
         # 音声のコールバックが GUI の描画に待たされないように(core の説明)。
         from neotja.player.core import audio_friendly_gil
         audio_friendly_gil(True)
-        self._set_page(self.library)
-        self.library.show_default()
-        # 押した「Player を起動」が消えて、フォーカスが「戻る」へ流れ着く
-        # のを避ける(Enter 一つでランチャーへ戻ってしまう)。
-        self.library.pages.currentWidget().setFocus()
+        self.home.reset()
+        self._set_page(self.home)
+        self.home.setFocus(Qt.OtherFocusReason)
         # 試聴の係(音声エンジン一式)は、選曲が出てから裏で用意しておく
         # (起動時には作らない。最初の1曲を押したときに待たせないため)。
-        QTimer.singleShot(0, self._warm_core)
+        # 入ってくる動きが終わってから(支度は GUI を 1 秒近くふさぐ)。
+        self._warm_timer.start()
+
+    # ------------------------------------------------------------------
+    # 入口
+    def _on_home(self, kind):
+        if kind == "back":
+            self.back_requested.emit()
+        elif kind == "open":
+            self.library.open_file()
+        else:
+            self.enter_section(kind, fade="cross")
+
+    def enter_section(self, kind=None, fade=None):
+        """選曲へ。kind は recent / saved / playlists / folder。None なら
+        履歴があれば最近開いた譜面、無ければ TJA を開く。"""
+        self.home.close_settings()
+        lib = self.library
+        if kind is None:
+            lib.show_default()
+        elif kind == "folder":
+            lib.show_folders()
+        else:
+            lib.show_section(kind)
+        self._set_page(lib, fade=fade)
+        if kind == "folder":
+            lib.focus_side()
+        else:
+            lib.focus_list()
+
+    def show_home(self):
+        """選曲の「戻る」。試聴を止めて入口へ。"""
+        self.stop_preview()
+        self.library.set_preview_playing(False)
+        self._set_page(self.home, fade="cross",
+                       done=lambda: self.home.setFocus(Qt.OtherFocusReason))
+
+    def _on_home_setting(self, key, value):
+        self.cfg[key] = bool(value)
+        try:
+            self._save_cb()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _fit_top(self):
+        """上の帯。画面の大きさに合わせて 1920x1080 の数を縮める。"""
+        from neotja.player import look
+        s = max(0.3, min(self.width() / 1920.0, self.height() / 1080.0))
+        h = max(44, int(round(look.BAND_H * s)))
+        if self.top_bar.height() == h and getattr(self, "_top_h", 0) == h:
+            return
+        self._top_h = h
+        self.top_bar.setFixedHeight(h)
+        self.top_bar.layout().setContentsMargins(int(56 * s), 0, int(40 * s), 0)
+        px = max(18, int(round(48 * s)))
+        self.lbl_name.setText(
+            '<span style="font-size:%dpx; font-weight:300">NeoTJA</span>'
+            '<span style="font-size:%dpx; font-weight:600; color:%s">Player</span>'
+            % (px, px, COLORS["accent"]))
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self._fit_top()
+        self.body.fit_canvas()
+
+    def keyPressEvent(self, ev):
+        """選曲の太鼓のキー(D 前へ / K 次へ / F・J 決定)。ほかの画面は
+        それぞれの画面が自分で受ける。検索の欄に打っているあいだは届かない。"""
+        if self.volume_popover.isVisible() and self.volume_pad.key(ev):
+            ev.accept()
+            return
+        if (self.body.currentWidget() is self.library and not ev.modifiers()
+                and self.library.pad_key(ev.key(), ev.isAutoRepeat())):
+            ev.accept()
+            return
+        super().keyPressEvent(ev)
 
     def _warm_core(self):
         if self._shutting_down or not self.isVisible() or self._core is not None:
@@ -278,6 +394,7 @@ class PlayerHost(QWidget):
         self.volume_popover.rows.set_values(self.cfg)
         self.play_page.menu.volume.set_values(self.cfg)
         self.difficulty.settings.set_volume_values(self.cfg)
+        self.home.settings.set_volume_values(self.cfg)
         muted = level_of(self.cfg, "master_volume") <= 0.0
         if self.btn_volume.muted != muted:
             self.btn_volume.muted = muted
@@ -296,7 +413,7 @@ class PlayerHost(QWidget):
             self._flush_volume_save()
 
     def _toggle_volume_popover(self, on):
-        self.sounds.pi()
+        self.sounds.don()
         if on:
             self._sync_volume_widgets()
             self.volume_popover.open_under(self.btn_volume)
@@ -366,18 +483,28 @@ class PlayerHost(QWidget):
         # プレイリストの曲なら、保存したコースを選んだ状態で。
         self.show_difficulty(path, course=self.library.chosen_course(), restart=False)
 
-    def _set_page(self, page, fade=None, done=None):
-        """画面を替える。fade は None(すぐ)/ "cross" / "black"。"""
+    def _set_page(self, page, fade=None, done=None, ms=None):
+        """画面を替える。fade は None(すぐ)/ "cross"(進むと右から、戻ると
+        左から滑ってくる)/ "black"。"""
         full = page in (self.difficulty, self.intro, self.play_page, self.results,
                         self.opened, getattr(self, "playlist_overview", None))
-        if full:
+        if full or page is self.home:
             self.volume_popover.close_popover()
-        self.top_bar.setVisible(not full)
-        self.top_rule.setVisible(not full)
-        if fade:
-            self.body.fade_to(page, mode=fade, done=done)
+
+        def bars():
+            self.top_bar.setVisible(not full)
+            self.top_rule.setVisible(not full)
+            self.btn_back.setVisible(page is not self.home)
+            self.btn_volume.setVisible(page is not self.home)
+            self.layout().activate()
+        if fade == "cross":
+            self.body.fade_to(page, mode=fade, ms=SLIDE_MS, done=done, on_switch=bars,
+                              step=self._step_to(page))
+        elif fade:
+            self.body.fade_to(page, mode=fade, ms=ms or self._black_ms(), done=done, on_switch=bars)
         else:
             self.body.cancel()
+            bars()
             self.body.setCurrentWidget(page)
 
     # ------------------------------------------------------------------
@@ -391,6 +518,8 @@ class PlayerHost(QWidget):
             # 演奏・難易度選択などの途中で落とされた: 鳴っているものを止める
             # (選曲の試聴はそのまま)。
             self.stop_preview()
+        if self.body.currentWidget() is not self.opened:
+            self._opened_from_home = self.body.currentWidget() is self.home
         self._select_timer.stop()
         self._select_path = str()
         self._abort_sequence()
@@ -398,7 +527,18 @@ class PlayerHost(QWidget):
         self._set_page(self.opened, fade="cross",
                        done=lambda: self.opened.setFocus(Qt.OtherFocusReason))
 
+    def _step_to(self, page):
+        """滑る向き。奥へ進むなら +1、戻るなら -1。"""
+        if page is self.home:
+            return -1
+        if page is self.library:
+            return 1 if self.body.currentWidget() is self.home else -1
+        return 1
+
     def _opened_back(self):
+        if self._opened_from_home:
+            self.show_home()
+            return
         self.library.refresh_recent()
         self._sync_library_mark()
         self._set_page(self.library, fade="cross")
@@ -438,7 +578,8 @@ class PlayerHost(QWidget):
         if fade:
             self._set_page(self.difficulty, fade=fade, done=after)
         else:
-            self._set_page(self.difficulty)
+            # 選曲から: 試聴は流れ続けているので、滑らせながらすぐ始める。
+            self._set_page(self.difficulty, fade="cross")
             after()
 
     def _select_course(self, course):
@@ -463,11 +604,15 @@ class PlayerHost(QWidget):
         self.difficulty.close_settings()
         self.library.refresh_recent()
         self._sync_library_mark()
-        self._set_page(self.library)
+        self._set_page(self.library, fade="cross")
+        self.library.focus_list()
 
     def shutdown(self):
         """窓を閉じるとき。試聴を止めて、Player の音声デバイスを閉じる。"""
         self._shutting_down = True
+        self._warm_timer.stop()
+        cancel_slide()
+        self.body.cancel()
         from neotja.player.core import audio_friendly_gil
         audio_friendly_gil(False)
         self.volume_popover.close_popover()
@@ -483,6 +628,7 @@ class PlayerHost(QWidget):
             self._pl_session = None
             self.play_page.menu.set_playlist_mode(False)
             self.intro.clear_playlist()
+        self.release_exclusive()
         core, self._core = self._core, None
         if core is not None:
             try:
@@ -503,7 +649,101 @@ class PlayerHost(QWidget):
                 from neotja.player.core import PlayerCore
                 factory = PlayerCore
             self._core = factory(self.cfg)
+            self.sync_exclusive()
         return self._core
+
+    # ------------------------------------------------------------------
+    # WASAPI 排他モード(設定「WASAPI Exclusive」)
+    def _engine_of(self, core):
+        return getattr(getattr(core, "dock", None), "audio", None)
+
+    def _sound_engine(self):
+        if self._exclusive_on:
+            return self._engine_of(self._core)
+        return self._editor_audio() if self._editor_audio is not None else None
+
+    def sync_exclusive(self, visible=None):
+        """設定と、Player を出しているかに合わせて排他を入れる・切る。
+        頼んだとおりになれば True。開けないときは共有のまま鳴らす。"""
+        shown = (not self._leaving) if visible is None else visible
+        want = bool(self.cfg.get("player_wasapi_exclusive", False)) and shown
+        eng = self._engine_of(self._core)
+        if want == self._exclusive_on or not hasattr(eng, "set_exclusive"):
+            return want == self._exclusive_on
+        try:
+            ed = self._editor_audio() if self._editor_audio is not None else None
+        except Exception:  # noqa: BLE001
+            ed = None
+        if ed is eng or not hasattr(ed, "suspend"):
+            ed = None
+        if want:
+            if ed is not None:
+                ed.suspend()
+            if eng.set_exclusive(True):
+                self._exclusive_on = True
+                return True
+        eng.set_exclusive(False)
+        self._exclusive_on = False
+        if ed is not None:
+            ed.resume()
+        return not want
+
+    #: ランチャーへ戻るところ・Player の外にいるか。
+    _leaving = False
+
+    def release_exclusive(self):
+        """Player を出るとき。機器を手放して、Editor の音を戻す。"""
+        self._leaving = True
+        self.sync_exclusive()
+
+    def _on_exclusive_setting(self, key, value):
+        if key == "player_window_mode":
+            self.window_mode_changed.emit()
+        if key != "player_wasapi_exclusive":
+            return
+        # 切り替えの「ドン」が鳴ってから開き直す。
+        QTimer.singleShot(150, self._switch_exclusive)
+
+    def _switch_exclusive(self):
+        if self._shutting_down or self._leaving:
+            return
+        self._ensure_core()
+        if self.sync_exclusive():
+            self.sounds.preload()           # 鳴らすエンジンが替わる
+            return
+        # 開けなかった: スイッチを戻して知らせる。
+        self.cfg["player_wasapi_exclusive"] = False
+        self._volume_save.start()
+        self.difficulty.settings.set_values(self.cfg)
+        self.sounds.play("error")
+        self._tell("排他モードで開けませんでした")
+
+    _toast = None
+
+    def _tell(self, text):
+        from neotja.player.playlist_view import Toast
+        if self._toast is None:
+            self._toast = Toast(self)
+        self._toast.show_message(text)
+
+    def _on_list_recorded(self, title, result):
+        """プレイリストの録画が終わった。Player の中と、よそを見ていれば Windows にも。"""
+        if result.get("cancelled") or self._shutting_down:
+            return
+        ok = bool(result.get("combined") or result.get("songs"))
+        text = "「%s」の録画が%s" % (title, "終わりました" if ok else "できませんでした")
+        from neotja import notify
+        notify.tell_if_away(self.window(), "NeoTJAPlayer", text)
+
+        def inside():
+            if self._shutting_down or not self.isVisible():
+                return
+            if self.body.currentWidget() is self.play_page:
+                QTimer.singleShot(1000, self, inside)   # 叩いているあいだは出さない
+                return
+            self.sounds.play("pom" if ok else "error")
+            self._tell(text)
+        inside()
 
     def start_preview(self, path, restart=True):
         """選んだ曲を試聴する。
@@ -683,6 +923,10 @@ class PlayerHost(QWidget):
         if core is None:
             return False
         mode = PLAY_MODE_PLAY if self.manual_play() else PLAY_MODE_WATCH
+        pl = None
+        if self._pl_session is not None:
+            pl = self.library.playlist_store().get(self._pl_session["pid"])
+        core.genre_name = (pl or {}).get("title", "")
         try:
             return bool(core.load(path, course_key=course, play_mode=mode))
         except Exception:  # noqa: BLE001
@@ -742,6 +986,10 @@ class PlayerHost(QWidget):
             self._finish_timer.start()
         self._set_page(self.play_page, fade="black", done=go)
 
+    def _black_ms(self):
+        """黒を挟む長さ。連続再生の曲の切り替わりはゆっくり。"""
+        return self.PLAYLIST_BLACK_MS if self._pl_session is not None else BLACK_MS
+
     # ------------------------------------------------------------------
     # 通常プレイの途中メニュー(Esc)と終わり
     def in_play(self):
@@ -769,7 +1017,7 @@ class PlayerHost(QWidget):
         core = self._core
         if core is not None:
             core.pause_chart()
-        self.sounds.pi()
+        self.sounds.play("menu")
         self._sync_volume_widgets()
         self.play_page.show_menu(self._game_snapshot())
 
@@ -1001,8 +1249,12 @@ class PlayerHost(QWidget):
         # 背景が動画なら、結果画面でも無音・ループで流す(離れるときに止める)。
         self._video_handoff(path, self.results.set_video_frame,
                             self.results.clear_video_frame)
-        self._set_page(self.results, fade="black",
-                       done=lambda: self.results.btn_retry.setFocus(Qt.OtherFocusReason))
+        self.results.hide_values()
+
+        def shown():
+            self.results.btn_retry.setFocus(Qt.OtherFocusReason)
+            self.results.start_reveal()
+        self._set_page(self.results, fade="black", done=shown)
 
     def _collect_results(self):
         """結果の値・魂ゲージの絵・良/可/不可の絵を再生画面からもらう。"""
@@ -1101,7 +1353,10 @@ class PlayerHost(QWidget):
             tja = calibration.prepare()
         except OSError:
             return
-        back = (self.difficulty.path, self.difficulty.current_course())
+        if self.body.currentWidget() is self.home:
+            back = (None, None)         # 入口の設定から: 入口へ戻る
+        else:
+            back = (self.difficulty.path, self.difficulty.current_course())
         self.start_intro(str(tja), "Oni")
         # start_intro の中で前の再生を片付ける(_end_play が _calib を消す)ので後で入れる。
         self._calib = back
@@ -1138,6 +1393,8 @@ class PlayerHost(QWidget):
                 pass
         if back and back[0]:
             self.show_difficulty(back[0], back[1], fade="black")
+        elif back:
+            self.show_home()
         else:
             self.show_library()
 
@@ -1167,12 +1424,15 @@ class PlayerHost(QWidget):
         if self._pl_session is not None:
             self._playlist_advance()
             return
+        self.sounds.play("error")
         self.show_difficulty(path)
 
     # ------------------------------------------------------------------
     # プレイリストの連続再生(今は手動だけ: 毎曲、曲名表示で「再生する」を待つ)
     #: 「再生する」を押してから試聴を 0 まで下げる長さ(秒)。
     PLAYLIST_FADE_SEC = 1.0
+    #: 連続再生で曲が切り替わるときの、黒を挟む長さ(ms)。試聴の音も同じ長さで入る。
+    PLAYLIST_BLACK_MS = 600
 
     def playlist_session(self):
         return self._pl_session
@@ -1206,7 +1466,8 @@ class PlayerHost(QWidget):
         self._abort_sequence()
         self._end_play()
         self._pl_session = {"pid": pid, "items": items, "index": 0,
-                            "auto": bool(auto), "wait": wait}
+                            "auto": bool(auto), "wait": wait,
+                            "range": (max(0, int(start)), stop)}
         self.play_page.menu.set_playlist_mode(True)
         # 最初にプレイリストの照会画面(自動でも自分では進まない。利用者の指定)。
         self._stop_demo_video()
@@ -1216,25 +1477,14 @@ class PlayerHost(QWidget):
         self._show_playlist_overview(pl, max(0, int(start)), stop)
         return True
 
-    def _show_playlist_overview(self, pl, start, stop):
-        from neotja.player import playlists, song_lists
+    def _show_playlist_overview(self, pl, start, stop, finished=False):
+        from neotja.player.playlist_overview import entries_of
         from neotja.player.playlist_view import playlist_jacket_pixmap
-        entries = []
-        for n, item in enumerate(pl["items"][start:stop], start=start + 1):
-            path = item.get("path") or ""
-            if os.path.isfile(path):
-                info = song_lists.song_info(path)
-                levels = dict(info.get("courses") or [])
-                course = item.get("course")
-                if course not in levels:
-                    course = playlists.default_course(info.get("courses") or [])
-                entries.append((n, info.get("title") or os.path.basename(path), course,
-                                levels.get(course), not levels))
-            else:
-                entries.append((n, os.path.splitext(os.path.basename(path))[0], None, None, True))
+        entries = entries_of(pl["items"][start:stop], start + 1)
         self.playlist_overview.set_playlist(pl, entries,
                                             playlist_jacket_pixmap(pl, self.cfg, px=360))
-        self._set_page(self.playlist_overview, fade="cross",
+        self.playlist_overview.set_finished(finished)
+        self._set_page(self.playlist_overview, fade="black" if finished else "cross",
                        done=lambda: self.playlist_overview.setFocus(Qt.OtherFocusReason))
         self.playlist_overview.setFocus()
 
@@ -1260,7 +1510,7 @@ class PlayerHost(QWidget):
                 break
             index += 1               # 消えた・読めない曲は飛ばす
         if index >= len(items):
-            self.end_playlist()
+            self._playlist_finished()
             return
         self._abort_sequence()
         levels = dict(courses)
@@ -1283,7 +1533,7 @@ class PlayerHost(QWidget):
             self._stop_demo_video()
             core.stop_audio()
             core.play_demo(path, demo)
-        self._set_demo_volume(float(self.cfg.get("preview_volume", 0.8) or 0.0))
+        self._demo_fade_in(float(self.cfg.get("preview_volume", 0.8) or 0.0))
         video = self._bg_video_path(path)
         if self._demo_video is None or getattr(self._demo_video, "path", "") != video:
             self._stop_demo_video()
@@ -1316,6 +1566,7 @@ class PlayerHost(QWidget):
         sess = self._pl_session
         if sess is None or self._seq is not None or self.body.currentWidget() is not self.intro:
             return
+        self._demo_fade_stop()
         path = sess["items"][sess["index"]]["path"]
         course = sess.get("course")
         self.library.note_played(path)
@@ -1339,9 +1590,44 @@ class PlayerHost(QWidget):
             return
         nxt = sess["index"] + 1
         if nxt >= len(sess["items"]):
-            self.end_playlist()
+            self._playlist_finished()
         else:
             self._playlist_intro(nxt, fade="black")
+
+    def _playlist_finished(self):
+        """全曲終わった。最初の照会画面と同じ形で「もう一度再生」「やめる」を出す
+        (自動でもここで待つ)。"""
+        sess = self._pl_session
+        pl = None if sess is None else self.library.playlist_store().get(sess["pid"])
+        if pl is None or not any(os.path.isfile(i["path"]) for i in sess["items"]):
+            self.end_playlist()
+            return
+        self._abort_sequence()
+        self._stop_demo_video()
+        if self._core is not None:
+            self._core.stop_audio()
+        start, stop = sess["range"]
+        self._show_playlist_overview(pl, start, stop, finished=True)
+
+    #: 試聴の音を大きくしていくアニメ(動いているあいだだけ)。
+    _demo_fade = None
+
+    def _demo_fade_in(self, volume):
+        """曲名表示の試聴を、画面の黒が明けるのに合わせて入れる。"""
+        self._demo_fade_stop()
+        self._set_demo_volume(0.0)
+        a = self._demo_fade = QVariantAnimation(self)
+        a.setDuration(self.PLAYLIST_BLACK_MS)
+        a.setStartValue(0.0)
+        a.setEndValue(float(volume))
+        a.valueChanged.connect(self._set_demo_volume)
+        a.start()
+
+    def _demo_fade_stop(self):
+        a, self._demo_fade = self._demo_fade, None
+        if a is not None:
+            a.stop()
+            a.deleteLater()
 
     def end_playlist(self):
         """連続再生を終えて、そのプレイリストの画面へ戻る。"""
@@ -1368,6 +1654,7 @@ class PlayerHost(QWidget):
         self._set_page(self.library, fade="black", done=focus_library)
 
     def _abort_sequence(self):
+        self._demo_fade_stop()
         seq, self._seq = self._seq, None
         if seq is not None:
             seq.abort()
@@ -1651,14 +1938,14 @@ class PlayerHost(QWidget):
 
     def _paint_bg(self, p):
         g = glass_colors()
-        p.fillRect(self.rect(), QColor(COLORS["bg"]))
+        p.fillRect(self.rect(), QColor(28, 28, 29))
         w, h = self.width(), self.height()
         if w > 0 and h > 0:
             p.setRenderHint(QPainter.Antialiasing)
             p.setPen(Qt.NoPen)
             for (cx, cy, rad, col, a) in (
-                    (w * 0.62, h * 0.30, max(300.0, w * 0.42), COLORS["accent"], g["glow1_alpha"]),
-                    (w * 0.15, h * 0.92, max(200.0, w * 0.25), COLORS["ka"], g["glow2_alpha"])):
+                    (w * 0.62, h * 0.30, max(300.0, w * 0.42), "#ffffff", 0.025),
+                    (w * 0.15, h * 0.92, max(200.0, w * 0.25), "#ffffff", 0.0)):
                 grad = QRadialGradient(cx, cy, rad)
                 grad.setColorAt(0, _c(col, a))
                 grad.setColorAt(0.55, _c(col, a * 0.35))
@@ -1668,19 +1955,21 @@ class PlayerHost(QWidget):
 
     def refresh_theme(self):
         self._bg_cache = None
+        from neotja.player.difficulty import ui_family
         fam_qss = StartScreen._qss()
         self.setStyleSheet(fam_qss + library_qss() + """
         QLabel#playerName { color: %s; %s font-size: 22px; font-weight: 300; letter-spacing: 1px; }
+        QWidget#playerTop { background-color: #121213; }
+        QFrame#playerRule { background-color: #5a5a5b; border: none; }
         QPushButton#back { background-color: transparent; border: 1px solid transparent; border-radius: 8px;
                            padding: 6px 14px; font-size: 14px; font-weight: 600; color: %s; }
         QPushButton#back:hover { background-color: %s; color: %s; }
         QPushButton#back:focus { border: 1px solid %s; }
         """ % (COLORS["fg_bright"],
-               ('font-family: "%s";' % wordmark_family()) if wordmark_family() else "",
+               ('font-family: "%s";' % ui_family()) if ui_family() else "",
                COLORS["fg"], _rgba(glass_colors()["btn_fill"]), COLORS["fg_bright"],
                COLORS["accent"]))
-        self.lbl_name.setText(
-            '<span style="font-weight:300">NeoTJA</span>'
-            '<span style="font-weight:600; color:%s">Player</span>' % COLORS["accent"])
+        self._top_h = 0
+        self._fit_top()
         self.library.refresh_theme()
         self.update()

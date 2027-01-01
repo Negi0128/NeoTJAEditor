@@ -35,6 +35,11 @@ _SETTINGS_KEYS = (
     "player_recent", "player_saved", "player_folders", "player_sort",
     # 難易度選択: 譜面ごとのジャケット・背景(表示用)と、表示の ON/OFF。
     "player_chart_art", "player_show_jacket", "player_show_bg", "player_show_lyric",
+    "player_wasapi_exclusive", "player_clear_voice", "player_window_mode",
+    # 連続再生の板(手動/自動・待ち・録画の仕方・画質)。default_settings() と
+    # 両方に要る(片方だけだと再起動で戻る)。
+    "player_playlist_auto", "player_playlist_wait",
+    "player_playlist_rec_mode", "player_playlist_rec_quality",
     # 動画書き出しの保存先。ここに書き忘れていたため default_settings() には
     # あるのに load_settings() が読み戻さず、環境設定で指定した保存先が再起動の
     # たびに空へ戻っていた。
@@ -376,6 +381,18 @@ def default_settings() -> dict:
         "player_show_jacket": True,
         "player_show_bg": True,
         "player_show_lyric": True,
+        # Player のあいだ、WASAPI 排他モードで鳴らす(遅れが小さい。ほかの
+        # アプリの音は止まる)。
+        "player_wasapi_exclusive": False,
+        # Player のクリアボイス。Editor の「クリアボイス」(clear_voice_enabled)とは別。
+        "player_clear_voice": True,
+        # Player を窓のまま出す。False なら Player のあいだ枠の無い全画面。
+        "player_window_mode": False,
+        # 連続再生の板で最後に選んだもの。rec_quality が None なら録画の既定。
+        "player_playlist_auto": False,
+        "player_playlist_wait": 10,
+        "player_playlist_rec_mode": "both",
+        "player_playlist_rec_quality": None,
         # ウィンドウのサイズ・位置とサイドバー分割比を次回起動へ引き継ぐための
         # base64 文字列(QMainWindow.saveGeometry / QSplitter.saveState)。空文字
         # なら既定サイズで開く。
@@ -847,7 +864,7 @@ def effective_hit_sound_paths(cfg):
          指定の WAV が両方とも実在する → それ
       2. System(TNDE-R/Sounds/Taiko の dong.ogg / ka.ogg をキャッシュへ
          デコードしたもの)→ **既定はこれ**
-      3. どちらも無い → ("", "") = 内蔵の合成音
+      3. どちらも無い → ("", "") = 内蔵の音(assets/hit)
 
     打音は System から取る(利用者の指定)。以前は太鼓さん次郎のインストール
     先を自動で探して設定に書いており、System の音があってもそちらが鳴って

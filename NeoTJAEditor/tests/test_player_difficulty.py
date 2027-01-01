@@ -84,7 +84,7 @@ class DifficultyPageTests(unittest.TestCase):
             got = []
             page.play_requested.connect(lambda p, c: got.append((p, c)))
             page.record_requested.connect(lambda p, c: got.append(('rec', c)))
-            page.btn_play.click()
+            page.cards['Oni'].click()
             page.btn_record.click()
             self.assertEqual(got, [(path, 'Oni'), ('rec', 'Oni')])
             page.deleteLater()
@@ -169,7 +169,7 @@ class DifficultyPageTests(unittest.TestCase):
             self.assertIsNone(page._jacket)                 # 消えた絵は No Image
             self.assertIsNotNone(page._bg)
             img = page.grab().toImage()
-            # 背景あり: 上のほうは背景の青。背景 OFF なら濃紺。
+            # 背景あり: 上のほうは背景の青。背景 OFF なら黒。
             jr = page.jacket_rect()
             self.assertEqual(page.jacket_rect(), jr)
             cfg['player_show_bg'] = False
@@ -177,7 +177,7 @@ class DifficultyPageTests(unittest.TestCase):
             c1 = img.pixelColor(800, 420)
             c2 = img2.pixelColor(800, 420)
             self.assertNotEqual(c1.name(), c2.name())
-            self.assertLess(abs(c2.red() - 0x13) + abs(c2.green() - 0x22) + abs(c2.blue() - 0x3d), 40)
+            self.assertLess(abs(c2.red() - 28) + abs(c2.green() - 28) + abs(c2.blue() - 29), 20)
             # 背景が無いときは 曲名〜帯 を寄せる(真ん中を空けない)。
             page._layout()
             self.assertGreater(page.jacket_rect().top(), jr.top())
@@ -213,9 +213,9 @@ class DifficultyKeysTests(unittest.TestCase):
             page.setFocus()
             QTest.keyClick(page, Qt.Key_Return)
             self.assertEqual(got, ['Oni'])
-            # 設定を開いているあいだは Play・録画を隠し、Enter でも始めない。
+            # 設定を開いているあいだは録画を隠し、Enter でも始めない。
             page.open_settings()
-            self.assertFalse(page.btn_play.isVisible())
+            self.assertFalse(hasattr(page, 'btn_play'))
             self.assertFalse(page.btn_record.isVisible())
             QTest.keyClick(page, Qt.Key_Return)
             self.assertEqual(got, ['Oni'])
@@ -280,7 +280,7 @@ class HostFlowTests(unittest.TestCase):
             host = PlayerHost(cfg, lambda: None)
             host.resize(1600, 900)
             host.show()
-            host.on_shown()
+            host.on_shown(); host.enter_section()
             host.library.show_section('saved')
             host.library.page_saved.search.setText('テスト')
             # 1回目は選ぶだけ(試聴)、もう一度押すと難易度選択へ。

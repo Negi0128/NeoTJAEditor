@@ -296,12 +296,12 @@ class HostResultsTests(unittest.TestCase):
         host = PlayerHost({'master_volume': 0.0, 'preview_volume': 0.5}, lambda: None)
         host.resize(1600, 900)
         host.show()
-        host.on_shown()
+        host.on_shown(); host.enter_section()
         host.library.choose(a)
         self.sounds = []
         host.sounds.play = lambda kind: self.sounds.append(kind)
-        host.sounds.pi = lambda: self.sounds.append('pi')
         host.sounds.don = lambda: self.sounds.append('don')
+        host.sounds.ka = lambda: self.sounds.append('ka')
         core = self.FakeCore.instances[-1]
         host._enter_play(a, 'Oni')
         _wait(700)
@@ -313,6 +313,7 @@ class HostResultsTests(unittest.TestCase):
         self.assertIs(host.body.currentWidget(), host.results)
         self.assertFalse(host.top_bar.isVisible())
         core.log.clear()
+        host.results.finish_reveal()      # 数字を出し切った所から
         self.sounds.clear()
         return host, a, core
 
@@ -440,7 +441,7 @@ class HostResultsTests(unittest.TestCase):
             _wait(700)
             self.assertIs(host.body.currentWidget(), host.library)
             self.assertIs(host.library.pages.currentWidget(), lib_page)
-            self.assertIn('pi', self.sounds)
+            self.assertIn('don', self.sounds)
             self.assertIn('stop', core.log)
             host.shutdown()
             host.deleteLater()
@@ -452,10 +453,10 @@ class HostResultsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             host, a, core = self._results_host(d)
             r = host.results
-            # 矢印で行き来(ピ)、Enter で押す。
+            # 矢印で行き来(カッ)、Enter で押す。
             QTest.keyClick(r.btn_retry, Qt.Key_Down)
             self.assertTrue(r.btn_back.hasFocus())
-            self.assertEqual(self.sounds, ['pi'])
+            self.assertEqual(self.sounds, ['ka'])
             QTest.keyClick(r.btn_back, Qt.Key_Up)
             self.assertTrue(r.btn_retry.hasFocus())
             self.sounds.clear()

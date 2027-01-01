@@ -271,7 +271,7 @@ class HostFadeTests(unittest.TestCase):
                 host = PlayerHost({'master_volume': 0.0}, lambda: None)
                 host.resize(1600, 900)
                 host.show()
-                host.on_shown()
+                host.on_shown(); host.enter_section()
                 host._ensure_core()
                 core = FakeCore.instances[-1]
                 host._enter_play(a, 'Oni')

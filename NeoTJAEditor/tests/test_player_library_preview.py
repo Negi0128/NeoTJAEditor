@@ -71,6 +71,56 @@ class LibraryPreviewTests(unittest.TestCase):
         PlayerHost.core_factory = self._orig
 
     @real_qt_test
+    def test_pad_keys_move_and_decide(self):
+        """D 前へ / K 次へ、同じ縁を続けて叩くと 7 曲、F・J で難易度選択へ。"""
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from neotja.player.host import PlayerHost
+        from neotja.player.library_view import SongRow
+        with tempfile.TemporaryDirectory() as d:
+            for i in range(12):
+                _chart(Path(d) / ('s%02d' % i), 's%02d' % i, 1)
+            host = PlayerHost({'player_folders': [{'simulator': 'x', 'path': d}]}, lambda: None)
+            sounds = []
+            host.sounds.play = sounds.append
+            host.library.sound_requested.disconnect()
+            host.library.sound_requested.connect(sounds.append)
+            host.resize(1280, 720)
+            host.show()
+            host.on_shown(); host.enter_section()
+            lib = host.library
+            lib.show_section('folder', d)
+            end = time.monotonic() + 5
+            while len(lib.folder_list.rows()) < 12 and time.monotonic() < end:
+                _wait(20)
+            _wait(400)
+            rows = [r.path for r in lib.folder_list.rows() if isinstance(r, SongRow)]
+            self.assertEqual(len(rows), 12)
+            at = lambda: rows.index(lib.selected_path())
+            press = lambda k: (QTest.keyClick(host, k), _wait(5))
+            press(Qt.Key_K)
+            self.assertEqual(at(), 0)
+            _wait(260)
+            press(Qt.Key_K)
+            self.assertEqual(at(), 1)
+            _wait(260)
+            press(Qt.Key_K)
+            press(Qt.Key_K)
+            self.assertEqual(at(), 8)          # 続けて2回 = 7曲
+            self.assertTrue(lib.folder_list._glide.isVisible())
+            _wait(260)
+            self.assertFalse(lib.folder_list._glide.isVisible())
+            self.assertFalse(any(getattr(r, 'gliding', False) for r in lib.folder_list.rows()))
+            press(Qt.Key_D)
+            self.assertEqual(at(), 7)
+            self.assertEqual(set(sounds), {'ka', 'jump'})
+            press(Qt.Key_J)
+            self.assertEqual(sounds[-1], 'don')
+            self.assertIs(host.body.currentWidget(), host.difficulty)
+            host.shutdown()
+            host.deleteLater()
+
+    @real_qt_test
     def test_select_then_enter_keeps_preview(self):
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
@@ -86,10 +136,10 @@ class LibraryPreviewTests(unittest.TestCase):
             host = PlayerHost(cfg, lambda: None)
             host.resize(1600, 900)
             host.show()
-            host.on_shown()
+            host.on_shown(); host.enter_section()
             try:
                 self.assertEqual(Core.instances, [])       # 起動しただけでは作らない
-                _wait(50)
+                _wait(450)
                 self.assertEqual(len(Core.instances), 1)   # 選曲が出たら裏で用意
                 core = Core.instances[0]
                 self.assertEqual(core.log, [])              # 用意しただけでは鳴らさない
@@ -150,7 +200,7 @@ class LibraryPreviewTests(unittest.TestCase):
                 # 演奏などの流れは今までどおり(Play → 曲名表示)。
                 host.library._last_select = 0.0
                 host.library.click_song(c)
-                host.difficulty.btn_play.click()
+                host.difficulty.play()
                 self.assertIs(host.body.currentWidget(), host.intro)
                 # Player を出たら止める。
                 core.log.clear()
@@ -169,11 +219,11 @@ class LibraryPreviewTests(unittest.TestCase):
             host = PlayerHost({'master_volume': 0.0}, lambda: None)
             host.resize(1600, 900)
             host.show()
-            host.on_shown()
+            host.on_shown(); host.enter_section()
             try:
                 host.library.click_song(a)
                 host.stop_preview()                    # Player を出た
-                _wait(250)
+                _wait(450)
                 core = Core.instances[0]
                 self.assertNotIn(('play', 'a', 12.5), core.log)
             finally:
@@ -198,10 +248,10 @@ class LibraryPreviewTests(unittest.TestCase):
             host = PlayerHost(cfg, lambda: None)
             host.resize(1600, 900)
             host.show()
-            host.on_shown()
+            host.on_shown(); host.enter_section()
             lib = host.library
             try:
-                _wait(50)
+                _wait(450)
                 core = Core.instances[0]
 
                 def preview():
@@ -262,10 +312,10 @@ class LibraryPreviewTests(unittest.TestCase):
             host = PlayerHost(cfg, lambda: None)
             host.resize(1600, 900)
             host.show()
-            host.on_shown()
+            host.on_shown(); host.enter_section()
             lib = host.library
             try:
-                _wait(50)
+                _wait(450)
                 core = Core.instances[0]
 
                 def row(path):

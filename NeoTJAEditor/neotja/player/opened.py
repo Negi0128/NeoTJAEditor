@@ -12,7 +12,7 @@
 """
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QLinearGradient,
+from PySide6.QtGui import (QColor, QFont, QFontMetricsF,
                            QPainter, QPainterPath, QPen, QPixmap, QPolygonF)
 from PySide6.QtWidgets import QWidget
 
@@ -21,6 +21,7 @@ from neotja.player.difficulty import (
     BASE_H, BASE_W, BTN_RADIUS, GLOW, NAVY, GlassPill, _GlassButton, draw_outlined,
     paint_glass, thin_font, title_font,
 )
+from neotja.player.pad_nav import PadNav
 from neotja.start_screen import COURSE_COLOR_KEY
 from neotja.theme import COLORS
 
@@ -56,9 +57,9 @@ class OpenedAction(_GlassButton):
             p.setOpacity(0.4)
         r = paint_glass(p, self.inner(), BTN_RADIUS * s, s,
                         lit=self._hover and self.isEnabled(), down=self.isDown(),
-                        focus=self.hasFocus() and not self.primary,
+                        focus=self.hasFocus(),
                         primary=self.primary or self.done, base_alpha=175,
-                        edge=QColor(220, 228, 238, 150))
+                        edge=QColor(227, 227, 227, 150))
         f = thin_font((26 if self.primary else 22) * s, QFont.Bold if self.primary else QFont.DemiBold)
         f.setLetterSpacing(QFont.AbsoluteSpacing, (5 if self.primary else 3) * s)
         fm = QFontMetricsF(f)
@@ -123,16 +124,18 @@ class OpenedPage(QWidget):
         self.scale = 1.0
         self.setFocusPolicy(Qt.StrongFocus)
         self.btn_back = GlassPill("戻る", "back", self)
-        self.btn_back.clicked.connect(lambda: self.sound_requested.emit("pi"))
+        self.btn_back.clicked.connect(lambda: self.sound_requested.emit("back"))
         self.btn_back.clicked.connect(self.back_requested)
         self.btn_add = OpenedAction(self.ADD_TEXT, "add", self)
-        self.btn_add.clicked.connect(lambda: self.sound_requested.emit("pi"))
+        self.btn_add.clicked.connect(lambda: self.sound_requested.emit("don"))
         self.btn_add.clicked.connect(lambda: self.path and self.add_requested.emit(self.path))
         self.btn_play = OpenedAction("すぐに再生", "play", self)
         self.btn_play.clicked.connect(lambda: self.sound_requested.emit("don"))
         self.btn_play.clicked.connect(lambda: self.path and self.play_requested.emit(self.path))
         #: 横一列に並べるボタン(左から)。「プレイリストに追加」はここへ足す。
         self.actions = [self.btn_add, self.btn_play]
+        self.pad = PadNav(lambda: [self.btn_back] + self.actions, self.sound_requested.emit,
+                          first=lambda: self.btn_play)
 
     # ------------------------------------------------------------------
     def set_song(self, path):
@@ -166,13 +169,20 @@ class OpenedPage(QWidget):
         return self.btn_add.done
 
     # ------------------------------------------------------------------
+    def focusInEvent(self, ev):
+        super().focusInEvent(ev)
+        self.btn_play.setFocus(Qt.OtherFocusReason)     # 開いたらすぐ叩ける
+
     def keyPressEvent(self, ev):
+        if self.pad.key(ev):
+            ev.accept()
+            return
         if ev.key() == Qt.Key_Escape:
             self.btn_back.click()
             ev.accept()
             return
-        if ev.key() in (Qt.Key_Return, Qt.Key_Enter) and self.focusWidget() in (self, None):
-            self.btn_play.click()
+        if ev.key() in (Qt.Key_Return, Qt.Key_Enter):
+            (self.pad.current() or self.btn_play).click()
             ev.accept()
             return
         super().keyPressEvent(ev)
@@ -245,10 +255,7 @@ class OpenedPage(QWidget):
             p.drawPixmap(0, 0, bg)
             p.fillRect(self.rect(), QColor(0, 0, 0, 110))
         else:
-            grad = QLinearGradient(0, 0, 0, h)
-            grad.setColorAt(0, NAVY.lighter(108))
-            grad.setColorAt(1, NAVY.darker(115))
-            p.fillRect(self.rect(), QBrush(grad))
+            p.fillRect(self.rect(), NAVY)       # 選曲と同じ黒
         jr = self.jacket_rect()
         if self._jacket is not None:
             p.setPen(Qt.NoPen)
@@ -260,10 +267,10 @@ class OpenedPage(QWidget):
             p.drawRect(jr)
         else:
             p.setPen(QPen(QColor(255, 255, 255, 150), 1.6 * s))
-            p.setBrush(QColor(10, 18, 32, 150))
+            p.setBrush(QColor(28, 28, 28, 150))
             p.drawRect(jr)
             p.setFont(thin_font(34 * s, QFont.DemiBold))
-            p.setPen(QColor(235, 240, 248))
+            p.setPen(QColor(239, 239, 239))
             p.drawText(jr, Qt.AlignCenter, "No\nImage")
         tx = jr.right() + 56 * s
         avail = w - tx - 80 * s
@@ -282,7 +289,7 @@ class OpenedPage(QWidget):
         p.setFont(cf)
         for name, label, r in self.chip_rects():
             col = QColor(COLORS.get(COURSE_COLOR_KEY.get(name, "fg_dim"), COLORS["fg_dim"]))
-            fill = QColor(10, 20, 36, 190)
+            fill = QColor(29, 29, 29, 190)
             p.setBrush(fill)
             p.setPen(QPen(col, 1.4 * s))
             p.drawRect(r)

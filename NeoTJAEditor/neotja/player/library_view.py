@@ -1,6 +1,6 @@
 """Player の選曲(v15-design/PLAYER_IMPLEMENTATION_PLAN.md「選曲」)。
 
-左に NeoTJAPlayer(TJAを開く・最近開いた楽曲・保存済み楽曲)と登録フォルダ、
+左に NeoTJAPlayer(TJAを開く・最近開いた譜面・保存済み譜面)と登録フォルダ、
 右に選んだものの中身。曲を選んだら song_chosen を出すだけで、その先
 (難易度選択)はここでは扱わない。
 
@@ -13,7 +13,8 @@ import datetime
 import os
 import time
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtCore import (QEasingCurve, Qt, QThread, QTimer, QVariantAnimation,
+                            Signal)
 from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import (QBrush, QColor, QFont, QLinearGradient, QPainter,
                            QPainterPath, QPen)
@@ -29,6 +30,7 @@ from neotja.player.playlist_view import (
     AddModeBar, CourseMarkIcon, CoursePicker, PlaylistDialog, PlaylistRow,
     playlist_jacket_pixmap,
 )
+from neotja.player.pad_nav import DECIDE, DialogPad, MOVE, PadNav
 from neotja.start_screen import ElidedText, GlassCard, wordmark_family
 from neotja.theme import COLORS, glass_colors
 from neotja.theme import with_alpha as _c, rgba as _rgba
@@ -213,7 +215,7 @@ class SongThumb(QWidget):
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QColor(255, 255, 255, 40), 1.0))
         else:
-            p.setBrush(_c(self.tint, 0.18) if self.tint is not None else QColor(10, 20, 36, 150))
+            p.setBrush(_c(self.tint, 0.18) if self.tint is not None else QColor(29, 29, 29, 150))
             p.setPen(QPen(QColor(127, 227, 255, 70), 1.0))
         p.drawRoundedRect(r, rad, rad)
         p.end()
@@ -300,7 +302,7 @@ class PlayMark(QWidget):
                 p.drawRoundedRect(QRectF(x0 + i * (w + gap), base - hgt, w, hgt), 1.5, 1.5)
         else:
             p.setPen(QPen(_c(cyan, 0.75), 1.5))
-            p.setBrush(QColor(10, 20, 36, 150))
+            p.setBrush(QColor(29, 29, 29, 150))
             p.drawEllipse(c, 14.0, 14.0)
             p.setPen(Qt.NoPen)
             p.setBrush(_c(cyan, 0.9))
@@ -414,28 +416,40 @@ class _TextCell(QWidget):
         return f
 
     def paintEvent(self, ev):
-        from PySide6.QtGui import QFontMetrics
         p = QPainter(self)
         r = self.rect()
-        f = self._font(self.px, self.bold)
-        fm = QFontMetrics(f)
+        # 省略の計算は、字・幅・書体が同じなら使い回す(一覧を送るあいだ毎コマ呼ばれる)。
+        key = (r.width(), self._text, self.sub, self.font().key())
+        if self._fit is None or self._fit[0] != key:
+            self._fit = (key,) + self._measure(r.width())
+        f, text, sf, used, sub = self._fit[1:]
         col = self.color() if callable(self.color) else (self.color or COLORS["fg_bright"])
-        text = fm.elidedText(self._text, self.elide, max(10, r.width()))
         p.setFont(f)
         p.setPen(QColor(col))
         flags = self.align | Qt.AlignVCenter
         p.drawText(r, flags, text)
+        if sub:
+            p.setFont(sf)
+            p.setPen(QColor(secondary_color()))
+            p.drawText(r.adjusted(used, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, sub)
+        p.end()
+
+    _fit = None
+
+    def _measure(self, width):
+        """(書体, 省略した字, 副題の書体, 副題の左, 省略した副題)。"""
+        from PySide6.QtGui import QFontMetrics
+        f = self._font(self.px, self.bold)
+        fm = QFontMetrics(f)
+        text = fm.elidedText(self._text, self.elide, max(10, width))
         if self.sub and text == self._text and self.align == Qt.AlignLeft:
             used = fm.horizontalAdvance(text) + 12
-            left = r.width() - used
+            left = width - used
             if left > 30:
                 sf = self._font(self.sub_px, False)
-                sm = QFontMetrics(sf)
-                p.setFont(sf)
-                p.setPen(QColor(secondary_color()))
-                p.drawText(r.adjusted(used, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter,
-                           sm.elidedText(self.sub, Qt.ElideRight, left))
-        p.end()
+                return f, text, sf, used, QFontMetrics(sf).elidedText(
+                    self.sub, Qt.ElideRight, left)
+        return f, text, f, 0, ""
 
 
 class CourseCell(QWidget):
@@ -498,6 +512,10 @@ class SongRow(QWidget):
 
     #: 追加したときに光らせる長さ(ms)。
     FLASH_MS = 650
+    #: 選んだ帯が滑ってくる途中(帯は RowList が描くので、行は描かない)。
+    gliding = False
+    #: ほかの行(戻るなど)を選んでいるあいだは、選んだ曲の帯を出さない。
+    muted = False
     _flash = False
 
     def __init__(self, path, title, *, saved=None, removable=False,
@@ -621,6 +639,9 @@ class SongRow(QWidget):
     def matches(self, q):
         return song_lists.matches(q, self.info, self.path)
 
+    #: 並べ替えで持っている行か(プレイリストの編集)。
+    held = False
+
     def set_chosen(self, on, playing=True):
         self._accent = bool(on)
         self.mark.set_state(None if not on else ("playing" if playing else "paused"))
@@ -664,15 +685,15 @@ class SongRow(QWidget):
     def paintEvent(self, ev):
         p = QPainter(self)
         r = self.rect()
-        if self._flash:
-            p.fillRect(r, _c(CYAN, 0.20))
-        elif self._accent:
+        if self._flash or self.held:
+            p.fillRect(r, _c(CYAN, 0.30 if self.held else 0.20))
+        elif self._accent and not self.gliding and not self.muted:
             p.fillRect(r, _c(CYAN, 0.10))
         elif self._hover and not self.missing:
             p.fillRect(r, QColor(255, 255, 255, 10))
         # 下の細い線(表の区切り)。
         p.fillRect(QRectF(0, r.height() - 1, r.width(), 1), QColor(255, 255, 255, 18))
-        if self._accent or self._flash:
+        if (self._accent and not self.gliding and not self.muted) or self._flash or self.held:
             p.fillRect(QRectF(0, 0, 3, r.height()), CYAN)
         if self.hasFocus() and not self._accent:
             p.setPen(QPen(_c(COLORS["accent"], 0.9), 1))
@@ -686,7 +707,7 @@ class SongRow(QWidget):
             return
         b.setText("★" if self._saved else "☆")
         b.setProperty("on", bool(self._saved))
-        b.setToolTip("保存済み楽曲から外す" if self._saved else "保存済み楽曲に追加")
+        b.setToolTip("保存済み譜面から外す" if self._saved else "保存済み譜面に追加")
         b.style().unpolish(b)
         b.style().polish(b)
 
@@ -890,6 +911,10 @@ class PlaylistSongRow(SongRow):
             return
         super().mouseReleaseEvent(ev)
 
+    def set_index(self, i):
+        self.index = i
+        self.num.setText(str(i + 1))
+
     def _show_course(self):
         """難易度の欄はプレイリストに保存したコース(★はその譜面のレベル)。"""
         if self.missing or getattr(self, "course_cell", None) is None:
@@ -999,6 +1024,44 @@ class FolderRow(TableRow):
         super().keyPressEvent(ev)
 
 
+class BackRow(TableRow):
+    """一覧の先頭の「戻る」。一段上へ、いちばん上なら左の列へ。"""
+
+    opened = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(height=ROW_HEIGHT, parent=parent)
+        self.setObjectName("backRow")
+        h = table_row_layout(self, ROW_MARGINS, ROW_SPACING)
+        arrow = QLabel("‹")
+        arrow.setObjectName("chevron")
+        arrow.setFixedWidth(COLW["thumb"])
+        arrow.setAlignment(Qt.AlignCenter)
+        h.addWidget(arrow)
+        self.title = InlineText("戻る", 15, True)
+        h.addWidget(self.title, 1)
+
+    def click(self):
+        self.opened.emit()
+
+    def refresh_theme(self):
+        self.title.refresh()
+
+    def mousePressEvent(self, ev):
+        if ev.button() == Qt.LeftButton:
+            self.click()
+            ev.accept()
+            return
+        super().mousePressEvent(ev)
+
+    def keyPressEvent(self, ev):
+        if ev.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+            self.click()
+            ev.accept()
+            return
+        super().keyPressEvent(ev)
+
+
 class GenreRow(TableRow):
     """ジャンル(box.def のあるフォルダ)の1行。色は小さな四角、題、ジャンル名
     (題と違うときだけ、同じ行に淡く)、右に ›。"""
@@ -1076,26 +1139,47 @@ class _DropCard(GlassCard):
         p.end()
 
 
+#: 小さな窓の押すところ。選んでいるものだけ水色の枠にする。
+_DIALOG_BUTTON_QSS = """
+QPushButton, QPushButton#primary {
+    background: #2e2e2e; color: #f0f0f0; border: 2px solid #4c4c4c; border-radius: 3px;
+    padding: 6px 16px; font-weight: bold; }
+QPushButton:hover, QPushButton#primary:hover { background: #3a3a3a; }
+QPushButton:disabled { color: #767676; border-color: #363636; background: #262626; }
+QPushButton:focus, QPushButton#primary:focus { border-color: #7fe3ff; }
+"""
+
+
 class _GlassDialog(QDialog):
-    """選曲で出す小さな窓の見た目(縁のない平らな板)。"""
+    """選曲で出す小さな窓の見た目(縁のない平らな板)。太鼓のキーでも動く。"""
+
+    #: 開いた直後に太鼓のキーを受けない間(ms)。
+    PAD_HOLD_MS = 0
+    _pad = None
+
+    def pad_decided(self):
+        """太鼓のキーで決めて閉じたか(音はもう鳴っている)。"""
+        return self._pad is not None and self._pad.decided
+
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        if self._pad is None:
+            self.setStyleSheet(self.styleSheet() + _DIALOG_BUTTON_QSS)
+        self._pad = DialogPad(self, self.PAD_HOLD_MS)
+        self._pad.shown()
+
+    def keyPressEvent(self, ev):
+        if self._pad is not None and self._pad.key(ev):
+            ev.accept()
+            return
+        super().keyPressEvent(ev)
 
     def paintEvent(self, ev):
-        g = glass_colors()
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        p.setPen(QPen(g["accent_border"], 1))
-        p.setBrush(QColor(COLORS["bg"]))
-        p.drawRoundedRect(rect, 14, 14)
-        p.setBrush(g["fill"])
-        p.drawRoundedRect(rect, 14, 14)
-        hl = QLinearGradient(rect.left(), 0, rect.right(), 0)
-        hl.setColorAt(0, _c(g["highlight"], 0))
-        hl.setColorAt(0.5, g["highlight"])
-        hl.setColorAt(1, _c(g["highlight"], 0))
-        p.setPen(QPen(QBrush(hl), 1))
-        p.drawLine(QPointF(rect.left() + 14, rect.top() + 1),
-                   QPointF(rect.right() - 14, rect.top() + 1))
+        p.setPen(QPen(QColor(255, 255, 255, 68), 1))
+        p.setBrush(QColor(33, 33, 33))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 4, 4)
         p.end()
 
 
@@ -1131,6 +1215,45 @@ class ConfirmDialog(_GlassDialog):
         # 消すほうへ Enter 一つで進まないよう、最初はキャンセルに置く。
         self.btn_cancel.setDefault(True)
         self.btn_cancel.setFocus()
+
+
+class ActionDialog(_GlassDialog):
+    """見出しと、縦に並んだ押すところ。押したものの名前が chosen に入る。"""
+
+    def __init__(self, heading, actions, parent=None):
+        """actions: [(名前, 字, 押せるか)]。いちばん下に「戻る」が付く。"""
+        super().__init__(parent)
+        self.setObjectName("confirmDialog")
+        self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setModal(True)
+        self.setFixedWidth(340)
+        self.chosen = None
+        v = QVBoxLayout(self)
+        v.setContentsMargins(30, 24, 30, 24)
+        v.setSpacing(8)
+        head = ElidedText(heading, "fg_bright", 16, bold=True, elide=True)
+        v.addWidget(head)
+        v.addSpacing(8)
+        self.buttons = {}
+        for key, text, on in actions:
+            b = QPushButton(text)
+            b.setEnabled(on)
+            b.setMinimumHeight(38)
+            b.clicked.connect(lambda _=False, k=key: self._pick(k))
+            v.addWidget(b)
+            self.buttons[key] = b
+        self.btn_cancel = QPushButton("戻る")
+        self.btn_cancel.setMinimumHeight(38)
+        self.btn_cancel.clicked.connect(self.reject)
+        v.addWidget(self.btn_cancel)
+        from neotja.start_screen import StartScreen
+        self.setStyleSheet(StartScreen._qss() + library_qss())
+        next(b for b in (*self.buttons.values(), self.btn_cancel) if b.isEnabled()).setFocus()
+
+    def _pick(self, key):
+        self.chosen = key
+        self.accept()
 
 
 class CategoryDialog(_GlassDialog):
@@ -1220,8 +1343,30 @@ class _FolderIcon(QWidget):
         p.end()
 
 
+class _Glide(QWidget):
+    """選んだ行の帯。前の行から次の行へ滑るあいだだけ、行の上に出す。"""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.hide()
+
+    def paintEvent(self, ev):
+        p = QPainter(self)
+        p.fillRect(self.rect(), _c(CYAN, 0.12))
+        p.fillRect(QRectF(0, 0, 3, self.height()), CYAN)
+        p.end()
+
+
 class RowList(QScrollArea):
     """行を縦に並べるスクロール領域。空なら「なし」だけ。"""
+
+    #: 選んだ帯と一覧が滑る長さ、一覧が入ってくる長さ(ms)。
+    GLIDE_MS = 90
+    ENTER_MS = 140
+    ENTER_PX = 56
+    #: 途中にも「戻る」を挟む間隔(行)。
+    BACK_EVERY = 10
 
     def __init__(self, parent=None, spacing=0):
         super().__init__(parent)
@@ -1236,6 +1381,8 @@ class RowList(QScrollArea):
         # 曲の表は行どうしを詰める(区切りは行の下の細い線)。カードを並べる
         # 一覧(プレイリスト)は間を空ける。
         self._v.setSpacing(spacing)
+        self.back = BackRow()
+        self._v.addWidget(self.back)
         self.empty = QLabel("なし")
         self.empty.setObjectName("empty")
         self.empty.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
@@ -1243,23 +1390,157 @@ class RowList(QScrollArea):
         self._v.addStretch(1)
         self.setWidget(inner)
         self._rows = []
+        self._mids = []         # 途中の「戻る」(出ているもの・控え)
+        self._glide = _Glide(inner)
+        self._glide_row = None
+        self._glide_anim = QVariantAnimation(self)
+        self._glide_anim.setDuration(self.GLIDE_MS)
+        self._glide_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._glide_anim.valueChanged.connect(self._glide.setGeometry)
+        self._glide_anim.finished.connect(self._end_glide)
+        self._scroll_anim = QVariantAnimation(self)
+        self._scroll_anim.setDuration(self.GLIDE_MS + 10)
+        self._scroll_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._scroll_anim.valueChanged.connect(self._on_scroll_value)
+        self._enter_anim = QVariantAnimation(self)
+        self._enter_anim.setDuration(self.ENTER_MS)
+        self._enter_anim.setEndValue(0)
+        self._enter_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._enter_anim.valueChanged.connect(self._on_enter_value)
+
+    def _on_scroll_value(self, v):
+        self.verticalScrollBar().setValue(int(v))
+
+    def _on_enter_value(self, v):
+        self.widget().move(int(v), self.widget().y())
+
+    def hideEvent(self, ev):
+        self._scroll_anim.stop()
+        self._enter_anim.stop()
+        self.widget().move(0, self.widget().y())
+        self._end_glide()
+        super().hideEvent(ev)
+
+    def _end_glide(self):
+        self._glide_anim.stop()
+        self._glide.hide()
+        row, self._glide_row = self._glide_row, None
+        if row is not None:
+            row.gliding = False
+            row.update()
+
+    def glide(self, old, new):
+        """選んだ帯を old の行から new の行へ滑らせる。滑っている途中なら
+        いまの位置から続ける。"""
+        start = self._glide.geometry() if self._glide.isVisible() else (
+            old.geometry() if old is not None and self.holds(old)
+            else None)
+        self._end_glide()
+        if start is None or not self.isVisible():
+            return
+        new.gliding = True
+        self._glide_row = new
+        self._glide.setGeometry(start)
+        self._glide.show()
+        self._glide.raise_()
+        self._glide_anim.setStartValue(start)
+        self._glide_anim.setEndValue(new.geometry())
+        self._glide_anim.start()
+
+    def center_on(self, row):
+        """row が真ん中へ来るように、なめらかに送る。"""
+        sb = self.verticalScrollBar()
+        y = row.geometry().center().y() - self.viewport().height() // 2
+        y = max(sb.minimum(), min(sb.maximum(), y))
+        self._scroll_anim.stop()
+        self._scroll_anim.setStartValue(sb.value())
+        self._scroll_anim.setEndValue(y)
+        self._scroll_anim.start()
+
+    def enter(self, step=1):
+        """一覧の中身が横から入ってくる(step +1 右から / -1 左から)。"""
+        if not self.isVisible():
+            return
+        self._enter_anim.stop()
+        self._enter_anim.setStartValue(int(step * self.ENTER_PX))
+        self._enter_anim.start()
+
+    def wheelEvent(self, ev):
+        self._scroll_anim.stop()        # 手で送ったら、そちらに従う
+        super().wheelEvent(ev)
 
     def rows(self):
         return list(self._rows)
 
+    def is_back(self, w):
+        return w is self.back or any(w is m for m in self._mids)
+
+    def holds(self, w):
+        return self.is_back(w) or w in self._rows
+
+    def pad_rows(self):
+        """途中の「戻る」も入れた、見える順の行。"""
+        out, n = [], 0
+        for r in self._shown():
+            if n and n % self.BACK_EVERY == 0:
+                out.append(self._mids[n // self.BACK_EVERY - 1])
+            out.append(r)
+            n += 1
+        return out
+
+    def _shown(self):
+        """絞り込みで残っている行。足したばかりの行は画面に出るまで isHidden() が
+        True のままなので、それでは数えられない。"""
+        return [r for r in self._rows if not getattr(r, "filtered_out", False)]
+
+    def _mid(self, k):
+        """k 番目の途中の「戻る」。無ければ作る。"""
+        while len(self._mids) <= k:
+            m = BackRow()
+            m.hide()
+            m.opened.connect(self.back.opened)
+            self._mids.append(m)
+        return self._mids[k]
+
+    def _place_mids(self):
+        """見えている行を数えて、途中の「戻る」を置き直す。"""
+        for m in self._mids:
+            self._v.removeWidget(m)
+            m.hide()
+        for k, r in enumerate(self._shown()[self.BACK_EVERY::self.BACK_EVERY]):
+            m = self._mid(k)
+            self._v.insertWidget(self._v.indexOf(r), m)
+            m.show()
+
     def clear(self):
+        self._scroll_anim.stop()
+        self._end_glide()
         for r in self._rows:
             r.setParent(None)
             r.deleteLater()
         self._rows = []
+        self._place_mids()
         self.empty.setVisible(True)
 
     def add(self, row):
         if isinstance(row, SongRow):
             row.order = len(self._rows)
+        n = len(self._rows)
+        if n and n % self.BACK_EVERY == 0:
+            mid = self._mid(n // self.BACK_EVERY - 1)
+            self._v.insertWidget(self._v.count() - 1, mid)
+            # 足した行は少し遅れて出る。「戻る」だけ先に見えないよう合わせる。
+            QTimer.singleShot(0, lambda: self._show_mid(mid))
         self._v.insertWidget(self._v.count() - 1, row)
         self._rows.append(row)
         self.empty.setVisible(False)
+
+    def _show_mid(self, mid):
+        try:
+            if self._v.indexOf(mid) >= 0:
+                mid.show()
+        except RuntimeError:
+            pass                # 待っているあいだに画面ごと片付いた
 
     def sort_songs(self, mode, reverse):
         """曲の行だけ並べ替える。ジャンルとフォルダは上に、名前順のまま。"""
@@ -1272,18 +1553,23 @@ class RowList(QScrollArea):
         new = others + [t[3] for t in ordered]
         if new == self._rows:
             return
+        self._end_glide()
         for r in new:
             self._v.removeWidget(r)
         for r in new:
             self._v.insertWidget(self._v.count() - 1, r)
         self._rows = new
+        self._place_mids()
 
     def apply_filter(self, q):
+        self._end_glide()
         shown = 0
         for r in self._rows:
             ok = r.matches(q)
+            r.filtered_out = not ok
             r.setVisible(ok)
             shown += ok
+        self._place_mids()
         self.empty.setVisible(shown == 0)
 
 
@@ -1291,6 +1577,21 @@ class PlaylistRowList(RowList):
     """プレイリストの曲の一覧。行を引きずって落とすと並べ替え(moved)。"""
 
     moved = Signal(int, int)   # (元の番目, 新しい番目)
+
+    def shift_row(self, src, dst):
+        """src 番目の行を dst 番目へ動かす(見た目と番号だけ。保存はしない)。"""
+        row = self._rows.pop(src)
+        self._rows.insert(dst, row)
+        for m in self._mids:
+            self._v.removeWidget(m)
+        self._v.removeWidget(row)
+        nxt = self._rows[dst + 1] if dst + 1 < len(self._rows) else None
+        self._v.insertWidget(self._v.count() - 1 if nxt is None else self._v.indexOf(nxt), row)
+        for i, r in enumerate(self._rows):
+            if r.index != i:
+                r.set_index(i)
+        self._place_mids()
+        self._v.activate()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1375,6 +1676,8 @@ class NavButton(QPushButton):
         self.setProperty("kind", kind)
         #: ジャンル(box.def)の色。あれば文字の左に小さな丸を出す。
         self.dot_color = None
+        # 長い名前で列を広げない(入らないぶんは … にする)。
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
 
     def set_dot_color(self, color):
         self.dot_color = QColor(color) if color else None
@@ -1382,7 +1685,14 @@ class NavButton(QPushButton):
         self.update()
 
     def paintEvent(self, ev):
-        super().paintEvent(ev)
+        from PySide6.QtWidgets import QStyle, QStyleOptionButton, QStylePainter
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        room = self.style().subElementRect(QStyle.SE_PushButtonContents, opt, self).width()
+        opt.text = self.fontMetrics().elidedText(self.text(), Qt.ElideRight, room)
+        sp = QStylePainter(self)
+        sp.drawControl(QStyle.CE_PushButton, opt)
+        sp.end()
         if self.dot_color is not None:
             p = QPainter(self)
             p.setRenderHint(QPainter.Antialiasing)
@@ -1404,6 +1714,7 @@ class CategoryHead(QLabel):
         self.name = name
         self.setObjectName("category")
         self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
         self.collapsed = bool(collapsed)
         #: この見出しの下の項目(NavButton)。
         self.navs = []
@@ -1416,16 +1727,31 @@ class CategoryHead(QLabel):
 
     def mousePressEvent(self, ev):
         if ev.button() == Qt.LeftButton:
-            self.set_collapsed(not self.collapsed)
-            self.toggled.emit(self.name, self.collapsed)
+            self.click()
             ev.accept()
             return
         super().mousePressEvent(ev)
+
+    def click(self):
+        self.set_collapsed(not self.collapsed)
+        self.toggled.emit(self.name, self.collapsed)
+
+    def focusInEvent(self, ev):
+        super().focusInEvent(ev)
+        self.update()
+
+    def focusOutEvent(self, ev):
+        super().focusOutEvent(ev)
+        self.update()
 
     def paintEvent(self, ev):
         super().paintEvent(ev)
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
+        if self.hasFocus():
+            p.setPen(QPen(QColor(COLORS["accent"]), 1))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(COLORS["fg_dim"]))
         cx, cy, r = self.width() - 12.0, self.height() / 2.0, 4.5
@@ -1577,8 +1903,10 @@ class LibraryView(QWidget):
     song_selected = Signal(str)
     #: 「TJAを開く」でファイルを選んだ(開いた曲の画面へ)。
     file_opened = Signal(str)
-    #: 操作音の合図("pi")。鳴らすのは PlayerHost(ui_sound)。
+    #: 操作音の合図("don" 決定 / "ka" 選ぶ)。鳴らすのは PlayerHost(ui_sound)。
     sound_requested = Signal(str)
+    #: プレイリストの録画が終わった (題, PlaylistRecorder の結果)。
+    record_finished = Signal(str, object)
     #: 右に出す一覧を替えた(カテゴリ・ジャンル・フォルダの段・検索の結果)。
     #: 試聴を止める合図(PlayerHost)。
     list_switched = Signal()
@@ -1618,7 +1946,11 @@ class LibraryView(QWidget):
         side_scroll.setWidgetResizable(True)
         side_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         side_scroll.viewport().setAutoFillBackground(False)
+        # 長いフォルダ名で中身が列より広くなると、キーで送ったときに横へずれた。
+        side_scroll.horizontalScrollBar().valueChanged.connect(
+            lambda v: v and side_scroll.horizontalScrollBar().setValue(0))
         side_v.addWidget(side_scroll)
+        self.side_scroll = side_scroll
         side_inner = QWidget()
         side_inner.setObjectName("sideInner")
         side_scroll.setWidget(side_inner)
@@ -1627,14 +1959,14 @@ class LibraryView(QWidget):
         sv.setSpacing(2)
         # 上の4つは見出しなしの1つのまとまり(選んだものは塗り)。その下に細い線、
         # 続いてシミュレーターごとの小さな見出しと登録フォルダ。
-        self.nav_open = NavButton("TJAを開く", "open")
-        self.nav_recent = NavButton("最近開いた楽曲", "recent")
-        self.nav_saved = NavButton("保存済み楽曲", "saved")
+        self.nav_open = NavButton("TJAを直接開く", "open")
+        self.nav_recent = NavButton("最近開いた譜面", "recent")
+        self.nav_saved = NavButton("保存済み譜面", "saved")
         self.nav_playlists = NavButton("プレイリスト", "playlists")
         for b in (self.nav_open, self.nav_recent, self.nav_saved, self.nav_playlists):
             b.setProperty("top", True)
             b.clicked.connect(lambda _=False, k=b.kind: self.show_section(k))
-            b.clicked.connect(self._pi)
+            b.clicked.connect(self._don)
             sv.addWidget(b)
         sv.addSpacing(16)
         self.side_rule = QFrame()
@@ -1658,7 +1990,7 @@ class LibraryView(QWidget):
         self.btn_add_folder = QPushButton("＋  フォルダを追加")
         self.btn_add_folder.setObjectName("addFolder")
         self.btn_add_folder.setCursor(Qt.PointingHandCursor)
-        self.btn_add_folder.clicked.connect(self._pi)
+        self.btn_add_folder.clicked.connect(self._don)
         self.btn_add_folder.clicked.connect(self.add_folder)
         sv.addWidget(self.btn_add_folder)
         sv.addStretch(1)
@@ -1671,18 +2003,18 @@ class LibraryView(QWidget):
         right_v.setSpacing(0)
         #: 「曲を追加」のあいだだけ出す帯(追加先の題と「完了」)。
         self.add_bar = AddModeBar()
-        self.add_bar.done.connect(self._pi)
+        self.add_bar.done.connect(self._don)
         self.add_bar.done.connect(self.end_add_mode)
         self.add_bar.hide()
         right_v.addWidget(self.add_bar)
         #: プレイリストを録画しているあいだの帯。
         from neotja.player.playlist_view import RecordBar
         self.record_bar = RecordBar()
-        self.record_bar.cancel_requested.connect(self._pi)
+        self.record_bar.cancel_requested.connect(self._don)
         self.record_bar.cancel_requested.connect(self.cancel_playlist_record)
-        self.record_bar.open_requested.connect(self._pi)
+        self.record_bar.open_requested.connect(self._don)
         self.record_bar.open_requested.connect(self._open_record_folder)
-        self.record_bar.close_requested.connect(self._pi)
+        self.record_bar.close_requested.connect(self._don)
         self.record_bar.close_requested.connect(self.record_bar.hide)
         self.record_bar.hide()
         right_v.addWidget(self.record_bar)
@@ -1711,7 +2043,7 @@ class LibraryView(QWidget):
         self.btn_open_file = QPushButton("ファイルを選択…")
         self.btn_open_file.setObjectName("primary")
         self.btn_open_file.setCursor(Qt.PointingHandCursor)
-        self.btn_open_file.clicked.connect(self._pi)
+        self.btn_open_file.clicked.connect(self._don)
         self.btn_open_file.clicked.connect(self.open_file)
         bh = QHBoxLayout()
         bh.addWidget(self.btn_open_file)
@@ -1721,7 +2053,7 @@ class LibraryView(QWidget):
         self.page_open.v.addStretch(1)
         self.pages.addWidget(self.page_open)
 
-        self.page_recent = _Page("最近開いた楽曲")
+        self.page_recent = _Page("最近開いた譜面")
         self.page_recent.add_search()
         self.page_recent.add_sort(song_lists.SORT_MODES, RECENT_COLS)
         self.page_recent.sort.changed.connect(
@@ -1729,21 +2061,21 @@ class LibraryView(QWidget):
         # 「履歴を消す」は右の端に小さく(並べ方の見出しから離して)。
         self.btn_clear_recent = QPushButton("履歴を消す")
         self.btn_clear_recent.setObjectName("quiet")
-        self.btn_clear_recent.clicked.connect(self._pi)
+        self.btn_clear_recent.clicked.connect(self._don)
         self.btn_clear_recent.clicked.connect(self.ask_clear_recent)
         self.page_recent.tools.addWidget(self.btn_clear_recent)
         self._clear_dialog = None
         self.recent_list = self.page_recent.add_list()
         self.pages.addWidget(self.page_recent)
 
-        self.page_saved = _Page("保存済み楽曲")
+        self.page_saved = _Page("保存済み譜面")
         self.page_saved.add_search()
         self.page_saved.add_sort(song_lists.SORT_MODES[1:], SAVED_COLS)
         self.page_saved.sort.changed.connect(
             lambda m, r: self._on_sort_changed(False, m, r))
         self.btn_add_saved = QPushButton("楽曲を追加")
         self.btn_add_saved.setObjectName("quiet")
-        self.btn_add_saved.clicked.connect(self._pi)
+        self.btn_add_saved.clicked.connect(self._don)
         self.btn_add_saved.clicked.connect(self.add_saved_files)
         self.page_saved.tools.addWidget(self.btn_add_saved)
         self.saved_list = self.page_saved.add_list()
@@ -1763,7 +2095,7 @@ class LibraryView(QWidget):
         self.btn_new_playlist = QPushButton("＋  プレイリストを作成")
         self.btn_new_playlist.setObjectName("quiet")
         self.btn_new_playlist.setCursor(Qt.PointingHandCursor)
-        self.btn_new_playlist.clicked.connect(self._pi)
+        self.btn_new_playlist.clicked.connect(self._don)
         self.btn_new_playlist.clicked.connect(self.create_playlist)
         self.page_playlists.tools.addStretch(1)
         self.page_playlists.tools.addWidget(self.btn_new_playlist)
@@ -1777,21 +2109,37 @@ class LibraryView(QWidget):
         self.btn_add_songs = QPushButton("＋  曲を追加")
         self.btn_add_songs.setObjectName("flat")
         self.btn_add_songs.setCursor(Qt.PointingHandCursor)
-        self.btn_add_songs.clicked.connect(self._pi)
+        self.btn_add_songs.clicked.connect(self._don)
         self.btn_add_songs.clicked.connect(lambda _=False: self.begin_add_mode())
         self.page_playlist.tools.addWidget(self.btn_add_songs)
         self.btn_play_all = QPushButton("▶  連続再生")
         self.btn_play_all.setObjectName("flat")
         self.btn_play_all.setCursor(Qt.PointingHandCursor)
-        self.btn_play_all.clicked.connect(self._pi)
+        self.btn_play_all.clicked.connect(self._don)
         self.btn_play_all.clicked.connect(lambda _=False: self.open_play_panel())
         #: 「連続再生」の板(押したときに作る)。
         self.play_panel = None
         self.page_playlist.tools.addWidget(self.btn_play_all)
+        #: 編集のあいだだけ出るボタン(題・ジャケット / 削除)と、入る・終わるボタン。
+        self.btn_pl_info = QPushButton("名前・ジャケット")
+        self.btn_pl_delete = QPushButton("プレイリストを削除")
+        self.btn_pl_edit = QPushButton("編集")
+        for b, fn in ((self.btn_pl_info, lambda: self.edit_playlist(self._playlist_id)),
+                      (self.btn_pl_delete, lambda: self.ask_delete_playlist(self._playlist_id)),
+                      (self.btn_pl_edit, lambda: self.set_playlist_edit(not self._pl_edit))):
+            b.setObjectName("flat")
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(self._don)
+            b.clicked.connect(lambda _=False, fn=fn: fn())
+            self.page_playlist.tools.addWidget(b)
+        self.btn_pl_info.hide()
+        self.btn_pl_delete.hide()
         # 題・検索・ボタンを同じ高さの1行にそろえる。
-        for w in (self.page_playlist.search, self.btn_add_songs, self.btn_play_all):
+        tools = (self.btn_add_songs, self.btn_play_all, self.btn_pl_info,
+                 self.btn_pl_delete, self.btn_pl_edit)
+        for w in (self.page_playlist.search,) + tools:
             w.setFixedHeight(36)
-        for b in (self.btn_add_songs, self.btn_play_all):
+        for b in tools:
             b.setStyleSheet("padding-top: 0; padding-bottom: 0;")
         self.playlist_song_list = PlaylistRowList()
         self.playlist_song_list.moved.connect(self.move_playlist_item)
@@ -1826,6 +2174,15 @@ class LibraryView(QWidget):
         self.page_folder.search.textChanged.connect(lambda _t: self._search_timer.start())
         self.pages.addWidget(self.page_folder)
         self._sync_sort_bars()
+        #: 左の列の前後に続けてたどる部品(PlayerHost の「戻る」と音量)。
+        self.side_before = []
+        self.side_after = []
+        self.side_pad = PadNav(self._side_items, self.sound_requested.emit,
+                               first=self._side_first)
+        self._on_side = False
+        for lst in self._song_lists() + (self.playlists_list,):
+            lst.back.opened.connect(lambda *_a: self.sound_requested.emit("back"))
+            lst.back.opened.connect(self.pad_back)
 
         if song_lists.migrate_folders(self.cfg):
             self._save()
@@ -1842,11 +2199,252 @@ class LibraryView(QWidget):
         self.page_saved.sort.set_state(m, r)
         self.page_folder.sort.set_state(m, r)
 
-    def _pi(self, *_args):
-        self.sound_requested.emit("pi")
+    def _don(self, *_args):
+        self.sound_requested.emit("don")
+
+    def _row_sound(self, path, index=-1):
+        """曲の行を押した音。別の曲へ移ったら縁、選んでいる曲を決めたら面。"""
+        same = (bool(self._chosen) and self._chosen_index == index
+                and song_lists.path_key(path) == song_lists.path_key(self._chosen))
+        self.sound_requested.emit("don" if same or self._add_target else "ka")
+
+    # ------------------------------------------------------------------
+    # 太鼓のキー(D 前へ / K 次へ / F・J 決定)
+    #: 同じ縁を続けて叩いたとみなす間(秒)と、そのとき進む曲数。
+    PAD_DOUBLE_SEC = 0.2
+    PAD_JUMP = 7
+    _pad_last = (None, 0.0)
+    #: まとめて進む音が鳴っているあいだ受け付けない縁 (キー, いつまで)。
+    #: 反対の縁を叩くと外れる(利用者の指定 2027-01-01)。
+    _pad_lock = (None, 0.0)
+    #: まとめて進む音の長さ(秒)を返す呼び出し(PlayerHost が入れる)。
+    jump_seconds = None
+    _cursor = None
+
+    def current_list(self):
+        """いま右に出ている一覧。無い画面(TJAを開く)なら None。"""
+        for lst in self._song_lists() + (self.playlists_list,):
+            if lst.isVisible():
+                return lst
+        return None
+
+    def focus_list(self):
+        """キーの受け口を一覧へ(検索の欄に入ったままにしない)。"""
+        self._on_side = False
+        row = self._cursor_row(self.current_list())
+        (row or self.pages.currentWidget()).setFocus()
+
+    # 左の列
+    def _side_items(self):
+        out = list(self.side_before) + [self.nav_open]
+        if self.pages.currentWidget() is self.page_open:
+            out.append(self.btn_open_file)
+        out += [self.nav_recent, self.nav_saved, self.nav_playlists]
+        for head in self.category_labels:
+            out += [head] + head.navs
+        return out + [self.btn_add_folder] + list(self.side_after)
+
+    def _side_first(self):
+        return next((b for b in self._all_navs() if b.isChecked() and b.isVisible()),
+                    self.nav_open)
+
+    def pad_back(self):
+        """一覧の「戻る」。一段上へ、いちばん上なら左の列へ。"""
+        self._cursor = None
+        page = self.pages.currentWidget()
+        if page is self.page_playlist:
+            self.show_section("playlists")
+            return
+        if page is self.page_folder:
+            if self.folder_stack.currentWidget() is self.search_list:
+                self.page_folder.search.clear()
+                self._run_folder_search()
+                self.focus_list()
+                return
+            if (self._folder_dir and self._folder_root
+                    and song_lists.path_key(self._folder_dir)
+                    != song_lists.path_key(self._folder_root)):
+                self.open_dir(os.path.dirname(os.path.normpath(self._folder_dir)))
+                return
+        self._mute_chosen(False)
+        self._on_side = True
+        self._side_first().setFocus(Qt.TabFocusReason)
+
+    def focus_side(self):
+        """キーの受け口を左の列へ。"""
+        self._on_side = True
+        nav = self._side_first()
+        (nav if nav in self.folder_navs else self.btn_add_folder).setFocus(Qt.TabFocusReason)
+
+    def show_folders(self):
+        """入口の「フォルダから選ぶ」。前に見ていたフォルダか、いちばん上のもの。"""
+        sec = self.current_section()
+        if isinstance(sec, tuple):
+            return
+        if self.folder_navs:
+            self.show_section("folder", self.folder_navs[0].path)
+
+    def _mute_chosen(self, on):
+        """曲以外を選んでいるあいだ、選んだ曲の帯は出さない(帯は1つだけ)。"""
+        lst = self.current_list()
+        for r in ([] if lst is None else lst.rows()):
+            on_r = bool(on) and getattr(r, "_accent", False)
+            if getattr(r, "muted", False) != on_r:
+                r.muted = on_r
+                r.update()
+
+    def _list_items(self, lst):
+        """一覧でたどる順。戻る・その画面のボタン・行。"""
+        tools = []
+        page = self.pages.currentWidget()
+        if page is self.page_playlists:
+            tools = [self.btn_new_playlist]
+        elif page is self.page_playlist:
+            tools = [self.btn_add_songs, self.btn_play_all, self.btn_pl_info,
+                     self.btn_pl_delete, self.btn_pl_edit]
+        if self._add_target:
+            tools.insert(0, self.add_bar.btn_done)
+        bar = self.record_bar
+        tools += [bar.btn_cancel, bar.btn_open, bar.btn_close]
+        return ([lst.back] + [b for b in tools if b.isVisible() and b.isEnabled()]
+                + [r for r in lst.pad_rows()
+                   if self._pl_edit or not getattr(r, "missing", False)])
+
+    def _cursor_row(self, lst):
+        if lst is None:
+            return None
+        rows = [r for r in lst.rows() if not r.isHidden()]
+        if self._cursor is not None and any(
+                r is self._cursor for r in rows + self._list_items(lst)):
+            return self._cursor
+        return next((r for r in rows if getattr(r, "_accent", False)), None)
+
+    def pad_key(self, key, repeat=False):
+        """選曲の太鼓のキー。使ったら True。"""
+        if key == Qt.Key_Escape and self._held is not None:
+            self.drop_held(cancel=True)
+            return True
+        lst = self.current_list()
+        if key in MOVE or key in DECIDE:
+            if lst is None or self._on_side:
+                if key in MOVE:
+                    self.side_pad.move(MOVE[key])
+                    w = self.side_pad.current()
+                    if w is not None and self.side_scroll.isAncestorOf(w):
+                        self.side_scroll.ensureWidgetVisible(w, 0, 40)
+                elif not repeat:
+                    self.side_pad.decide()
+                return True
+        if key in (Qt.Key_D, Qt.Key_K):
+            import time
+            d = 1 if key == Qt.Key_K else -1
+            now = time.monotonic()
+            held, until = self._pad_lock
+            if held == key and now < until:
+                return True
+            self._pad_lock = (None, 0.0)
+            last, at = self._pad_last
+            n = 1
+            if not repeat:
+                if last == key and now - at < self.PAD_DOUBLE_SEC:
+                    # 1打目でもう1曲動いているので、合わせて7曲になるように。
+                    # 1打目が途中の「戻る」に乗っていたら、曲はまだ動いていない。
+                    on_mid = lst.is_back(self._cursor) and self._cursor is not lst.back
+                    n = self.PAD_JUMP - (0 if on_mid else 1)
+                self._pad_last = (key, now)
+                if n > 1:
+                    sec = self.jump_seconds() if self.jump_seconds is not None else 0.35
+                    self._pad_lock = (key, now + sec)
+                    self._pad_last = (None, 0.0)
+            self.pad_move(d * n)
+            return True
+        if key in (Qt.Key_F, Qt.Key_J):
+            if not repeat:
+                self._pad_lock = (None, 0.0)
+                self.pad_decide()
+            return True
+        return False
+
+    def pad_move(self, n):
+        lst = self.current_list()
+        if lst is None:
+            return
+        if self._held is not None:
+            self._shift_held(n)
+            return
+        rows = self._list_items(lst)
+        cur = self._cursor_row(lst)
+        if abs(n) > 1:          # まとめて進むときは、途中の「戻る」を数えない
+            rows = [r for r in rows
+                    if r is cur or r is lst.back or not lst.is_back(r)]
+        i = next((k for k, r in enumerate(rows) if r is cur), None)
+        if i is None:           # 最初の1打は、いちばん上(下)の行へ
+            top = next((k for k, r in enumerate(rows) if r in lst.rows()), 0)
+            i = top if n > 0 else len(rows) - 1
+        else:
+            i = (i + n) % len(rows)
+        row = rows[i]
+        if row is cur:
+            return
+        self.sound_requested.emit("jump" if abs(n) > 1 else "ka")
+        self._cursor = row
+        row.setFocus(Qt.OtherFocusReason)
+        if isinstance(row, SongRow) and not self._add_target and not row.missing:
+            course = getattr(row, "course", None)
+            self._select(row.path, getattr(row, "index", -1), course)
+        self._mute_chosen(not isinstance(row, SongRow) or row.missing)
+        if lst.holds(row):
+            lst.glide(cur, row)
+            lst.center_on(row)
+
+    def pad_decide(self):
+        if self._held is not None:
+            self.sound_requested.emit("don")
+            self.drop_held()
+            return
+        row = self._cursor_row(self.current_list())
+        if row is None:
+            return
+        if hasattr(row, "click"):       # 戻る・その画面のボタン
+            self._by_pad = True
+            try:
+                row.click()
+            finally:
+                self._by_pad = False
+            return
+        if not isinstance(row, SongRow):
+            self._cursor = None
+            row.opened.emit(getattr(row, "path", None) or getattr(row, "pid", ""))
+            return              # 音は opened につないである
+        self.sound_requested.emit("don")
+        if self._pl_edit:
+            self.open_item_actions(row.index)
+        elif self._add_target:
+            self.add_song_to_playlist(self._add_target, row.path)
+        else:
+            self.choose(row.path)
+
+    def _select(self, path, index=-1, course=None):
+        """曲を選ぶ(試聴が始まる)。前に選んでいた行から帯を滑らせる。"""
+        import time
+        lst = self.current_list()
+        old = None if lst is None else next(
+            (r for r in lst.rows() if getattr(r, "_accent", False)), None)
+        self._chosen = path
+        self._chosen_index = index
+        self._chosen_course = course
+        self._last_select = time.monotonic()
+        self._preview_playing = True
+        self._mark_chosen()
+        new = None if lst is None else next(
+            (r for r in lst.rows() if getattr(r, "_accent", False)), None)
+        if new is not None and new is not old:
+            self._cursor = new
+            lst.glide(old, new)
+        self.song_selected.emit(path)
 
     def _on_sort_changed(self, recent_view, mode, reverse):
-        self._pi()
+        self._don()
         song_lists.set_sort_state(self.cfg, mode, reverse, recent_view=recent_view)
         self._save()
         self._sync_sort_bars()
@@ -1880,7 +2478,7 @@ class LibraryView(QWidget):
         return None
 
     def show_default(self):
-        """Player に入ったとき。履歴があれば最近開いた楽曲、無ければ TJAを開く。"""
+        """Player に入ったとき。履歴があれば最近開いた譜面、無ければ TJAを開く。"""
         self.show_section("recent" if song_lists.recent(self.cfg) else "open")
 
     def _list_key(self):
@@ -1899,8 +2497,12 @@ class LibraryView(QWidget):
 
     def show_section(self, kind, folder=None):
         before = self._list_key()
+        self.set_playlist_edit(False)
         self._show_section(kind, folder)
         self._note_switch(before)
+        if self._list_key() != before:
+            self._enter_list(1)
+        self.focus_list()       # 検索の欄へ流れると、太鼓のキーが文字になる
 
     def _show_section(self, kind, folder=None):
         if kind == "open":
@@ -1964,11 +2566,7 @@ class LibraryView(QWidget):
                 return
             self.choose(path)
             return
-        self._chosen = path
-        self._last_select = now
-        self._preview_playing = True
-        self._mark_chosen()
-        self.song_selected.emit(path)
+        self._select(path)
 
     #: 選んでいる曲の試聴を流しているか(行の右の印)。
     _preview_playing = True
@@ -1997,7 +2595,7 @@ class LibraryView(QWidget):
         return self._chosen
 
     def choose(self, path):
-        """曲を選んだ(難易度選択へ)。選んだだけでは「最近開いた楽曲」に
+        """曲を選んだ(難易度選択へ)。選んだだけでは「最近開いた譜面」に
         入れない — 見て回るだけで一覧が埋まってしまうため。入れるのは
         実際に演奏・録画を始めたとき(note_played)。"""
         if not path or not os.path.isfile(path):
@@ -2023,18 +2621,18 @@ class LibraryView(QWidget):
                 r.set_chosen(on, self._preview_playing)
 
     def note_played(self, path):
-        """演奏・録画を始めた曲を「最近開いた楽曲」の先頭へ入れて保存する。"""
+        """演奏・録画を始めた曲を「最近開いた譜面」の先頭へ入れて保存する。"""
         if not path:
             return
         song_lists.add_recent(self.cfg, path)
         self._save()
         self._recent_stale = True
 
-    #: 最近開いた楽曲が、出している一覧より新しくなっているか。
+    #: 最近開いた譜面が、出している一覧より新しくなっているか。
     _recent_stale = False
 
     def refresh_recent(self):
-        """選曲へ戻ったとき。最近開いた楽曲を出していれば作り直す
+        """選曲へ戻ったとき。最近開いた譜面を出していれば作り直す
         (選んだ行の印・検索の文字はそのまま)。"""
         if not self._recent_stale:
             return
@@ -2062,11 +2660,11 @@ class LibraryView(QWidget):
     # 一覧を作る
     def _song_row(self, path, title, **kw):
         row = SongRow(path, title, **kw)
-        row.chosen.connect(self._pi)
+        row.chosen.connect(self._row_sound)
         row.chosen.connect(self.click_song)
-        row.mark_clicked.connect(self._pi)
+        row.mark_clicked.connect(self._don)
         row.mark_clicked.connect(self.toggle_preview)
-        row.save_toggled.connect(self._pi)
+        row.save_toggled.connect(self._don)
         row.save_toggled.connect(self._on_save_toggled)
         row.remove_requested.connect(self.remove_saved)
         row.relink_requested.connect(self.relink_saved)
@@ -2208,7 +2806,7 @@ class LibraryView(QWidget):
 
     def ask_clear_recent(self):
         """「履歴を消す」。確かめの窓を出し(閉じるのを待たない)、
-        「消す」なら最近開いた楽曲を空にする。元の TJA には触らない。"""
+        「消す」なら最近開いた譜面を空にする。元の TJA には触らない。"""
         if self._clear_dialog is not None or not song_lists.recent(self.cfg):
             return
         dlg = ConfirmDialog("履歴を消す", "消す", self)
@@ -2221,7 +2819,8 @@ class LibraryView(QWidget):
         dlg, self._clear_dialog = self._clear_dialog, None
         if dlg is not None:
             dlg.deleteLater()
-        self._pi()
+        if dlg is None or not dlg.pad_decided():
+            self._don()
 
     def clear_recent(self):
         song_lists.clear_recent(self.cfg)
@@ -2295,7 +2894,7 @@ class LibraryView(QWidget):
         for pl in self.playlist_store().items:
             row = PlaylistRow(pl)
             row.jacket.set_pixmap(playlist_jacket_pixmap(pl, self.cfg))
-            row.opened.connect(self._pi)
+            row.opened.connect(self._don)
             row.opened.connect(self.open_playlist)
             row.menu_requested.connect(self._playlist_menu)
             self.playlists_list.add(row)
@@ -2334,12 +2933,12 @@ class LibraryView(QWidget):
             path = item["path"]
             row = PlaylistSongRow(i, item, os.path.splitext(os.path.basename(path))[0],
                                   saved=song_lists.is_saved(self.cfg, path))
-            row.item_clicked.connect(self._pi)
+            row.item_clicked.connect(lambda _i, r=row: self._row_sound(r.path, r.index))
             row.item_clicked.connect(self.click_playlist_item)
             row.item_menu.connect(self._playlist_item_menu)
-            row.mark_clicked.connect(self._pi)
+            row.mark_clicked.connect(self._don)
             row.mark_clicked.connect(self.toggle_preview)
-            row.save_toggled.connect(self._pi)
+            row.save_toggled.connect(self._don)
             row.save_toggled.connect(self._on_save_toggled)
             lst.add(row)
             if row.missing:
@@ -2384,7 +2983,8 @@ class LibraryView(QWidget):
         pid = pl["id"]
         panel.started.connect(lambda opts: self._on_play_panel_start(pid, opts))
         panel.record_requested.connect(lambda opts: self.start_playlist_record(pid, opts))
-        panel.closed.connect(self._pi)
+        panel.closed.connect(self.focus_list)
+        panel.sound_requested.connect(self.sound_requested)
         self.play_panel = panel
         panel.open_at(self.btn_play_all)
         return panel
@@ -2433,7 +3033,7 @@ class LibraryView(QWidget):
             kw["card_sec"] = card_sec
         rec = playlist_record.PlaylistRecorder(
             self.cfg, items, out_dir or playlist_record.playlist_out_dir(pl["title"]),
-            mode=mode, quality=quality, title=pl["title"], parent=self, **kw)
+            mode=mode, quality=quality, title=pl["title"], playlist=pl, parent=self, **kw)
         rec.progress.connect(self.record_bar.set_progress)
         rec.finished.connect(self._on_playlist_record_done)
         self._plrec = rec
@@ -2451,6 +3051,7 @@ class LibraryView(QWidget):
 
     def _on_playlist_record_done(self, result):
         self._plrec_result = result
+        self.record_finished.emit(self._plrec.title if self._plrec is not None else "", result)
         ok = len(result.get("songs") or []) + (1 if result.get("combined") else 0)
         self.record_bar.set_done(ok, len(result.get("failed") or []),
                                  bool(result.get("cancelled")))
@@ -2485,6 +3086,12 @@ class LibraryView(QWidget):
             return
         item = pl["items"][index]
         path = item["path"]
+        if self._held is not None:
+            self.drop_held()
+            return
+        if self._pl_edit:
+            self.open_item_actions(index)
+            return
         if not os.path.isfile(path):
             return
         now = time.monotonic()
@@ -2496,12 +3103,7 @@ class LibraryView(QWidget):
                 return
             self.choose(path)
             return
-        self._chosen = path
-        self._chosen_index = index
-        self._last_select = now
-        self._preview_playing = True
-        self._mark_chosen()
-        self.song_selected.emit(path)
+        self._select(path, index, item.get("course"))
 
     # --- 曲を入れる・外す・並べ替える -----------------------------------
     def _pick_course(self, title, courses, current=None):
@@ -2513,7 +3115,7 @@ class LibraryView(QWidget):
             return courses[0][0]
         if self.course_picker is not None:
             return self.course_picker(title, courses, current)
-        dlg = CoursePicker(title, courses, current, parent=self.window())
+        dlg = CoursePicker(title, courses, current, parent=self)
         try:
             return dlg.course if dlg.exec() == QDialog.Accepted else None
         finally:
@@ -2576,6 +3178,96 @@ class LibraryView(QWidget):
         pid = self._playlist_id
         if not pid or not self.playlist_store().move_item(pid, src, dst):
             return False
+        self._shift_chosen(src, dst)
+        self._fill_playlist_songs(self._current_playlist())
+        return True
+
+    # --- 編集(太鼓のキーでも、並べ替え・外す・難易度・名前・削除ができる) ---
+    #: 編集のあいだか / 並べ替えで持っている行と、持ったときの番目。
+    _pl_edit = False
+    _held = None
+    _held_from = 0
+
+    def set_playlist_edit(self, on):
+        on = bool(on)
+        if on == self._pl_edit:
+            return
+        if not on:
+            self.drop_held()
+        self._pl_edit = on
+        for b in (self.btn_add_songs, self.btn_play_all):
+            b.setVisible(not on)
+        for b in (self.btn_pl_info, self.btn_pl_delete):
+            b.setVisible(on)
+        self.btn_pl_edit.setText("完了" if on else "編集")
+        self.page_playlist.search.setVisible(not on)
+        self.page_playlist.search.clear()      # 絞り込んだままだと番目がずれる
+        self._cursor = self.btn_pl_edit
+        self.btn_pl_edit.setFocus(Qt.OtherFocusReason)
+        self._mute_chosen(True)
+
+    def open_item_actions(self, index):
+        """編集のあいだに曲を決めた: 移動 / 難易度を変更 / 外す。"""
+        rows = self.playlist_song_list.rows()
+        if self._held is not None or not 0 <= index < len(rows):
+            return
+        row = rows[index]
+        key = self.exec_actions(row.info.get("title") or "", [
+            ("move", "移動", len(rows) > 1),
+            ("course", "難易度を変更", not row.missing
+             and len(row.info.get("courses") or []) > 1),
+            ("remove", "外す", True)])
+        if key == "move":
+            self._held, self._held_from = row, index
+            row.held = True
+            row.update()
+            self._cursor = row
+            row.setFocus(Qt.OtherFocusReason)
+        elif key == "course" and self.change_playlist_item_course(index):
+            self._cursor_to(index)
+        elif key == "remove" and self.remove_playlist_item(index):
+            self._cursor_to(index)
+
+    def exec_actions(self, heading, actions):
+        """小さな窓で1つ選んでもらう。やめたら None(試験は差し替える)。"""
+        dlg = ActionDialog(heading, actions, self)
+        try:
+            return dlg.chosen if dlg.exec() == QDialog.Accepted else None
+        finally:
+            dlg.deleteLater()
+
+    def _cursor_to(self, index):
+        """作り直した一覧で、index 番目(無ければ最後)の行を選んだところにする。"""
+        rows = self.playlist_song_list.rows()
+        w = rows[min(index, len(rows) - 1)] if rows else self.btn_pl_edit
+        self._cursor = w
+        w.setFocus(Qt.OtherFocusReason)
+
+    def _shift_held(self, n):
+        lst, row = self.playlist_song_list, self._held
+        dst = max(0, min(len(lst.rows()) - 1, row.index + n))
+        if dst == row.index:
+            return
+        self.sound_requested.emit("jump" if abs(n) > 1 else "ka")
+        lst.shift_row(row.index, dst)
+        lst.center_on(row)
+
+    def drop_held(self, cancel=False):
+        """持っている行を置く(cancel なら元の所へ戻す)。"""
+        row, self._held = self._held, None
+        if row is None:
+            return
+        row.held = False
+        row.update()
+        src, dst = self._held_from, row.index
+        if cancel:
+            self.playlist_song_list.shift_row(dst, src)
+            self.playlist_song_list.center_on(row)
+        elif self.playlist_store().move_item(self._playlist_id, src, dst):
+            self._shift_chosen(src, dst)
+
+    def _shift_chosen(self, src, dst):
+        """src 番目が dst 番目へ動いたのに合わせて、選んでいる番目を直す。"""
         c = self._chosen_index
         if c >= 0:
             if c == src:
@@ -2586,8 +3278,6 @@ class LibraryView(QWidget):
                 if dst <= c:
                     c += 1
             self._chosen_index = c
-        self._fill_playlist_songs(self._current_playlist())
-        return True
 
     def change_playlist_item_course(self, index):
         pl = self._current_playlist()
@@ -2679,7 +3369,7 @@ class LibraryView(QWidget):
         b = QPushButton("プレイリスト")
         b.setObjectName("crumb")
         b.setCursor(Qt.PointingHandCursor)
-        b.clicked.connect(self._pi)
+        b.clicked.connect(self._don)
         b.clicked.connect(lambda _=False: self.show_section("playlists"))
         lay.insertWidget(lay.count() - 1, b)
         sep = QLabel("›")
@@ -2693,13 +3383,25 @@ class LibraryView(QWidget):
         """作成/編集の窓。やめたら None。"""
         if self.playlist_editor is not None:
             return self.playlist_editor(pl)
-        dlg = PlaylistDialog(pl, parent=self.window(), cfg=self.cfg)
+        dlg = PlaylistDialog(pl, parent=self, cfg=self.cfg, by_pad=self._by_pad,
+                             title="" if pl is not None else self._new_playlist_title())
         try:
             if dlg.exec() == QDialog.Accepted:
                 return dlg.values()
             return None
         finally:
             dlg.deleteLater()
+
+    #: いま太鼓のキーで決めているところか(窓の始まり方が変わる)。
+    _by_pad = False
+
+    def _new_playlist_title(self):
+        """新しく作るときの最初の題。「プレイリスト 1」から、まだ無い番号。"""
+        used = {pl["title"] for pl in self.playlist_store().items}
+        n = 1
+        while "プレイリスト %d" % n in used:
+            n += 1
+        return "プレイリスト %d" % n
 
     def create_playlist(self):
         got = self._edit_values(None)
@@ -2740,9 +3442,14 @@ class LibraryView(QWidget):
         if self.playlist_confirm is not None:
             self.playlist_confirm(heading, "削除", lambda: self.delete_playlist(pid))
             return
-        dlg = ConfirmDialog(heading, "削除", self.window())
+        dlg = ConfirmDialog(heading, "削除", self)
         dlg.accepted.connect(lambda: self.delete_playlist(pid))
-        dlg.finished.connect(lambda *_a: (dlg.deleteLater(), self._pi()))
+
+        def closed(*_a):
+            dlg.deleteLater()
+            if not dlg.pad_decided():
+                self._don()
+        dlg.finished.connect(closed)
         dlg.open()
 
     def delete_playlist(self, pid):
@@ -2798,7 +3505,7 @@ class LibraryView(QWidget):
                 self.folder_box.addSpacing(14)
             head = CategoryHead(sim, collapsed=sim in self._collapsed())
             head.toggled.connect(self._on_category_toggled)
-            head.toggled.connect(self._pi)
+            head.toggled.connect(self._don)
             head.setContextMenuPolicy(Qt.CustomContextMenu)
             head.customContextMenuRequested.connect(
                 lambda pos, lbl=head, name=sim: self._category_menu(lbl, name, pos))
@@ -2816,11 +3523,11 @@ class LibraryView(QWidget):
                     b.simulator = sim
                     b.setToolTip(path)
                     if kind == "genre":
-                        b.set_dot_color(color or "#8a96a8")
+                        b.set_dot_color(color or "#949494")
                     if not os.path.isdir(path):
                         b.setProperty("missing", True)
                     b.clicked.connect(lambda _=False, p=path: self.show_section("folder", p))
-                    b.clicked.connect(self._pi)
+                    b.clicked.connect(self._don)
                     b.setContextMenuPolicy(Qt.CustomContextMenu)
                     b.customContextMenuRequested.connect(
                         lambda pos, btn=b: self._folder_menu(btn, pos))
@@ -2947,8 +3654,18 @@ class LibraryView(QWidget):
     def open_dir(self, directory):
         """登録フォルダの中の一段を開く。"""
         before = self._list_key()
+        # 中へ入ると右から、上の段へ戻ると左から。
+        up = bool(self._folder_dir) and song_lists.path_key(self._folder_dir).startswith(
+            song_lists.path_key(directory).rstrip(os.sep) + os.sep)
         self._open_dir(directory)
         self._note_switch(before)
+        self._enter_list(-1 if up else 1)
+        self.focus_list()
+
+    def _enter_list(self, step):
+        lst = self.current_list()
+        if lst is not None:
+            lst.enter(step)
 
     def _open_dir(self, directory):
         self._folder_dir = directory
@@ -2990,7 +3707,7 @@ class LibraryView(QWidget):
             b.setObjectName("crumbCur" if i == len(parts) - 1 else "crumb")
             b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(lambda _=False, d=p: self.open_dir(d))
-            b.clicked.connect(self._pi)
+            b.clicked.connect(self._don)
             lay.insertWidget(lay.count() - 1, b)
 
     def _on_listed(self, worker, genres, dirs):
@@ -3001,12 +3718,12 @@ class LibraryView(QWidget):
             genres = []          # 左の列にジャンルとして並んでいる
         for d, box in genres:
             row = GenreRow(d, box)
-            row.opened.connect(self._pi)
+            row.opened.connect(self._don)
             row.opened.connect(self.open_dir)
             self.folder_list.add(row)
         for d in dirs:
             row = FolderRow(d)
-            row.opened.connect(self._pi)
+            row.opened.connect(self._don)
             row.opened.connect(self.open_dir)
             self.folder_list.add(row)
 
@@ -3096,7 +3813,7 @@ def secondary_color():
     """小さな字(副題・置き場所・日付・見出し)の色。地の紺に対して 4.5:1 を
     十分に超える、前景の青みを残した色(暗いテーマで約 7.4:1)。"""
     from neotja.theme import is_dark_theme
-    return "#93a3bf" if is_dark_theme(COLORS) else "#4a5568"
+    return "#a1a1a1" if is_dark_theme(COLORS) else "#454545"
 
 
 def library_qss():
@@ -3183,11 +3900,11 @@ def library_qss():
     QPushButton#seg:checked {{ color: {g['primary_fg'].name()}; background-color: {_rgba(_c(p['accent'], 0.55))};
                                font-weight: bold; }}
     QPushButton#sortDir {{ padding: 0; border-radius: 8px; font-size: 15px; font-weight: bold; color: {p['fg']}; }}
-    QPushButton#flat {{ background-color: rgba(16, 28, 44, 170); border: 1px solid rgba(139, 217, 238, 150);
+    QPushButton#flat {{ background-color: rgba(33, 33, 33, 170); border: 1px solid rgba(255, 255, 255, 68);
                         border-radius: 3px; padding: 8px 18px; font-family: "%UIFAM%"; font-size: 13px;
-                        font-weight: bold; color: #e5edf7; }}
-    QPushButton#flat:hover {{ background-color: rgba(35, 61, 84, 200); border-color: #8ad9ee; }}
-    QPushButton#flat:pressed {{ background-color: rgba(16, 29, 44, 220); }}
+                        font-weight: bold; color: #ececec; }}
+    QPushButton#flat:hover {{ background-color: rgba(52, 52, 52, 200); border-color: #7fe3ff; }}
+    QPushButton#flat:pressed {{ background-color: rgba(34, 34, 34, 220); }}
     QPushButton#flat:focus {{ border-color: {p['accent']}; }}
     QWidget#addModeBar {{ background-color: {_rgba(_c(p['accent'], 0.20))};
                           border-bottom: 1px solid {_rgba(_c(p['accent'], 0.75))}; }}

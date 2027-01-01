@@ -155,8 +155,11 @@ class FrameReader:
     #: パイプに溜めておけるコマの数。
     PIPE_FRAMES = 3
 
-    def __init__(self, path, start, width, height, fps, ffmpeg=None, gpu=False):
+    def __init__(self, path, start, width, height, fps, ffmpeg=None, gpu=False,
+                 hwaccel=None, threads=None):
         self.path = path
+        #: 復号のしかた。渡さなければ HWACCEL / DECODE_THREADS。
+        self.hwaccel, self.threads = hwaccel, threads
         #: GPU の画面へは RGBX(GL へそのまま上げられる並び)、CPU の画面へは
         #: RGB32(QPainter がそのまま写せる並び)で吐かせる。
         self.gpu = bool(gpu)
@@ -193,9 +196,10 @@ class FrameReader:
         cmd = [ff, "-v", "error", "-nostdin"]
         if self.start > 0.0:
             cmd += ["-ss", "%.3f" % self.start]
-        if HWACCEL:
-            cmd += ["-hwaccel", HWACCEL]
-        cmd += ["-threads", str(DECODE_THREADS), "-i", self.path,
+        hw = HWACCEL if self.hwaccel is None else self.hwaccel
+        if hw:
+            cmd += ["-hwaccel", hw]
+        cmd += ["-threads", str(self.threads or DECODE_THREADS), "-i", self.path,
                 "-an", "-sn", "-dn",
                 # 先に間引いてから縮める(縮めるコマを減らす)。
                 "-vf", "fps=%s,scale=%d:%d:flags=bilinear"
