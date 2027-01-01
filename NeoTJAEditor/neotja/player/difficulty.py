@@ -1332,11 +1332,22 @@ class FlatButton(_GlassButton):
         p.end()
 
 
+#: 読んだ印 {道: (更新時刻, 絵 or None)}。塗るたびに呼ばれるので使い回す。
+_ICONS = {}
+
+
 def option_icon(name):
     """演奏オプションの印(スキンの ModeSymbol)。素材が無ければ None。"""
     path = os.path.join(str(settings_mod.skin_dir()), "ModeSymbol", name + ".png")
-    pm = QPixmap(path)
-    return None if pm.isNull() else pm
+    try:
+        stamp = os.stat(path).st_mtime_ns
+    except OSError:
+        return None
+    got = _ICONS.get(path)
+    if got is None or got[0] != stamp:
+        pm = QPixmap(path)
+        got = _ICONS[path] = (stamp, None if pm.isNull() else pm)
+    return got[1]
 
 
 def paint_option_icons(p, x, cy, names, side, k=1.0):
