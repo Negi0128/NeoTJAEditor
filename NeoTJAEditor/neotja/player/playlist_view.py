@@ -90,11 +90,11 @@ class PlaylistJacket(QWidget):
             p.drawRect(r)
         else:
             p.setPen(QPen(QColor(255, 255, 255, 150), 1.2))
-            p.setBrush(QColor(10, 18, 32, 150))
+            p.setBrush(QColor(28, 28, 28, 150))
             p.drawRect(r)
             if self.width() >= 60:          # 小さな枠(一覧の行)は字を入れず枠だけ
                 p.setFont(_ui_font(max(9, self.width() * 0.17)))
-                p.setPen(QColor(235, 240, 248))
+                p.setPen(QColor(239, 239, 239))
                 p.drawText(r, Qt.AlignCenter, "No\nImage")
         p.end()
 
@@ -153,6 +153,9 @@ class TableRow(QWidget):
     """曲の表と同じ見た目の行(角・隙間なし、下に細い線、乗せると少し明るく、
     キーで選ぶとシアンを薄く塗って左 3px がシアン)。"""
 
+    #: 選んだ帯が滑ってくる途中(帯は RowList が描く)。
+    gliding = False
+
     def __init__(self, height=40, parent=None):
         super().__init__(parent)
         self.setFixedHeight(height)
@@ -183,14 +186,14 @@ class TableRow(QWidget):
     def paintEvent(self, ev):
         p = QPainter(self)
         r = self.rect()
-        if self.hasFocus():
+        if self.hasFocus() and not self.gliding:
             c = QColor(_CYAN)
             c.setAlphaF(0.10)
             p.fillRect(r, c)
         elif self._hover:
             p.fillRect(r, QColor(255, 255, 255, 10))
         p.fillRect(QRectF(0, r.height() - 1, r.width(), 1), QColor(255, 255, 255, 18))
-        if self.hasFocus():
+        if self.hasFocus() and not self.gliding:
             p.fillRect(QRectF(0, 0, 3, r.height()), _CYAN)
         p.end()
 
@@ -340,9 +343,11 @@ class CoursePicker(QDialog):
         self.btn_cancel = QPushButton("キャンセル")
         self.btn_cancel.setCursor(Qt.PointingHandCursor)
         self.btn_cancel.clicked.connect(self.reject)
+        self.btn_cancel.setAutoDefault(False)     # 選んでいないのに光って見えるため
         bh.addWidget(self.btn_cancel)
         v.addLayout(bh)
         self.setFocusPolicy(Qt.StrongFocus)
+        self.setFocus()
 
     def pick(self, key):
         if key in self.cards:
@@ -358,7 +363,42 @@ class CoursePicker(QDialog):
             c.selected = k == self.course
             c.update()
 
+    def _pad_key(self, ev):
+        """太鼓のキー。D・K でコース(かんたんの左は「キャンセル」)、F・J で決定。"""
+        from neotja.player.pad_nav import DECIDE, MOVE, is_pad_key, sound_of
+        if not is_pad_key(ev):
+            return False
+        play = sound_of(self.parentWidget())
+        on_cancel = self.btn_cancel.hasFocus() and self._pad_cancel
+        if ev.key() in DECIDE:
+            if ev.isAutoRepeat():
+                return True
+            play("don")
+            self.btn_cancel.click() if on_cancel else self.course and self.accept()
+            return True
+        d = MOVE[ev.key()]
+        i = -1 if on_cancel else self.keys.index(self.course)
+        j = max(-1, min(len(self.keys) - 1, i + d))
+        if j != i:
+            play("ka")
+            self._pad_cancel = j < 0
+            if j < 0:
+                self.btn_cancel.setFocus(Qt.TabFocusReason)
+            else:
+                self.setFocus(Qt.OtherFocusReason)
+                self.course = self.keys[j]
+            for k, c in self.cards.items():
+                c.selected = j >= 0 and k == self.course
+                c.update()
+        return True
+
+    #: 太鼓のキーで「キャンセル」へ来ているか。
+    _pad_cancel = False
+
     def keyPressEvent(self, ev):
+        if self.keys and self._pad_key(ev):
+            ev.accept()
+            return
         k = ev.key()
         if k in (Qt.Key_Left, Qt.Key_Right):
             self._move(-1 if k == Qt.Key_Left else 1)
@@ -372,8 +412,8 @@ class CoursePicker(QDialog):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        p.setPen(QPen(QColor(139, 217, 238, 150), 1))
-        p.setBrush(QColor("#101925"))
+        p.setPen(QPen(QColor(255, 255, 255, 68), 1))
+        p.setBrush(QColor("#202020"))
         p.drawRoundedRect(r, 4, 4)
         p.end()
 
@@ -414,30 +454,35 @@ class AddModeBar(QWidget):
 
 #: 「連続再生」の板の見た目(平ら・暗い半透明・細い薄シアンの縁・ほぼ四角・太い Yu Gothic UI)。
 PLAY_PANEL_QSS = """
-QFrame#playPanel { background-color: #0c182c; border: 1px solid rgba(139, 217, 238, 170);
+QFrame#playPanel { background-color: #1f1f1f; border: 1px solid rgba(255, 255, 255, 76);
                    border-radius: 3px; }
-#playPanel QWidget { color: #e5edf7; font-family: "%UIFAM%"; font-size: 14px; font-weight: bold;
+#playPanel QWidget { color: #ececec; font-family: "%UIFAM%"; font-size: 14px; font-weight: bold;
                      background: transparent; }
 #playPanel QLabel#ppHead { font-size: 17px; color: #ffffff; }
-#playPanel QLabel#ppField { color: #b9d9ed; font-size: 13px; }
-#playPanel QSpinBox { background: #0c1521; border: 1px solid #3b536d; border-radius: 2px;
+#playPanel QLabel#ppField { color: #d2d2d2; font-size: 13px; }
+#playPanel QSpinBox { background: #1d1d1d; border: 1px solid #424242; border-radius: 2px;
                       padding: 4px 0; min-height: 22px; font-size: 15px; }
 #playPanel QPushButton#ppStep { padding: 0; min-width: 30px; max-width: 30px; min-height: 30px;
                                 max-height: 30px; font-size: 16px; }
-#playPanel QSpinBox:focus { border-color: #8bcfe5; }
-#playPanel QSpinBox:disabled { color: #687789; border-color: #29394b; }
-#playPanel QPushButton { background-color: rgba(16, 28, 44, 190); border: 1px solid rgba(139, 217, 238, 120);
+#playPanel QSpinBox:focus { border-color: #7fe3ff; }
+#playPanel QSpinBox:disabled { color: #747474; border-color: #333333; }
+#playPanel QPushButton { background-color: rgba(33, 33, 33, 190); border: 1px solid rgba(255, 255, 255, 54);
                          border-radius: 3px; padding: 7px 16px; }
-#playPanel QPushButton:hover { background-color: rgba(35, 61, 84, 215); border-color: #8ad9ee; }
-#playPanel QPushButton:checked { background-color: rgba(52, 120, 160, 200); border-color: #8ad9ee; color: #ffffff; }
-#playPanel QPushButton#ppStart { font-size: 16px; padding: 9px 16px; border-color: #8ad9ee;
-                                 background-color: rgba(35, 65, 90, 220); }
+#playPanel QPushButton:hover { background-color: rgba(52, 52, 52, 215); border-color: #7fe3ff; }
+#playPanel QPushButton:checked { background-color: rgba(52, 120, 160, 200); border-color: #7fe3ff; color: #ffffff; }
+#playPanel QPushButton#ppBack { padding: 4px 14px; font-size: 13px; }
+#playPanel QPushButton#ppStart { font-size: 16px; padding: 9px 16px; border-color: #7fe3ff;
+                                 background-color: rgba(53, 53, 53, 220); }
 #playPanel QPushButton#ppRecord { font-size: 16px; padding: 9px 16px; }
-#playPanel QPushButton#ppRecord:disabled { color: #687789; border-color: #2b3b4d; }
-#playPanel QComboBox { background: #0c1521; border: 1px solid #3b536d; border-radius: 2px;
+#playPanel QPushButton#ppRecord:disabled { color: #747474; border-color: #343434; }
+#playPanel QComboBox { background: #1d1d1d; border: 1px solid #424242; border-radius: 2px;
                        padding: 5px 8px; min-height: 22px; }
-#playPanel QComboBox:focus { border-color: #8bcfe5; }
-#playPanel QComboBox QAbstractItemView { background: #152132; selection-background-color: #2b506b; }
+#playPanel QPushButton:focus, #playPanel QPushButton#ppStart:focus,
+#playPanel QPushButton#ppRecord:focus, #playPanel QSpinBox:focus { border: 2px solid #7fe3ff; }
+#playPanel QSpinBox[padEditing="true"], #playPanel QComboBox[padEditing="true"] {
+    background: #2b6a8c; border: 2px solid #7fe3ff; }
+#playPanel QComboBox:focus { border-color: #7fe3ff; }
+#playPanel QComboBox QAbstractItemView { background: #242424; selection-background-color: #3e3e3e; }
 """
 
 
@@ -458,8 +503,8 @@ class Toast(QLabel):
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self.setAlignment(Qt.AlignCenter)
         self.setStyleSheet(
-            # 追加中の帯と同じ青(地 #1e3a5c、縁はアクセント)。
-            "QLabel#toast { background-color: rgba(30, 58, 92, 235); color: #ffffff;"
+            # 追加中の帯と同じ青(地 #323232、縁はアクセント)。
+            "QLabel#toast { background-color: rgba(50, 50, 50, 235); color: #ffffff;"
             " border: 1px solid rgba(79, 156, 249, 220); border-radius: 3px;"
             " padding: 12px 26px; font-family: '%UIFAM%'; font-size: 15px;"
             " font-weight: bold; }".replace("%UIFAM%", ui_css_family()))
@@ -588,6 +633,101 @@ class RecordBar(QWidget):
         w.style().polish(w)
 
 
+class _PadValue:
+    """太鼓のキーで値を直せる欄(QSpinBox・QComboBox)の共通部分。
+
+    文字のキーは欄が食べてしまうので、太鼓のキーだけ板(pad_owner)へ回す。"""
+
+    _editing = False
+    pad_owner = None
+
+    @property
+    def pad_editing(self):
+        return self._editing
+
+    @pad_editing.setter
+    def pad_editing(self, on):
+        self._editing = bool(on)
+        self.setProperty("padEditing", self._editing)
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def keyPressEvent(self, ev):
+        if self.pad_owner is not None and self.pad_owner.pad.key(ev):
+            ev.accept()
+            return
+        super().keyPressEvent(ev)
+
+
+class _PadText:
+    """太鼓のキーで選べる文字の欄。
+
+    太鼓のキーで来たときは「選んだだけ」(typing=False)で、D・K は次へ、F・J で
+    書き始める。マウスや Tab で来たときと、ほかのキーを打ったときはすぐ書ける。"""
+
+    typing = True
+    pad_owner = None
+
+    def set_typing(self, on):
+        self.typing = bool(on)
+        self.setAttribute(Qt.WA_InputMethodEnabled, self.typing)
+        self.setProperty("padPicked", not self.typing)
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def click(self):
+        self.set_typing(True)
+        self.selectAll()
+
+    def focusOutEvent(self, ev):
+        super().focusOutEvent(ev)
+        if not self.typing:
+            self.set_typing(True)
+
+    def mousePressEvent(self, ev):
+        if not self.typing:
+            self.set_typing(True)
+        super().mousePressEvent(ev)
+
+    def keyPressEvent(self, ev):
+        if not self.typing:
+            if self.pad_owner is not None and self.pad_owner.pad.key(ev):
+                ev.accept()
+                return
+            if ev.text() and ev.text().isprintable():
+                self.set_typing(True)
+        super().keyPressEvent(ev)
+
+
+class PadLineEdit(_PadText, QLineEdit):
+    pass
+
+
+class PadPlainTextEdit(_PadText, QPlainTextEdit):
+    pass
+
+
+def _pad_spin():
+    from PySide6.QtWidgets import QSpinBox
+
+    class PadSpin(_PadValue, QSpinBox):
+        def pad_step(self, d):
+            self.stepBy(d)
+    return PadSpin()
+
+
+def _pad_combo():
+    from PySide6.QtWidgets import QComboBox
+
+    class PadCombo(_PadValue, QComboBox):
+        def value(self):
+            return self.currentIndex()
+
+        def pad_step(self, d):
+            self.setCurrentIndex(max(0, min(self.count() - 1, self.currentIndex() + d)))
+    return PadCombo()
+
+
 class PlaylistPlayPanel(QWidget):
     """「連続再生」を押すと出る小さな板(窓ではなく選曲の中に重ねる)。
     範囲(何曲目から何曲目まで)・手動/自動・自動の待ち時間・「開始」。"""
@@ -598,10 +738,11 @@ class PlaylistPlayPanel(QWidget):
 
     #: 録画 {"start", "end", "mode": "combined"/"each"/"both", "quality": 画質の番号}。
     record_requested = Signal(object)
+    sound_requested = Signal(str)
 
     def __init__(self, count, auto=False, wait=10, wait_range=(3, 60), parent=None,
                  rec_mode="both", rec_quality=None):
-        from PySide6.QtWidgets import QFrame, QSpinBox
+        from PySide6.QtWidgets import QFrame
         super().__init__(parent)
         self.setObjectName("playPanelScrim")
         # 板の外を押したら閉じる(後ろは押させない)。
@@ -614,14 +755,22 @@ class PlaylistPlayPanel(QWidget):
         v.setSpacing(10)
         head = QLabel("連続再生")
         head.setObjectName("ppHead")
-        v.addWidget(head)
+        hh = QHBoxLayout()
+        hh.addWidget(head)
+        hh.addStretch(1)
+        self.btn_back = QPushButton("戻る")
+        self.btn_back.setObjectName("ppBack")
+        self.btn_back.setCursor(Qt.PointingHandCursor)
+        self.btn_back.clicked.connect(self.close_panel)
+        hh.addWidget(self.btn_back)
+        v.addLayout(hh)
 
         n = max(1, int(count))
         v.addWidget(self._field("範囲"))
         rh = QHBoxLayout()
         rh.setSpacing(8)
-        self.sp_from = QSpinBox()
-        self.sp_to = QSpinBox()
+        self.sp_from = _pad_spin()
+        self.sp_to = _pad_spin()
         for sp in (self.sp_from, self.sp_to):
             sp.setRange(1, n)
             sp.setFixedWidth(56)
@@ -649,7 +798,7 @@ class PlaylistPlayPanel(QWidget):
         self.btn_manual.clicked.connect(lambda: self.set_auto(False))
         self.btn_auto.clicked.connect(lambda: self.set_auto(True))
         mh.addSpacing(16)
-        self.sp_wait = QSpinBox()
+        self.sp_wait = _pad_spin()
         lo, hi = wait_range
         self.sp_wait.setRange(int(lo), int(hi))
         try:
@@ -668,7 +817,6 @@ class PlaylistPlayPanel(QWidget):
         v.addLayout(mh)
 
         # 録画(まとめて / 曲ごと / 両方・画質)。
-        from PySide6.QtWidgets import QComboBox
         from neotja.dialogs.record_dialog import DEFAULT_QUALITY, QUALITY_PRESETS
         from neotja.player.playlist_record import MODE_LABELS, MODES
         v.addWidget(self._field("録画"))
@@ -685,7 +833,7 @@ class PlaylistPlayPanel(QWidget):
             self.rec_buttons[m] = b
         rm.addStretch(1)
         v.addLayout(rm)
-        self.cb_quality = QComboBox()
+        self.cb_quality = _pad_combo()
         for label, q in QUALITY_PRESETS:
             self.cb_quality.addItem(label, q)
         try:
@@ -713,6 +861,18 @@ class PlaylistPlayPanel(QWidget):
         self.frame.adjustSize()
         self.set_auto(auto)
         self.set_rec_mode(rec_mode)
+        from neotja.player.pad_nav import PadNav
+        self.pad = PadNav(self._pad_items, self.sound_requested.emit,
+                          first=lambda: self.btn_start)
+        for w in (self.sp_from, self.sp_to, self.sp_wait, self.cb_quality):
+            w.pad_owner = self
+        for b in (self.btn_manual, self.btn_auto, *self.rec_buttons.values()):
+            b.clicked.connect(lambda _=False: self.sound_requested.emit("don"))
+
+    def _pad_items(self):
+        return ([self.btn_back, self.sp_from, self.sp_to, self.btn_manual, self.btn_auto,
+                 self.sp_wait] + list(self.rec_buttons.values())
+                + [self.cb_quality, self.btn_start, self.btn_record])
 
     @staticmethod
     def _stepper(sp):
@@ -769,14 +929,16 @@ class PlaylistPlayPanel(QWidget):
                 "mode": self.rec_mode, "quality": self.cb_quality.currentIndex()}
 
     def start(self):
+        self.sound_requested.emit("don")
+        self.close_panel(sound=False)       # 先に閉じる(画面が替わると残っていた)
         self.started.emit(self.options())
-        self.close_panel()
 
     def record(self):
         if not self.btn_record.isEnabled():
             return
+        self.sound_requested.emit("don")
+        self.close_panel(sound=False)
         self.record_requested.emit(self.record_options())
-        self.close_panel()
 
     def open_at(self, anchor):
         """anchor(ボタン)の下に、右をそろえて出す。親いっぱいに広がって外の押下を受ける。"""
@@ -790,8 +952,10 @@ class PlaylistPlayPanel(QWidget):
         self.raise_()
         self.btn_start.setFocus()
 
-    def close_panel(self):
+    def close_panel(self, _checked=False, sound=True):
         if self.isVisible():
+            if sound:
+                self.sound_requested.emit("back")
             self.hide()
             self.closed.emit()
 
@@ -801,6 +965,9 @@ class PlaylistPlayPanel(QWidget):
         ev.accept()
 
     def keyPressEvent(self, ev):
+        if self.pad.key(ev):
+            ev.accept()
+            return
         if ev.key() == Qt.Key_Escape:
             self.close_panel()
             ev.accept()
@@ -815,24 +982,27 @@ class PlaylistPlayPanel(QWidget):
 # ----------------------------------------------------------------------
 #: 作成/編集の窓の見た目(録画の背景の窓 RecordBackgroundDialog と同じ色・形)。
 DIALOG_QSS = """
-QDialog#PlaylistDialog { background: #101925; color: #e5edf7; }
-#PlaylistDialog QWidget { color: #e5edf7; font-family: "%UIFAM%"; font-size: 13px; }
+QDialog#PlaylistDialog { background: #202020; color: #ececec; }
+#PlaylistDialog QWidget { color: #ececec; font-family: "%UIFAM%"; font-size: 13px; }
 #PlaylistDialog QLabel { background: transparent; border: none; }
 #PlaylistDialog QLabel#plHead { font-size: 19px; font-weight: bold; color: #ffffff; }
-#PlaylistDialog QLabel#plField { color: #b9d9ed; font-weight: 600; }
+#PlaylistDialog QLabel#plField { color: #d2d2d2; font-weight: 600; }
 #PlaylistDialog QLineEdit, #PlaylistDialog QPlainTextEdit {
-    background: #0c1521; border: 1px solid #3b536d; border-radius: 2px;
+    background: #1d1d1d; border: 1px solid #424242; border-radius: 2px;
     padding: 5px 7px; selection-background-color: #356d9b; font-size: 14px;
 }
-#PlaylistDialog QLineEdit:focus, #PlaylistDialog QPlainTextEdit:focus { border-color: #8bcfe5; }
+#PlaylistDialog QLineEdit:focus, #PlaylistDialog QPlainTextEdit:focus { border-color: #7fe3ff; }
+#PlaylistDialog QLineEdit[padPicked="true"], #PlaylistDialog QPlainTextEdit[padPicked="true"] {
+    border: 2px solid #7fe3ff; padding: 4px 6px; }
 #PlaylistDialog QPushButton {
-    background: #19283a; border: 1px solid #54758d; border-radius: 3px;
+    background: #282828; border: 1px solid #54758d; border-radius: 3px;
     padding: 7px 16px; min-height: 20px; font-weight: bold;
 }
-#PlaylistDialog QPushButton:hover { background: #233d54; border-color: #8ad9ee; }
-#PlaylistDialog QPushButton:pressed { background: #101d2c; }
-#PlaylistDialog QPushButton:default { border-color: #8ad9ee; background: #23415a; }
-#PlaylistDialog QPushButton:disabled { color: #687789; border-color: #2b3b4d; background: #172230; }
+#PlaylistDialog QPushButton:hover { background: #343434; border-color: #7fe3ff; }
+#PlaylistDialog QPushButton:pressed { background: #222222; }
+#PlaylistDialog QPushButton:default { border-color: #7fe3ff; background: #353535; }
+#PlaylistDialog QPushButton:focus { border: 2px solid #7fe3ff; padding: 6px 15px; }
+#PlaylistDialog QPushButton:disabled { color: #747474; border-color: #343434; background: #252525; }
 """
 
 
@@ -842,7 +1012,9 @@ class PlaylistDialog(QDialog):
     ジャケットの絵を選ぶ口は pick_image(差し替えられる。試験はファイルの
     窓を出さない)。決まった値は values()。"""
 
-    def __init__(self, pl=None, parent=None, cfg=None):
+    def __init__(self, pl=None, parent=None, cfg=None, by_pad=False, title=""):
+        """by_pad: 太鼓のキーで開いた(文字の欄に入らず「作成」から始める)。
+        title: 新しく作るときの最初の題。"""
         super().__init__(parent)
         self.setObjectName("PlaylistDialog")
         editing = pl is not None
@@ -871,12 +1043,12 @@ class PlaylistDialog(QDialog):
         left = QVBoxLayout()
         left.setSpacing(6)
         left.addWidget(self._field("タイトル"))
-        self.ed_title = QLineEdit((pl or {}).get("title", ""))
+        self.ed_title = PadLineEdit((pl or {}).get("title", title))
         self.ed_title.setMinimumHeight(34)
         left.addWidget(self.ed_title)
         left.addSpacing(12)
         left.addWidget(self._field("説明"))
-        self.ed_desc = QPlainTextEdit((pl or {}).get("description", ""))
+        self.ed_desc = PadPlainTextEdit((pl or {}).get("description", ""))
         self.ed_desc.setTabChangesFocus(True)
         left.addWidget(self.ed_desc, 1)
         body.addLayout(left, 1)
@@ -916,7 +1088,43 @@ class PlaylistDialog(QDialog):
         self.ed_title.textChanged.connect(self._sync)
         self._sync()
         self._show_jacket()
-        self.ed_title.setFocus()
+        from neotja.player.pad_nav import DialogPad, PadNav, sound_of
+        self.pad = DialogPad(self)
+        self.pad.nav = PadNav(self._pad_items, lambda k: sound_of(self.parentWidget())(k),
+                              first=lambda: self.btn_ok)
+        self.pad.nav.moved = self.pad_moved
+        self.ed_title.pad_owner = self.ed_desc.pad_owner = self
+        if by_pad and self.btn_ok.isEnabled():
+            self.btn_ok.setFocus()
+        else:
+            self.ed_title.setFocus()
+            self.ed_title.selectAll()
+
+    def _pad_items(self):
+        return [self.ed_title, self.ed_desc, self.btn_pick, self.btn_clear,
+                self.btn_ok, self.btn_cancel]
+
+    def keyPressEvent(self, ev):
+        """太鼓のキーで部品をたどる。文字を書いているあいだは欄が先に受けるので
+        ここへは来ない。書いている途中の Esc は、欄を選んだところへ戻るだけ。"""
+        cur = self.focusWidget()
+        if self.pad.key(ev):
+            ev.accept()
+            return
+        if ev.key() == Qt.Key_Escape and getattr(cur, "typing", False) and self._pad_used:
+            cur.set_typing(False)
+            ev.accept()
+            return
+        super().keyPressEvent(ev)
+
+    #: 太鼓のキーで部品を選んだことがあるか。
+    _pad_used = False
+
+    def pad_moved(self, w):
+        """太鼓のキーで w を選んだ。文字の欄なら、まだ書き始めない。"""
+        self._pad_used = True
+        if hasattr(w, "set_typing"):
+            w.set_typing(False)
 
     @staticmethod
     def _field(text):

@@ -211,7 +211,7 @@ class IntroPanelTests(unittest.TestCase):
             _key(page, Qt.Key_Return)
             page.btn_quit.click()
             self.assertEqual(ev, ['Edit', 'Hard', 'play', 'quit'])
-            self.assertEqual(snd, ['pi', 'pi', 'don', 'pi'])
+            self.assertEqual(snd, ['ka', 'ka', 'don', 'back'])
             # 普段の曲名表示に戻すと、板は消えて真ん中に戻る。
             page.clear_playlist()
             self.assertFalse(page.btn_play.isVisible())
@@ -243,10 +243,11 @@ class HostSessionTests(unittest.TestCase):
         host = PlayerHost({'master_volume': 0.0, 'preview_volume': 0.5}, lambda: None)
         host.resize(1600, 900)
         host.show()
-        host.on_shown()
+        host.on_shown(); host.enter_section()
         self.sounds = []
         host.sounds.play = lambda kind: self.sounds.append(kind)
-        host.sounds.pi = lambda: self.sounds.append('pi')
+        host.sounds.don = lambda: self.sounds.append('don')
+        host.sounds.ka = lambda: self.sounds.append('ka')
         st = host.library.playlist_store()
         pl = st.create('P')
         st.add_item(pl['id'], self.a, 'Oni')
@@ -307,7 +308,7 @@ class HostSessionTests(unittest.TestCase):
             self.assertEqual(host.intro.playlist, (2, 2))
             self.assertEqual(host.intro.course, 'Hard')
             self.assertNotEqual(host.body.currentWidget(), host.results)
-            # 途中メニュー: 次の曲へ(最後なので) → プレイリストの画面へ戻る。
+            # 途中メニュー: 次の曲へ(最後なので) → 終わりの画面。
             self._press_play_and_enter(host)
             self.assertIn(('load', 'b.tja', 'Hard'), core.log)
             host.open_pause_menu()
@@ -315,6 +316,27 @@ class HostSessionTests(unittest.TestCase):
             self.assertIn('次の曲へ', [it.text() for it in menu.items])
             menu.choose('next')
             _wait(900)
+            ov = host.playlist_overview
+            self.assertIs(host.body.currentWidget(), ov)
+            self.assertEqual(ov.btn_play.text(), 'もう一度再生')
+            self.assertEqual([r.num.text() for r in ov.rows], ['1', '2', '3'])
+            _wait(400)
+            self.assertIs(host.body.currentWidget(), ov)          # 自分では進まない
+            # もう一度再生 → 1曲目の曲名表示。
+            ov.btn_play.click()
+            _wait(900)
+            self.assertIs(host.body.currentWidget(), host.intro)
+            self.assertEqual(host.intro.playlist, (1, 2))
+            # 試聴は 0 から設定の音量まで大きくなる。
+            vol = float(host.cfg.get('preview_volume', 0.8))
+            vols = core.dock.volumes[len(core.dock.volumes) - core.dock.volumes[::-1].index(0.0) - 1:]
+            self.assertEqual(vols[0], 0.0)
+            self.assertAlmostEqual(vols[-1], vol, places=3)
+            self.assertEqual(vols, sorted(vols))
+            host._playlist_finished()
+            _wait(900)
+            ov.btn_quit.click()                                   # やめる → プレイリストへ
+            _wait(700)
             self.assertIsNone(host.playlist_session())
             self.assertIs(host.body.currentWidget(), host.library)
             self.assertIs(lib.pages.currentWidget(), lib.page_playlist)
@@ -470,11 +492,16 @@ class Step4Tests(unittest.TestCase):
             _wait(800)
             core.finished = True
             _wait(900)
-            self.assertIsNone(host.playlist_session())            # 最後 → プレイリストへ
+            self.assertIs(host.body.currentWidget(), host.playlist_overview)   # 自動でも待つ
+            self.assertEqual(host.playlist_overview.btn_play.text(), 'もう一度再生')
+            host.playlist_overview.btn_quit.click()
+            _wait(700)
+            self.assertIsNone(host.playlist_session())
             self.assertIs(host.library.pages.currentWidget(), host.library.page_playlist)
             # やめるで待ちも止まる。
             core.finished = False
             host.start_playlist(self.pid, auto=True, wait=3)
+            self.assertEqual(host.playlist_overview.btn_play.text(), '再生する')
             _through_overview(host)
             self.assertIsNotNone(intro.countdown_left())
             intro.btn_quit.click()
@@ -594,6 +621,22 @@ class CardRowsTests(unittest.TestCase):
             self.assertEqual(len({c.geometry().top() for c in page._pl_cards.values()}), 1)
             page.close()
             page.deleteLater()
+
+
+class SettingsKeptTests(unittest.TestCase):
+    def test_play_panel_choices_survive_restart(self):
+        import json
+        got = {'player_playlist_auto': True, 'player_playlist_wait': 7,
+               'player_playlist_rec_mode': 'each', 'player_playlist_rec_quality': 1}
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / 'settings.json'
+            p.write_text(json.dumps(got), encoding='utf-8')
+            with mock.patch.multiple(settings, settings_path=lambda: p,
+                                     _primary_settings_path=lambda: p,
+                                     _fallback_settings_path=lambda: p):
+                back = settings.load_settings()
+        self.assertEqual({k: back[k] for k in got}, got)
 
 
 if __name__ == '__main__':

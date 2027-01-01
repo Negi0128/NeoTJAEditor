@@ -94,7 +94,9 @@ class RecorderTests(unittest.TestCase):
             each = sum(_seconds(p) for p in res['songs'])
             total = _seconds(res['combined'])
             # 曲名表示 1秒 × 2 をはさんでつながっている。
-            self.assertAlmostEqual(total, each + 2.0, delta=0.6)
+            # 頭にプレイリストの画面が入る。
+            from neotja.player.playlist_record import LIST_SEC
+            self.assertAlmostEqual(total, each + 2.0 + LIST_SEC, delta=0.6)
             # 最後まで読み通せる(つなぎ目で壊れていない)。
             import subprocess
             from neotja import recorder
@@ -116,6 +118,34 @@ class RecorderTests(unittest.TestCase):
             self.assertEqual(res['songs'], [])
             self.assertEqual(os.listdir(out), ['P_1.mp4'])
             self.assertGreater(_seconds(res['combined']), 2.0)
+
+    def test_edge_fades_every_route(self):
+        """背景なし・背景・背景+棒・ジャケットだけ、どの組み立てでも頭と終わりが黒。"""
+        import subprocess
+        import numpy as np
+        from neotja import recorder as R
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as d:
+            img = os.path.join(d, 'a.png')
+            Image.new('RGB', (320, 180), (200, 200, 200)).save(img)
+            frames = b'\xff' * (320 * 180 * 4) * 20
+            for kw in ({}, {'path': img}, {'path': img, 'wave': True}, {'art': img}):
+                bg = R.RecordBackground(**kw)
+                out = os.path.join(d, 'o.mp4')
+                cmd = R._record_cmd(320, 180, 10, (320, 180), bg, 0.0, 20, [
+                    '-f', 'lavfi', '-t', '2', '-i', 'sine=440:r=48000'])
+                cmd = R.add_edge_fades(cmd, 0.3, 2.0) + [
+                    '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+                    '-c:a', 'aac', '-shortest', out]
+                r = subprocess.run(cmd, input=frames, capture_output=True)
+                self.assertEqual(r.returncode, 0, (kw, r.stderr[-400:]))
+                raw = subprocess.run([R._ffmpeg_exe(), '-v', 'error', '-i', out, '-f', 'rawvideo',
+                                      '-pix_fmt', 'gray', '-'], capture_output=True).stdout
+                m = np.frombuffer(raw, 'u1').reshape(-1, 320 * 180).mean(1)
+                self.assertEqual(len(m), 20, kw)
+                self.assertLess(m[0], 20, kw)
+                self.assertGreater(m[10], 180, kw)
+                self.assertLess(m[-1], m[10] * 0.5, kw)
 
     @real_qt_test
     def test_each_only_and_cancel(self):

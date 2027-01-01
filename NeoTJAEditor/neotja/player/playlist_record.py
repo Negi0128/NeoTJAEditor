@@ -7,7 +7,8 @@
 - 曲ごと: 1曲1本。背景・ジャケットは曲別の値(chart_art.record_background)、
   「ジャケットを表示しない」の曲には入れない、歌詞ごとのジャケットの切り替えも
   Player の「背景・ジャケット」と同じ。
-- まとめて: 曲の前に曲名表示(普段の曲名表示の絵。ボタンや数えは出さない)を
+- まとめて: 最初にプレイリストの照会画面(曲の一覧。入りきらなければ送る)、
+  曲の前に曲名表示(普段の曲名表示の絵に「N曲目 / M曲」。ボタンは出さない)を
   CARD_SEC 秒はさみ、全部を1本につなぐ。つなぐのは ffmpeg の concat
   (まず -c copy、だめなら作り直す)。
 - 両方: 上の2つ。まとめてだけのときは、曲ごとの書き出しは作業用のフォルダに
@@ -29,6 +30,13 @@ from neotja import settings as settings_mod
 
 #: まとめて書き出すときの曲名表示の長さ(秒)。
 CARD_SEC = 3.0
+#: まとめて書き出すときの最初の、プレイリストの照会画面の長さ(秒)。
+LIST_SEC = 5.0
+#: 曲が入りきらないとき: 送り始めるまで・送る速さ(1920 幅の px/秒)・送る長さの
+#: 上限・送り終わってから(秒)。
+LIST_HOLD, LIST_SPEED, LIST_SCROLL_MAX, LIST_TAIL = 1.8, 150.0, 20.0, 1.8
+#: まとめて書き出すとき、曲名表示と曲の頭・終わりを黒でつなぐ長さ(秒)。
+EDGE_FADE_SEC = 0.3
 #: 書き出し方。
 MODES = ("combined", "each", "both")
 MODE_LABELS = {"combined": "まとめて", "each": "曲ごと", "both": "両方"}
@@ -75,14 +83,82 @@ def song_background(cfg, path, preview, offset):
     return bg
 
 
-def render_card(cfg, path, course, level, size, out_png):
-    """曲名表示(普段の見た目)を1枚の絵にする。GUI スレッドで。"""
+def render_list(cfg, pl, entries, out_dir):
+    """照会画面の絵。(一覧が空の画面, 曲の列だけの縦長の絵, 列を置く所 (x, y, w, h))。
+
+    1280x720 の画面を 1.5 倍の細かさ(1920x1080)で描く。GUI スレッドで。"""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QImage, QRegion
+    from PySide6.QtWidgets import QWidget
+    from neotja.player.playlist_overview import PlaylistOverviewPage
+    from neotja.player.playlist_view import playlist_jacket_pixmap
+    page = PlaylistOverviewPage(cfg)
+    try:
+        page.btn_play.hide()
+        page.btn_quit.hide()
+        page.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        k = 1.5
+        page.resize(1280, 720)
+        page.set_playlist(pl, entries, playlist_jacket_pixmap(pl, cfg, px=480))
+        base = QImage(1920, 1080, QImage.Format_RGB32)
+        base.setDevicePixelRatio(k)
+        base.fill(0)
+        page.render(base)                       # ここで並びが決まる
+        vp, inner = page.scroll.viewport(), page.scroll.widget()
+        at = vp.mapTo(page, QPoint(0, 0))
+        w, h = int(vp.width() * k) // 2 * 2, int(vp.height() * k) // 2 * 2
+        tall = QImage(w, max(h, int(inner.height() * k)), QImage.Format_ARGB32_Premultiplied)
+        tall.setDevicePixelRatio(k)
+        tall.fill(0)
+        inner.render(tall, QPoint(0, 0), QRegion(), QWidget.DrawChildren)
+        inner.hide()
+        base.fill(0)
+        page.render(base)
+        a, b = os.path.join(out_dir, "list.png"), os.path.join(out_dir, "rows.png")
+        base.save(a)
+        tall.save(b)
+        return a, b, (round(at.x() * k), round(at.y() * k), w, h), tall.height()
+    finally:
+        page.deleteLater()
+
+
+def encode_list(made, out_mp4, size, fps, preset="veryfast", crf=18):
+    """render_list の絵から、照会画面の動画(曲名表示と同じ形式)を作る。"""
+    base, rows, (x, y, w, h), tall = made
+    over = max(0, tall - h)
+    move = min(LIST_SCROLL_MAX, over / LIST_SPEED)
+    sec = max(LIST_SEC, LIST_HOLD + move + LIST_TAIL)
+    fade = EDGE_FADE_SEC
+    top = ("'%d*clip((t-%.3f)/%.3f,0,1)'" % (over, LIST_HOLD, move)) if over else "0"
+    graph = ("[1:v]crop=%d:%d:0:%s[r];[0:v][r]overlay=%d:%d,scale=%d:%d,"
+             "fade=t=in:st=0:d=%.3f,fade=t=out:st=%.3f:d=%.3f[v]"
+             % (w, h, top, x, y, int(size[0]), int(size[1]), fade, sec - fade, fade))
+    still = ["-loop", "1", "-framerate", str(int(fps)), "-t", "%.3f" % sec]
+    cmd = [recorder._ffmpeg_exe(), "-v", "error", "-y", "-nostdin"]
+    cmd += still + ["-i", base] + still + ["-i", rows]
+    cmd += ["-f", "lavfi", "-t", "%.3f" % sec,
+            "-i", "anullsrc=r=%d:cl=stereo" % recorder.SAMPLE_RATE,
+            "-filter_complex", graph, "-map", "[v]", "-map", "2:a",
+            "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
+            "-pix_fmt", "yuv420p", "-r", str(int(fps)),
+            "-c:a", "aac", "-b:a", "192k", "-shortest", out_mp4]
+    r = subprocess.run(cmd, capture_output=True, **recorder._no_window())
+    if r.returncode != 0 or not os.path.exists(out_mp4):
+        raise recorder.RecordingError("プレイリストの画面の動画を作れませんでした: "
+                                      + r.stderr.decode("utf-8", "replace")[-300:])
+    return out_mp4
+
+
+def render_card(cfg, path, course, level, size, out_png, counter=None):
+    """曲名表示(普段の見た目)を1枚の絵にする。GUI スレッドで。
+    counter=(何曲目, 全部で何曲) なら上に出す。"""
     from PySide6.QtGui import QImage
     from neotja.player.intro import IntroPage
     page = IntroPage(cfg)
     try:
         page.resize(1280, 720)
         page.set_song(path, course, level)
+        page.counter = counter
         img = QImage(1280, 720, QImage.Format_RGB32)
         img.fill(0)
         page.render(img)
@@ -98,10 +174,13 @@ def render_card(cfg, path, course, level, size, out_png):
 def encode_card(png, out_mp4, seconds, fps, preset="veryfast", crf=18):
     """止まった絵＋無音の短い動画(曲の書き出しと同じ形式: H.264 yuv420p・
     AAC 48kHz ステレオ・同じ fps)。"""
+    fade = min(EDGE_FADE_SEC, seconds / 3.0)
     cmd = [recorder._ffmpeg_exe(), "-v", "error", "-y", "-nostdin",
            "-loop", "1", "-framerate", str(int(fps)), "-t", "%.3f" % seconds, "-i", png,
            "-f", "lavfi", "-t", "%.3f" % seconds,
            "-i", "anullsrc=r=%d:cl=stereo" % recorder.SAMPLE_RATE,
+           "-vf", "fade=t=in:st=0:d=%.3f,fade=t=out:st=%.3f:d=%.3f"
+           % (fade, seconds - fade, fade),
            "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
            "-pix_fmt", "yuv420p", "-r", str(int(fps)),
            "-c:a", "aac", "-b:a", "192k", "-shortest", out_mp4]
@@ -147,7 +226,7 @@ class PlaylistRecorder(QObject):
     finished = Signal(object)
 
     def __init__(self, cfg, items, out_dir, *, mode="both", quality=None,
-                 title="", card_sec=CARD_SEC, parent=None):
+                 title="", card_sec=CARD_SEC, playlist=None, parent=None):
         super().__init__(parent)
         from neotja.dialogs.record_dialog import DEFAULT_QUALITY, QUALITY_PRESETS
         self.cfg = cfg
@@ -156,6 +235,11 @@ class PlaylistRecorder(QObject):
         self.mode = mode if mode in MODES else "both"
         self.quality = dict(quality or QUALITY_PRESETS[DEFAULT_QUALITY][1])
         self.title = str(title or "")
+        #: 照会画面に出すプレイリスト(題・説明・ジャケット)。
+        self.playlist = dict(playlist or {"title": self.title, "items": self.items})
+        #: 見つかる曲だけを数えた番号(再生と同じ数え方)。
+        have = [k for k, i in enumerate(self.items) if os.path.isfile(i.get("path") or "")]
+        self._order = {k: n for n, k in enumerate(have, start=1)}
         self.card_sec = float(card_sec)
         self._index = -1
         self._rec = None
@@ -188,7 +272,10 @@ class PlaylistRecorder(QObject):
         self._running = True
         self._cancel = False
         self._index = -1
-        self._next()
+        if self.mode != "each" and self.card_sec > 0:
+            self._start_list()
+        else:
+            self._next()
 
     def cancel(self):
         """中止。書きかけの1本は捨てる。まとめての1本は作らない。"""
@@ -216,6 +303,40 @@ class PlaylistRecorder(QObject):
             frac = self._rec.frame / float(self._rec.total_frames)
         i = max(0, self._index)
         self.progress.emit(min(n, i + 1), n, min(1.0, (i + frac) / n))
+
+    def _size(self):
+        return recorder.CANVAS_PRESETS.get(self.quality.get("canvas", "720p")) or (1280, 720)
+
+    def _start_list(self):
+        """まとめての最初の、プレイリストの照会画面を作る(動画にするのは裏で)。"""
+        from neotja.dialogs.record_dialog import _Task
+        from neotja.player.playlist_overview import entries_of
+        out = os.path.join(self._work, "card_list.mp4")
+        q = self.quality
+        try:
+            made = render_list(self.cfg, self.playlist, entries_of(self.items), self._work)
+        except Exception as exc:  # noqa: BLE001
+            self.failed.append(("", "%s: %s" % (type(exc).__name__, exc)))
+            self._next()
+            return
+        task = _Task(lambda: encode_list(made, out, self._size(), q["fps"],
+                                         preset=q.get("preset", "veryfast")), self)
+
+        def done(path=""):
+            self._task = None
+            if self._cancel:
+                return
+            if path:
+                self._parts.append(path)
+            self._next()
+
+        def failed(msg):
+            self.failed.append(("", str(msg)))
+            done()
+        task.ok.connect(done)
+        task.ng.connect(failed)
+        self._task = task
+        task.start()
 
     def _song_dir(self):
         """曲ごとの動画を置く所。まとめてだけなら作業用のフォルダ。"""
@@ -248,6 +369,7 @@ class PlaylistRecorder(QObject):
             preview, offset, bool(self.cfg.get("se_text_enabled", True)))
         don, ka = settings_mod.effective_hit_sound_paths(self.cfg)
         q = self.quality
+        voice = self._end_voice()
         self._token = recorder.CancelToken()
         token = self._token
         from neotja.dialogs.record_dialog import _Task
@@ -258,12 +380,20 @@ class PlaylistRecorder(QObject):
                 don_path=don, ka_path=ka,
                 song_volume=float(self.cfg.get("preview_volume", 0.8)),
                 sfx_volume=float(self.cfg.get("sfx_volume", 0.9)),
-                hit_sounds=True, cancel=token),
+                hit_sounds=True, cancel=token, end_voice=voice),
             self, cancel=token.cancel, discard=lambda plan: plan.discard())
         task.ok.connect(self._on_prepared)
         task.ng.connect(self._on_prep_failed)
         self._task = task
         task.start()
+
+    def _end_voice(self):
+        """曲の終わりの演出の声 (wav, 音源の秒)。入れないなら None。"""
+        if not self.cfg.get("player_clear_voice", True):
+            return None
+        cue = self._widget.end_effect_cue()
+        path = recorder.end_voice_path(cue[0]) if cue else ""
+        return (path, float(cue[1])) if path else None
 
     def _prepare(self, item):
         """1曲ぶんの譜面・音源・長さ・出力先・背景(と、まとめて用の曲名表示)。"""
@@ -286,6 +416,8 @@ class PlaylistRecorder(QObject):
         if not preview.get("notes") and not preview.get("rolls"):
             self.failed.append((path, "音符がありません"))
             return None
+        if self.title:
+            preview["genre"] = self.title       # 再生と同じく、帯はプレイリストの題
         offset = float(parse_preview_headers(content).get("offset", 0.0) or 0.0)
         wave = BatchPage._find_wave(path, content)
         if not wave:
@@ -295,6 +427,11 @@ class PlaylistRecorder(QObject):
         if end_sec - recorder.record_tail_seconds(preview) <= 0.1:
             self.failed.append((path, "書き出す長さがありません"))
             return None
+        # 曲の終わりの演出(と声)が終わるまで録る。
+        fx = (recorder.end_effect_start(preview, offset)
+              if recorder.end_effect_available() else None)
+        if fx is not None:
+            end_sec = max(end_sec, fx + recorder.END_EFFECT_RECORD_SEC)
         title = info.get("title") or os.path.splitext(os.path.basename(path))[0]
         label = song_lists.COURSE_LABELS.get(course, course or "")
         stem = recorder.safe_file_stem("%02d_%s_%s" % (self._index + 1, title, label))
@@ -303,9 +440,9 @@ class PlaylistRecorder(QObject):
         card = ""
         if self.mode in ("combined", "both") and self.card_sec > 0:
             q = self.quality
-            size = recorder.CANVAS_PRESETS.get(q.get("canvas", "720p")) or (1280, 720)
             png = os.path.join(self._work, "card_%02d.png" % self._index)
-            render_card(self.cfg, path, course, levels.get(course), size, png)
+            render_card(self.cfg, path, course, levels.get(course), self._size(), png,
+                        counter=(self._order.get(self._index, self._index + 1), len(self._order)))
             card = encode_card(png, os.path.join(self._work, "card_%02d.mp4" % self._index),
                                self.card_sec, q["fps"], preset=q.get("preset", "veryfast"))
         self._song_title = title
@@ -320,7 +457,8 @@ class PlaylistRecorder(QObject):
         QTimer.singleShot(0, self._next)
 
     def _drop_last_card(self):
-        if self._parts and os.path.basename(self._parts[-1]).startswith("card_"):
+        name = os.path.basename(self._parts[-1]) if self._parts else ""
+        if name.startswith("card_") and name != "card_list.mp4":
             self._parts.pop()
 
     def _on_prepared(self, plan):
@@ -333,7 +471,8 @@ class PlaylistRecorder(QObject):
             self._rec = recorder.VideoRecording(
                 self._widget, self._out_path, plan=plan, canvas=q["canvas"],
                 supersample=q["supersample"], preset=q["preset"],
-                background=self._bg, title=self._song_title)
+                background=self._bg, title=self._song_title,
+                edge_fade=0.0 if self.mode == "each" else EDGE_FADE_SEC)
         except Exception as exc:  # noqa: BLE001
             plan.discard()
             self.failed.append((self.items[self._index].get("path", ""),

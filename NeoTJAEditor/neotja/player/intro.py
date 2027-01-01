@@ -13,7 +13,7 @@ v15-design/player-approved/song-intro-final.png)。
 import time
 
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QLinearGradient,
+from PySide6.QtGui import (QColor, QFont, QFontMetricsF,
                            QPainter, QPainterPath, QPen, QPixmap)
 from PySide6.QtWidgets import QWidget
 
@@ -131,14 +131,14 @@ PL_GAP = 26
 #: 平らなボタン(暗い半透明・細い薄シアンの縁・ほぼ四角・太い Yu Gothic UI)。
 PL_BUTTON_QSS = """
 QPushButton {
-    background-color: rgba(16, 28, 44, 190); color: #ffffff;
-    border: %(bw)dpx solid rgba(139, 217, 238, 170); border-radius: %(r)dpx;
+    background-color: rgba(33, 33, 33, 190); color: #ffffff;
+    border: %(bw)dpx solid rgba(255, 255, 255, 76); border-radius: %(r)dpx;
     font-family: "%(fam)s"; font-weight: bold; font-size: %(px)dpx;
     letter-spacing: %(ls)dpx;
 }
-QPushButton:hover { background-color: rgba(35, 61, 84, 215); border-color: #8ad9ee; }
-QPushButton:pressed { background-color: rgba(10, 20, 34, 230); }
-QPushButton:focus { border-color: #7fe3ff; }
+QPushButton:hover { background-color: rgba(52, 52, 52, 215); border-color: #7fe3ff; }
+QPushButton:pressed { background-color: rgba(28, 28, 28, 230); }
+QPushButton:focus { border: 3px solid #7fe3ff; background-color: rgba(53, 53, 53, 220); }
 """
 
 
@@ -173,9 +173,12 @@ def _make_countdown_button(text, parent):
             p.drawEllipse(r)
             p.setPen(QPen(QColor(127, 227, 255), pen_w, Qt.SolidLine, Qt.RoundCap))
             p.drawArc(r, 90 * 16, int(360 * 16 * max(0.0, min(1.0, self.ratio))))
-            p.setFont(thin_font(d * 0.46, QFont.Bold))
-            p.setPen(QColor(255, 255, 255))
-            p.drawText(r, Qt.AlignCenter, str(int(self.secs)))
+            # 字の送り幅でそろえると左へ寄って見えるので、見えている形の
+            # 真ん中を輪の真ん中に合わせる。
+            path = QPainterPath()
+            path.addText(QPointF(0, 0), thin_font(d * 0.46, QFont.Bold), str(int(self.secs)))
+            path.translate(r.center() - path.boundingRect().center())
+            p.fillPath(path, QColor(255, 255, 255))
             p.end()
     return _Btn()
 
@@ -220,6 +223,9 @@ class IntroPage(QWidget):
         self._cd_timer = QTimer(self)
         self._cd_timer.setInterval(50)
         self._cd_timer.timeout.connect(self._tick_countdown)
+        from neotja.player.pad_nav import PadNav
+        self.pad = PadNav(self._pad_items, self.sound_requested.emit,
+                          first=lambda: self.btn_play)
         #: 時計(試験で差し替える)。
         self.clock = time.monotonic
 
@@ -239,11 +245,11 @@ class IntroPage(QWidget):
         if self.btn_play is None:
             self.btn_play = _make_countdown_button("再生する", self)
             self.btn_play.setCursor(Qt.PointingHandCursor)
-            self.btn_play.setFocusPolicy(Qt.NoFocus)
+            self.btn_play.setFocusPolicy(Qt.TabFocus)
             self.btn_play.clicked.connect(self.request_play)
             self.btn_quit = QPushButton("やめる", self)
             self.btn_quit.setCursor(Qt.PointingHandCursor)
-            self.btn_quit.setFocusPolicy(Qt.NoFocus)
+            self.btn_quit.setFocusPolicy(Qt.TabFocus)
             self.btn_quit.clicked.connect(self.request_quit)
         for c in self._pl_cards.values():
             c.setParent(None)
@@ -255,14 +261,26 @@ class IntroPage(QWidget):
             if k == "Edit":
                 c.name_override = "おに(裏)"   # 表のおにと見分ける
             c.set_state(k, True, lv, k == self.course)
-            c.setFocusPolicy(Qt.NoFocus)
+            c.setFocusPolicy(Qt.TabFocus)
             c.clicked.connect(self.pick_course)
             c.show()
             self._pl_cards[k] = c
         self.btn_play.show()
         self.btn_quit.show()
         self._layout_playlist()
+        if self.hasFocus():
+            self.btn_play.setFocus(Qt.OtherFocusReason)
         self.update()
+
+    def _pad_items(self):
+        """見た目の上から: コース・再生する・やめる。"""
+        return ([self._pl_cards[k] for k, _l in self.pl_courses]
+                + [self.btn_play, self.btn_quit])
+
+    def focusInEvent(self, ev):
+        super().focusInEvent(ev)
+        if self.playlist is not None and self.btn_play is not None:
+            self.btn_play.setFocus(Qt.OtherFocusReason)     # 開いたらすぐ叩ける
 
     def clear_playlist(self):
         """普段の曲名表示へ戻す(板を隠す)。"""
@@ -290,7 +308,7 @@ class IntroPage(QWidget):
         levels = dict(self.pl_courses)
         if key not in levels or key == self.course:
             return
-        self.sound_requested.emit("pi")
+        self.sound_requested.emit("ka")
         self.set_course(key, levels[key])
         self.course_changed.emit(key)
 
@@ -314,7 +332,7 @@ class IntroPage(QWidget):
         if self.playlist is None:
             return
         self.stop_countdown()
-        self.sound_requested.emit("pi")
+        self.sound_requested.emit("back")
         self.quit_requested.emit()
 
     # --- 自動の待ち ---------------------------------------------------------
@@ -440,10 +458,16 @@ class IntroPage(QWidget):
     # 飛ばせない: 何を押されても受け流す(親へも渡さない)。
     # プレイリストの曲名表示だけ、Enter / Esc / ←→ を使う。
     def keyPressEvent(self, ev):
+        if self.playlist is not None and self.pad.key(ev):
+            ev.accept()
+            return
         if self.playlist is not None and not ev.isAutoRepeat():
             k = ev.key()
             if k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
-                self.request_play()
+                if self.pad.current() is self.btn_quit:
+                    self.request_quit()
+                else:
+                    self.request_play()
             elif k == Qt.Key_Escape:
                 self.request_quit()
             elif k in (Qt.Key_Left, Qt.Key_Right):
@@ -501,12 +525,9 @@ class IntroPage(QWidget):
         if bg is not None:
             p.drawPixmap(0, 0, bg)
             # 曲名が主役なので、背景は難易度選択より深く沈める。
-            p.fillRect(self.rect(), QColor(10, 24, 44, 150))
+            p.fillRect(self.rect(), QColor(31, 31, 31, 150))
         else:
-            grad = QLinearGradient(0, 0, 0, h)
-            grad.setColorAt(0, NAVY.lighter(108))
-            grad.setColorAt(1, NAVY.darker(115))
-            p.fillRect(self.rect(), QBrush(grad))
+            p.fillRect(self.rect(), NAVY)       # 選曲と同じ黒
 
         # ジャケット(OFF・無しは No Image の枠。位置と大きさは同じ)
         jr = self.jacket_rect()
@@ -518,10 +539,10 @@ class IntroPage(QWidget):
             p.drawPixmap(jr, self._jacket, QRectF(self._jacket.rect()))
         else:
             p.setPen(QPen(QColor(255, 255, 255, 150), 1.6 * s))
-            p.setBrush(QColor(10, 18, 32, 150))
+            p.setBrush(QColor(28, 28, 28, 150))
             p.drawRect(jr)
             p.setFont(thin_font(44 * s, QFont.DemiBold))
-            p.setPen(QColor(235, 240, 248))
+            p.setPen(QColor(239, 239, 239))
             p.drawText(jr, Qt.AlignCenter, "No\nImage")
 
         # 曲名・副題(中央そろえ。プレイリストのときは左側の真ん中)
@@ -543,6 +564,8 @@ class IntroPage(QWidget):
             draw_outlined(p, sub, sf, (lw - QFontMetricsF(sf).horizontalAdvance(sub)) / 2,
                           base, 6 * s)
 
+        if self.counter and self.playlist is None:
+            self._draw_counter(p, QRectF(0, 34 * s, w, 60 * s), s, self.counter)
         # マーク・難易度名・★・オート演奏(1行、中央そろえ)
         self._draw_course_row(p, base + 66 * s, s)
         if self.playlist is not None:
@@ -556,9 +579,21 @@ class IntroPage(QWidget):
         if r.isEmpty():
             return
         paint_glass(p, r, BTN_RADIUS * s, s, base_alpha=190, edge=TOP_EDGE)
-        n, m = self.playlist
         head = QRectF(r.left() + PL_PAD * s, r.top() + PL_PAD * s,
                       r.width() - 2 * PL_PAD * s, PL_COUNTER_H * s)
+        self._draw_counter(p, head, s, self.playlist)
+        # 見出しの下の細い線。
+        ly = head.bottom() + PL_GAP * s / 2
+        p.setPen(QPen(QColor(255, 255, 255, 40), 1.0 * max(1.0, s)))
+        p.drawLine(int(head.left()), int(ly), int(head.right()), int(ly))
+
+    #: 録画の曲名表示に出す (何曲目, 全部で何曲)。None なら出さない。
+    counter = None
+
+    @staticmethod
+    def _draw_counter(p, head, s, pair):
+        """「N曲目 / M曲」を head の真ん中に。"""
+        n, m = pair
         big = thin_font(46 * s, QFont.Bold)
         small = thin_font(26 * s, QFont.DemiBold)
         a, b = "%d曲目" % n, " / %d曲" % m
@@ -570,12 +605,8 @@ class IntroPage(QWidget):
         p.setPen(QColor(255, 255, 255))
         p.drawText(QPointF(x, base), a)
         p.setFont(small)
-        p.setPen(QColor(200, 222, 236))
+        p.setPen(QColor(217, 217, 217))
         p.drawText(QPointF(x + aw, base), b)
-        # 見出しの下の細い線。
-        ly = head.bottom() + PL_GAP * s / 2
-        p.setPen(QPen(QColor(150, 215, 235, 90), 1.0 * max(1.0, s)))
-        p.drawLine(int(head.left()), int(ly), int(head.right()), int(ly))
 
     def _draw_course_row(self, p, cy, s):
         mark_d = 78 * s
@@ -624,10 +655,10 @@ class IntroPage(QWidget):
         if not badge:
             return
         br = QRectF(x, cy - badge_h / 2, badge_w, badge_h)
-        # 難易度選択・結果と同じ細枠の札(#93a3bf)。
-        p.setPen(QPen(QColor(147, 163, 191, 130), max(1.0, 1.0 * s)))
-        p.setBrush(QColor(12, 24, 44, 200))
+        # 難易度選択・結果と同じ細枠の札(#a1a1a1)。
+        p.setPen(QPen(QColor(161, 161, 161, 130), max(1.0, 1.0 * s)))
+        p.setBrush(QColor(31, 31, 31, 200))
         p.drawRoundedRect(br, 3 * s, 3 * s)
         p.setFont(bfnt)
-        p.setPen(QColor("#93a3bf"))
+        p.setPen(QColor("#a1a1a1"))
         p.drawText(br, Qt.AlignCenter, badge)

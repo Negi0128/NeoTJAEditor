@@ -38,11 +38,17 @@ class RecordContext:
         self.current_file = current_file
         self.preview_dock = preview_dock
         self._editor = matching_editor(parent, current_file)
+        self._window = parent.window() if parent is not None else None
         live = getattr(self._editor, "lyric_jackets", None)
         self.lyric_jackets = live.copy() if live is not None else LyricJackets.load(current_file)
         self._jacket_dirty = bool(getattr(self._editor, "_jacket_dirty", False))
         if not self._jacket_dirty:
             self.lyric_jackets.base = jacket
+
+    def record_done(self, path):
+        """書き出し終わった。ほかの窓を見ていたら知らせる。"""
+        from neotja import notify
+        notify.tell_if_away(self._window, "録画が終わりました", os.path.basename(path))
 
     def set_jacket_base(self, path):
         # diskはbaseだけ更新する。Editorの未保存lyricsを勝手に保存しない。
@@ -79,6 +85,8 @@ def build_dialog(core, path, cfg, parent, dialog_cls=None):
     except OSError as exc:
         return None, "譜面を読めませんでした: %s" % exc
     preview = core.build_preview(content)
+    from neotja import genre
+    preview["genre"] = genre.for_path(path)
     out_dir = os.path.dirname(path)
     if not out_dir or not os.path.isdir(out_dir):
         out_dir = os.path.expanduser("~")

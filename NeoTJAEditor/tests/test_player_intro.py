@@ -214,7 +214,7 @@ class HostIntroTests(unittest.TestCase):
         host = PlayerHost({'master_volume': 0.0, 'preview_volume': 0.5}, lambda: None)
         host.resize(1600, 900)
         host.show()
-        host.on_shown()
+        host.on_shown(); host.enter_section()
         host.library.choose(a)
         return host, a
 
@@ -226,7 +226,7 @@ class HostIntroTests(unittest.TestCase):
             host, a = self._host(d)
             core = self.FakeCore.instances[0]
             core.log.clear()
-            host.difficulty.btn_play.click()
+            host.difficulty.play()
             self.assertIs(host.body.currentWidget(), host.intro)
             self.assertEqual(core.log, ['predecode'])            # 試聴は止めない
             seq = host._seq
@@ -264,7 +264,7 @@ class HostIntroTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             host, a = self._host(d)
             core = self.FakeCore.instances[0]
-            host.difficulty.btn_play.click()
+            host.difficulty.play()
             seq = host._seq
             core.log.clear()
             host.stop_preview()                       # Player を出た
@@ -276,7 +276,7 @@ class HostIntroTests(unittest.TestCase):
             self._wait(200)
             self.assertNotIn(('play_chart', 0.0), core.log)
             # 窓を閉じたときも同じ道で止まる。
-            host.difficulty.btn_play.click() if host.body.currentWidget() is host.difficulty else None
+            host.difficulty.play() if host.body.currentWidget() is host.difficulty else None
             host.shutdown()
             self.assertIn('shutdown', core.log)
             host.deleteLater()

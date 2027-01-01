@@ -1772,6 +1772,30 @@ def _record_cmd(pw, ph, fps, canvas_wh, bg, start_sec, total_frames,
     return cmd
 
 
+def add_edge_fades(cmd, sec, dur_sec):
+    """_record_cmd の結果へ、動画の頭と終わりを黒から/黒へ sec 秒で明け暗みさせる
+    フィルタを足す(終わりは音も)。背景・ジャケットの有無にかかわらず画面全体に掛かる。
+    短すぎる動画(sec の2倍以下)はそのまま。"""
+    if sec <= 0.001 or dur_sec <= sec * 2:
+        return cmd
+    cmd = list(cmd)
+    out = dur_sec - sec
+    v = "fade=t=in:st=0:d=%.3f,fade=t=out:st=%.3f:d=%.3f" % (sec, out, sec)
+    a = "afade=t=out:st=%.3f:d=%.3f" % (out, sec)
+    if "-filter_complex" not in cmd:
+        if "-vf" in cmd:
+            cmd[cmd.index("-vf") + 1] += "," + v
+        else:
+            cmd += ["-vf", v]
+        return cmd + ["-af", a]
+    maps = [i + 1 for i, c in enumerate(cmd) if c == "-map"]
+    src = cmd[maps[1]]
+    cmd[cmd.index("-filter_complex") + 1] += ";[v]%s[vedge];%s%s[aedge]" % (
+        v, src if src.startswith("[") else "[%s]" % src, a)
+    cmd[maps[0]], cmd[maps[1]] = "[vedge]", "[aedge]"
+    return cmd
+
+
 def cost_key(bg):
     """見積もりを測り直すべきかを決める鍵。1コマの重さを変える所だけ。
 
@@ -2315,7 +2339,7 @@ class VideoRecording:
                  offset=0.0, song_path="", start_sec=0.0, end_sec=None, fps=60,
                  canvas="720p", don_path="", ka_path="", song_volume=0.8,
                  sfx_volume=0.9, hit_sounds=True, crf=18, supersample=1,
-                 preset="medium", background=None, title=""):
+                 preset="medium", background=None, title="", edge_fade=0.0):
         if plan is None:
             plan = prepare_recording(
                 preview_data=preview_data, offset=offset, song_path=song_path,
@@ -2360,6 +2384,8 @@ class VideoRecording:
             pw, ph, fps, canvas_wh, bg, self.start_sec, self.total_frames,
             ["-f", "f32le", "-ar", str(SAMPLE_RATE), "-ac", "2",
              "-i", audio_path])
+        cmd = add_edge_fades(cmd, float(edge_fade or 0.0),
+                             self.total_frames / float(self.fps))
         cmd += [
             "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
             "-pix_fmt", "yuv420p",
