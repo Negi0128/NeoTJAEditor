@@ -192,6 +192,9 @@ class DanPlayTests(unittest.TestCase):
         host.dan_page.set_dans(dan.DanSet("x", self.tmp.name, [self.dan]))
         heard = []
         host.sounds.play = heard.append
+        cfg = host.cfg
+        cfg.update(player_opt_speed=2.0, player_opt_abekobe=True)   # 段位でも全部のオプションが効く
+        self.addCleanup(cfg.update, player_opt_speed=1.0, player_opt_abekobe=False)
         host.start_dan(self.dan)
         host.body._finish_now()
         ses = host._dan
@@ -213,6 +216,7 @@ class DanPlayTests(unittest.TestCase):
         self.assertEqual((calls, heard), (["ready", "play"], ["dan_door", "menu"]))
         screen, stage, play = core.dock.game_screen, ses.stage, core.dock.chart_preview.play_state()
         self.assertIs(screen._dan, stage)
+        self.assertEqual(core.dock._last_preview_data["option_icons"][:2], ["Speed/20", "Mirror"])
         # 1曲目を終える: 曲ごとの条件(連打)は足りていて、コンボが続いている。
         play.combo = play.max_combo = play.song_max_combo = 5
         play.score, play._gauge, play.roll_hits, play.ok = 1000, 0.5, 26, 2

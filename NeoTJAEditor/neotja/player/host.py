@@ -375,17 +375,13 @@ class PlayerHost(QWidget):
         self.library.show_section("dans")
         self._set_page(self.library, fade="cross", done=self.library.focus_list)
 
-    #: 段位で効く演奏オプション。
-    DAN_OPTIONS = ("player_auto", "player_opt_speed", "player_opt_doron")
-
     def _open_dan_menu(self, dan, index=0):
         """段位を決めた。演奏するか、オプションを変えるかを聞く。"""
         from neotja.player import dan_plate, play_options
-        cfg = dict(self.cfg, player_opt_abekobe=False, player_opt_random=0)
         self.dan_menu.open("%sを演奏します" % dan_plate.name_of(dan),
                            [("play", "演奏する"), ("options", "演奏オプション"), ("other", "その他")],
                            lambda key: self._on_dan_menu(key, dan), self.dan_page, index=index,
-                           back="演奏しない", back_at=1, badges=play_options.icons(cfg))
+                           back="演奏しない", back_at=1, badges=play_options.icons(self.cfg))
 
     def _open_dan_options(self):
         from neotja.player import play_options as po
@@ -393,7 +389,7 @@ class PlayerHost(QWidget):
         self.dan_options.open("演奏オプション", [
             Item(key, name, values, next(i for i, v in enumerate(values)
                                          if v[0] == po.value(self.cfg, key)))
-            for key, name, values, _d in po.ITEMS if key in self.DAN_OPTIONS])
+            for key, name, values, _d in po.ITEMS])
 
     def _open_dan_other(self, dan):
         """録画・編集・書き出し・削除。"""

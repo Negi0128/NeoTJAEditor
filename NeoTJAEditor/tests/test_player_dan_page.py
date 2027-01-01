@@ -122,12 +122,14 @@ class DanFlow(unittest.TestCase):
         for k in (Qt.Key_K, Qt.Key_K, Qt.Key_F):
             QTest.keyClick(menu, k)
         self.assertTrue(opts.isVisible())
-        self.assertEqual([i.text for i in opts.items], ["オート", "はやさ", "ドロン", "戻る"])
-        for k in (Qt.Key_K, Qt.Key_K, Qt.Key_F, Qt.Key_Escape):
+        self.assertEqual([i.text for i in opts.items], ["オート", "はやさ", "ドロン", "あべこべ", "ランダム",
+                                                          "クリアボイス", "戻る"])
+        for k in (Qt.Key_K, Qt.Key_K, Qt.Key_F, Qt.Key_K, Qt.Key_F, Qt.Key_Escape):
             QTest.keyClick(opts, k)
         self.assertTrue(self.cfg["player_opt_doron"])
+        self.assertTrue(self.cfg["player_opt_abekobe"])
         self.assertTrue(menu.isVisible())                   # 閉じると演奏の板へ
-        self.assertEqual((menu.index, menu.badges), (2, ["Doron", "Auto"]))
+        self.assertEqual((menu.index, menu.badges), (2, ["Doron", "Mirror", "Auto"]))
 
     def test_caption_block(self):
         put(self.tmp.name, "10 道場/99 外伝/a.tja", TJA.replace("十段", "夏の特別段位"))

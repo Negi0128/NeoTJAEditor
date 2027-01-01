@@ -333,9 +333,7 @@ class DanSession(QObject):
                         for s in self.dan.songs)
             self.stage = DanStage(self.dan, self.plate, notes)
         self.stage.to_end = bool(host.cfg.get("player_dan_to_end", False))
-        # 段位で効く演奏オプションは、はやさ・ドロン・オートだけ。
-        cfg = dict(host.cfg, player_opt_abekobe=False, player_opt_random=0)
-        core.play_options = play_options.chosen(cfg)
+        core.play_options = play_options.chosen(host.cfg)
         core.genre_name = song.genre
         mode = PLAY_MODE_PLAY if host.manual_play() else PLAY_MODE_WATCH
         if not core.load(self.dan.path, course_key=song.course, play_mode=mode,
