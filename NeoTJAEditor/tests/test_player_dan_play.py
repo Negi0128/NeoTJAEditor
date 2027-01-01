@@ -3,9 +3,10 @@ import os
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtGui import QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication
 
 import gui_support  # noqa: F401
@@ -83,6 +84,18 @@ class DanPlayTests(unittest.TestCase):
         n = len(pv["notes"])
         stage.next_song(screen)
         self.assertEqual((stage.part, stage.carry["combo"], stage.carry["gauge"]), (1, n, n))
+        # 太鼓の数字も、前の曲から続ける。
+        drawn = []
+        stage.carry["combo"] = 123
+        screen._dan = stage
+        with mock.patch.object(screen, "_draw_digits",
+                               lambda _p, _s, v, **_k: drawn.append(v)), \
+                mock.patch.dict(screen._skin, {k: QPixmap(440, 60) for k in (
+                    "combo_white", "combo_silver", "combo_gold")}), \
+                mock.patch.object(screen.chart_preview, "game_state", lambda: (0.0, 0, None)):
+            screen.draw_combo_front(None)
+        stage.carry["combo"] = n
+        self.assertEqual(drawn, [123])
         self.assertEqual(stage.percent(screen, 1e9), min(100, 2 * n * stage.gauge.rank // 100))
 
     def test_song_text_points_at_the_audio(self):

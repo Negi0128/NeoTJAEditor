@@ -2234,6 +2234,8 @@ class _GameScreenBase:
             now, combo, _ = self.chart_preview.game_state()
         except Exception:  # noqa: BLE001
             return
+        if self._dan is not None and self.chart_preview.play_state() is None:
+            combo += self._dan.carry["combo"]      # 段位は前の曲から通しで数える
         if combo < COMBO_SHOW_AT:
             return
         key = ("combo_gold" if combo >= COMBO_GOLD_AT else
