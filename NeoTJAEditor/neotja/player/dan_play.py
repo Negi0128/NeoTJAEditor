@@ -17,6 +17,12 @@ from neotja.player.dan_board import DanBoard, Row, _pic, _text
 #: あいだ・曲名が消え始めるまで・消えるまで・音源が鳴り始めるまで。
 OPEN_AT, OPEN, TITLE, FADE_AT, FADE = 2.3, 0.25, 2.9, 2.0, 0.51
 MUSIC_AT = 10.2
+#: 2曲目から。ふすまが閉まりきるまで・次の曲に替わる時刻。閉まるぶん開くのが
+#: 遅れ、「段位道場」の間が無いぶん曲は早く始まる。
+CLOSE, SWITCH, NEXT_MUSIC_AT = 1.0, 1.8, 7.2
+#: 閉まるときの隙間(1/30 秒ごと、237 で全開)。勢いよく寄って、最後にゆっくり。
+GAP = (237, 150, 117, 93, 75, 59, 47, 37, 29, 26, 25, 24, 24, 23, 23, 22, 22, 21, 21, 20,
+       20, 19, 18, 18, 17, 14, 11, 8, 6, 4, 2, 0)
 #: レーンの中(ふすまの出る所)。
 LANE = QRectF(333, 196, 947, 130)
 ART = ("Background", "Base", "SmallBase", "ExamCymbol", "Small_ExamCymbol", "ExamRange",
@@ -48,15 +54,23 @@ def value_of(kind, st):
             "MaxCombo": st["max_combo"]}.get(kind, 0)
 
 
-def door(t):
-    """ふすまの閉じ具合(1 = 閉まっている)。"""
-    u = max(0.0, min(1.0, (t - OPEN_AT) / OPEN))
+def open_at(part):
+    return OPEN_AT + (CLOSE if part else 0.0)
+
+
+def door(t, part=0):
+    """ふすまの閉じ具合(1 = 閉まっている)。part が 0 でなければ、閉まる所から。"""
+    if part and t < CLOSE:
+        f = max(0.0, t) / CLOSE * (len(GAP) - 1)
+        i = min(int(f), len(GAP) - 2)
+        return 1.0 - (GAP[i] + (GAP[i + 1] - GAP[i]) * (f - i)) / 237.0
+    u = max(0.0, min(1.0, (t - open_at(part)) / OPEN))
     return (1.0 - u) ** 2
 
 
-def caption(t):
+def caption(t, part=0):
     """レーンの曲名の濃さ。"""
-    t -= OPEN_AT
+    t -= open_at(part)
     return 0.0 if t <= 0 or t >= TITLE else min(1.0, t / OPEN, max(0.0, 1 - (t - FADE_AT) / FADE))
 
 
@@ -77,6 +91,14 @@ class DanStage:
         self.gauge = GaugeModel({"notes": range(total_notes)})
         #: 演奏画面が出てからの秒(ふすま)。None なら閉じたまま待つ。
         self.elapsed = 0.0
+        #: ふすまの動き。0 = 1曲目(閉まった所から)、1 = 曲間(閉まる所から)。
+        self.turn = 0
+        #: 叩き終えた曲の、曲ごとの数。
+        self.past = []
+        #: いまの曲を叩き終えたか / 段位のぶんを全部叩き終えたか。
+        self.song_done = self.all_done = False
+        #: 前の曲から続くもの。
+        self.carry = {"combo": 0, "max_combo": 0, "score": 0, "gauge": 0.0}
         self._t0 = time.perf_counter()
 
     def clock(self):
@@ -84,18 +106,57 @@ class DanStage:
 
     def percent(self, screen, now):
         play = screen.chart_preview.play_state()
-        hits = play.gauge_hits() if play is not None else screen.chart_preview.combo_at(now)
+        hits = (play.gauge_hits() if play is not None
+                else self.carry["gauge"] + screen.chart_preview.combo_at(now))
         return int(min(GAUGE_MAX, hits * self.gauge.rank) * 100 // GAUGE_MAX)
 
+    def song_values(self, screen, now=None):
+        """いまの曲だけの数。"""
+        st, play = dict(screen.result_values(now)), screen.chart_preview.play_state()
+        if play is not None:            # 記録は前の曲からの続きなので、引いて戻す
+            st["score"] -= self.carry["score"]
+            st["max_combo"] = play.song_max_combo
+        return st
+
     def rows(self, screen, now):
-        """いまの条件の行。"""
-        st = screen.result_values(now)
+        """いまの条件の行。通しの条件は、前の曲までのぶんを足す。"""
+        st, play = self.song_values(screen, now), screen.chart_preview.play_state()
         out = []
         for e in self.dan.exams:
             v = value_of(e.kind, st)
+            if e.per_song:
+                past = []
+                for i, old in enumerate(self.past):
+                    n = value_of(e.kind, old)
+                    past.append((n, e.limit(i)[0], e.grade(n, i)))
+                done = self.song_done
+            else:
+                past, done = [], self.all_done
+                if e.kind == "MaxCombo":
+                    v = play.max_combo if play is not None else self.carry["combo"] + v
+                else:
+                    v += sum(value_of(e.kind, old) for old in self.past)
             out.append(Row(e.kind, e.limit(self.part)[0], e.less, e.per_song, v,
-                           e.grade(v, self.part)))
+                           e.grade(v, self.part), done, past))
         return out
+
+    def failed(self, screen):
+        """もう合格できないと決まったか(曲ごとの条件を落とした・「未満」を超えた)。"""
+        return any(not r.grade and (r.per_song or r.less) for r in self.rows(screen, None))
+
+    def next_song(self, screen):
+        """いまの曲の結果をしまって、次の曲の番にする。"""
+        play, c = screen.chart_preview.play_state(), self.carry
+        now = self.song_values(screen)
+        self.past.append(now)
+        if play is not None:
+            self.carry = {"combo": play.combo, "max_combo": play.max_combo,
+                          "score": play.score, "gauge": play.gauge_hits()}
+        else:
+            self.carry = {"combo": c["combo"] + now["combo"], "max_combo": c["combo"] + now["combo"],
+                          "score": c["score"] + now["score"], "gauge": c["gauge"] + now["combo"]}
+        self.part += 1
+        self.song_done = False
 
     # --- ゲーム画面から呼ばれる -------------------------------------------
     def paint_top(self, p):
@@ -125,7 +186,8 @@ class DanStage:
     def paint_lane(self, p):
         """レーンの曲名と、その手前のふすま。"""
         t, song = self.elapsed, self.dan.songs[self.part]
-        a, shut = caption(t), door(t)
+        # 閉まる途中は、まだ前の曲の番(SWITCH で替わる)。
+        a, shut = caption(t, self.turn), door(t, self.turn)
         if a <= 0 and shut <= 0:
             return
         p.save()
@@ -164,14 +226,20 @@ class DanSession(QObject):
     """段位1回ぶん。host は PlayerHost。"""
 
     TICK_MS = 6
+    #: 演奏中に、曲の終わりを見る間隔。
+    WATCH_MS = 20
 
     def __init__(self, host, dan, plate):
         super().__init__(host)
         self.host, self.dan, self.plate = host, dan, plate
         self.part = 0
         self.stage = None
-        #: 曲を流し始めたか。
+        #: 曲を流しているか(曲間の、次を読むまでを含む)。
         self.playing = False
+        #: 曲が終わって、ふすまが閉まり始めた。
+        self._closing = False
+        #: もう次へ進まない(最後まで叩いた・落とした)。
+        self._stop = False
         self._last = 0.0
         self._timer = QTimer(self)
         self._timer.setTimerType(Qt.PreciseTimer)
@@ -179,14 +247,14 @@ class DanSession(QObject):
         self._timer.timeout.connect(self._tick)
 
     def load(self):
-        """1曲目を読む。読めなければ False。"""
+        """いまの番の曲を読む。読めなければ False。"""
         from neotja.constants import PLAY_MODE_PLAY, PLAY_MODE_WATCH
         from neotja.player import play_options
         host, core, song = self.host, self.host._core, self.dan.songs[self.part]
-        notes = sum(len(core.analyzer.build_preview_timeline(s.text, None, s.course)["notes"])
-                    for s in self.dan.songs)
-        self.stage = DanStage(self.dan, self.plate, notes)
-        self.stage.part = self.part
+        if self.stage is None:
+            notes = sum(len(core.analyzer.build_preview_timeline(s.text, None, s.course)["notes"])
+                        for s in self.dan.songs)
+            self.stage = DanStage(self.dan, self.plate, notes)
         # 段位で効く演奏オプションは、はやさ・ドロン・オートだけ。
         cfg = dict(host.cfg, player_opt_abekobe=False, player_opt_random=0)
         core.play_options = play_options.chosen(cfg)
@@ -197,7 +265,7 @@ class DanSession(QObject):
             return False
         st = core.dock.chart_preview.play_state()
         if st is not None:
-            st._gauge_cap = float(self.stage.gauge.notes_to_max)
+            st.start_from(cap=self.stage.gauge.notes_to_max, **self.stage.carry)
         screen = core.dock.game_screen
         screen.set_dan(self.stage)
         screen.set_chart(core.dock._last_preview_data, song.course)
@@ -221,29 +289,94 @@ class DanSession(QObject):
         t = self.stage.elapsed + now - self._last
         self._last = now
         core = self.host._core
-        if t >= OPEN_AT and self.stage.elapsed < OPEN_AT and not core.chart_ready():
+        if self._closing:
+            self._close(t)
+            return
+        if self.playing:
+            self.stage.elapsed = t
+            if self._song_over():
+                self.song_over()
+            return
+        at = open_at(self.stage.turn)
+        if t >= at and self.stage.elapsed < at and not core.chart_ready():
             t = self.stage.elapsed          # 音源が読めるまで、閉じたまま待つ
         self.stage.elapsed = t
-        start = MUSIC_AT - float(getattr(core.dock, "_lead_sec", 0.0) or 0.0)
+        start = (NEXT_MUSIC_AT if self.stage.turn else MUSIC_AT) - float(getattr(core.dock, "_lead_sec", 0.0) or 0.0)
         if t < start:
             self._show(t - start)
             return
-        self._timer.stop()
         self.playing = True
+        self._timer.setInterval(self.WATCH_MS)
         core.dock.chart_preview.end_offline_render()
         core.play_chart(0.0)
         self.host._finish_timer.start()
+        if self.part + 1 < len(self.dan.songs):     # 次の音源を、鳴らしながら読んでおく
+            core.dock.predecode_wave(self.dan.songs[self.part + 1].wave)
+
+    def _song_over(self):
+        """譜面の終わりまで来たか(音源の余韻は待たない)。"""
+        dock = self.host._core.dock
+        cp, last = dock.chart_preview, dock.game_screen._song_end_time()
+        end = max(cp._chart_end or 0.0, (last or 0.0) + 0.5)
+        return cp._current_chart_time() >= end
+
+    def song_over(self):
+        """いまの曲を叩き終えた。ふすまを閉め始める。"""
+        if self._closing or not self.playing:
+            return
+        host, stage = self.host, self.stage
+        host._finish_timer.stop()
+        screen = host._core.dock.game_screen
+        stage.song_done = True
+        stage.all_done = self.part + 1 >= len(self.dan.songs)
+        self._stop = stage.all_done or stage.failed(screen)
+        self._closing = True
+        stage.elapsed, stage.turn = 0.0, 1
+        self._last = time.perf_counter()
+        self._timer.setInterval(self.TICK_MS)
+        if not self._stop:
+            host.sounds.play("dan_next")
+
+    def _close(self, t):
+        """ふすまが閉まる。曲の残りは小さくしながら消し、閉まったら次の曲に替える。"""
+        host, core, stage = self.host, self.host._core, self.stage
+        stage.elapsed = t
+        vol = float(host.cfg.get("preview_volume", 0.8) or 0.0)
+        host._set_demo_volume(vol * max(0.0, 1.0 - t / SWITCH))
+        core.dock.game_screen.update()
+        if t < SWITCH:
+            return
+        self._timer.stop()
+        if self._stop:
+            host._leave_dan()           # 合否の画面はこれから
+            return
+        core.stop_audio()
+        stage.next_song(core.dock.game_screen)
+        self.part = stage.part
+        self._closing = self.playing = False
+        try:
+            core.dock.chart_preview.reset_to_start()
+            ok = self.load()
+        except Exception:  # noqa: BLE001
+            import traceback
+            traceback.print_exc()
+            ok = False
+        if not ok:
+            host.sounds.play("error")
+            host._leave_dan()
+            return
+        host.apply_audio_settings()
+        self._last = time.perf_counter()    # 読んでいたあいだは、ふすまの時計を止める
+        self._timer.start()
 
     def pause(self):
         self._timer.stop()
 
     def resume(self):
         """止めた所から続ける。曲がまだなら True(ふすまの時計だけ進める)。"""
-        if self.playing:
-            return False
         self._last = time.perf_counter()
         self._timer.start()
-        return True
+        return not self.playing
 
     def end(self):
         """画面をふつうの演奏へ戻す。"""

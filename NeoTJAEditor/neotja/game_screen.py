@@ -4994,6 +4994,8 @@ class _GameScreenBase:
             score = play.score
         else:
             score = self._score_timeline.at(now) if self._score_timeline else 0
+            if self._dan is not None:
+                score, combo = score + self._dan.carry["score"], combo + self._dan.carry["combo"]
         # 魂ゲージの満ち具合。ゲージ本体と踊り子(4体目=33% / 5体目=クリア)が
         # 同じ値を見るよう、ここで1回だけ出して両方へ渡す。
         if self._gauge is None:

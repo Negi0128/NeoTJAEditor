@@ -34,6 +34,30 @@ class DanPlayTests(unittest.TestCase):
         self.assertEqual([dan_play.door(t) for t in (0, 2.3, 2.55, 9)], [1, 1, 0, 0])
         self.assertEqual([dan_play.caption(t) for t in (0, 2.3, 3.5, 5.2)], [0, 0, 1, 0])
 
+    def test_door_between_songs(self):
+        self.assertEqual([round(dan_play.door(t, 1), 2) for t in (0, 1, 3.3, 3.55)], [0, 1, 1, 0])
+        self.assertTrue(.7 < dan_play.door(.2, 1) < 1)
+        self.assertEqual([dan_play.caption(t, 1) for t in (2.5, 4.5)], [0, 1])
+
+    def test_going_over_a_limit_fails_the_whole_dan(self):
+        screen, _pv = self._screen(True)
+        stage = dan_play.DanStage(self.dan, "", 100, art={})
+        play = screen.chart_preview.play_state()
+        play.roll_hits = 99
+        stage.past = [dict(stage.song_values(screen), bad=4)]
+        play.bad = 2
+        self.assertFalse(stage.failed(screen))      # 4+2 は 7 未満
+        play.bad = 3
+        self.assertTrue(stage.failed(screen))
+
+    def test_auto_adds_up_over_songs(self):
+        screen, pv = self._screen(False)
+        stage = dan_play.DanStage(self.dan, "", 100, art={})
+        n = len(pv["notes"])
+        stage.next_song(screen)
+        self.assertEqual((stage.part, stage.carry["combo"], stage.carry["gauge"]), (1, n, n))
+        self.assertEqual(stage.percent(screen, 1e9), min(100, 2 * n * stage.gauge.rank // 100))
+
     def test_song_text_points_at_the_audio(self):
         song = self.dan.songs[0]
         song.wave = r"C:\x\1\g<0>.ogg"          # 置き換えの記号に読まれない
@@ -129,9 +153,30 @@ class DanPlayTests(unittest.TestCase):
             if ses.playing:
                 break
         self.assertEqual(calls, ["ready", "play"])
-        screen = core.dock.game_screen
-        self.assertIs(screen._dan, ses.stage)
+        screen, stage, play = core.dock.game_screen, ses.stage, core.dock.chart_preview.play_state()
+        self.assertIs(screen._dan, stage)
+        # 1曲目を終える: 曲ごとの条件(連打)は足りていて、コンボが続いている。
+        play.combo = play.max_combo = play.song_max_combo = 5
+        play.score, play._gauge, play.roll_hits, play.ok = 1000, 0.5, 26, 2
         host.on_play_finished()
+        self.assertEqual((ses._closing, ses._stop, stage.song_done), (True, False, True))
+        ses._last = time.perf_counter() - dan_play.SWITCH
+        ses._tick()
+        self.assertEqual((ses.part, stage.part, ses.playing), (1, 1, False))
+        nxt = core.dock.chart_preview.play_state()
+        self.assertIsNot(nxt, play)
+        self.assertEqual((nxt.combo, nxt.score, nxt.gauge_hits(), nxt.ok), (5, 1000, 0.5, 0))
+        self.assertEqual(screen._title, self.dan.songs[1].title)
+        miss, roll = stage.rows(screen, 0)
+        self.assertEqual((roll.value, roll.red, roll.done), (0, 30, False))
+        self.assertEqual(roll.past, [(26, 25, 1)])
+        # 2曲目の連打が足りない: ふすまが閉まって、段位を選ぶ画面へ。
+        ses.playing = True
+        ses.song_over()
+        self.assertTrue(ses._stop)
+        self.assertEqual(stage.rows(screen, None)[1].grade, 0)
+        ses._last = time.perf_counter() - dan_play.SWITCH
+        ses._tick()
         host.body._finish_now()
         self.assertIs(host.body.currentWidget(), host.dan_page)
         self.assertEqual((host._dan, screen._dan), (None, None))

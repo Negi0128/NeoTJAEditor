@@ -209,8 +209,20 @@ class PlayState:
         #: 打つたびに足し引きする — **毎打ごとに0で止める**ので、一度崩れた
         #: あとでも叩けば戻る。式のままだと引き算が残って戻らなかった。
         self._gauge = 0.0
+        #: 前の曲から続いているコンボ(段位)。切れたら 0。
+        self._carry = 0
+        #: この曲だけで数えた最大コンボ。
+        self.song_max_combo = 0
         for s in self._spans:
             s.reset()
+
+    def start_from(self, combo=0, max_combo=0, score=0, gauge=0.0, cap=None):
+        """前の曲の続きから始める(段位)。叩き始める前に1回だけ呼ぶ。"""
+        self.combo = self._carry = int(combo)
+        self.max_combo, self.score = int(max_combo), int(score)
+        if cap is not None:
+            self._gauge_cap = float(cap)
+        self._gauge = min(self._gauge_cap, float(gauge))
 
     # ------------------------------------------------------------------
     def advance(self, now: float):
@@ -234,7 +246,7 @@ class PlayState:
         画面がそれを拾って出してしまう(実際に出ていた)。"""
         self._judge[i] = JUDGE_BAD
         self.bad += 1
-        self.combo = 0
+        self.combo = self._carry = 0
         self._add_gauge(self.GAUGE_BAD)
 
     def _add_gauge(self, delta):
@@ -304,11 +316,12 @@ class PlayState:
         self._judge[i] = res
         self._hit_at[i] = now
         if res == JUDGE_BAD:
-            self.combo = 0
+            self.combo = self._carry = 0
             self._add_gauge(self.GAUGE_BAD)
         else:
             self.combo += 1
             self.max_combo = max(self.max_combo, self.combo)
+            self.song_max_combo = max(self.song_max_combo, self.combo - self._carry)
             self.score += gain
             self._gain(now, gain)
             self._add_gauge(self.GAUGE_GOOD if res == JUDGE_GOOD

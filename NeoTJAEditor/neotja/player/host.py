@@ -1487,7 +1487,7 @@ class PlayerHost(QWidget):
             return
         path, course = ctx
         if self._dan is not None:
-            self._leave_dan()           # 曲間と合否はこれから
+            self._dan.song_over()       # 音源が譜面より先に終わった
             return
         if self._calib is not None:
             self._finish_calibration()

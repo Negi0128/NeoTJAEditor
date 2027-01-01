@@ -7,8 +7,9 @@
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFontMetricsF, QImage, QLinearGradient, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QLinearGradient, QPen, QPixmap
 
+from neotja.game_screen import GENRE_PLATE, GENRE_POS
 from neotja.player import look
 
 #: ExamType.png の並び。
@@ -60,6 +61,18 @@ def _box(p, x, y, w, h, color, radius=6, edge=None):
 def _text(p, x, cy, text, px, edge=0.0, color="#ffffff", align=0):
     from neotja.player.results import _kantei
     _kantei(p, x, cy, text, px, edge, color, align)
+
+
+def _round(p, cx, cy, text, px=17, edge=4.0):
+    """丸い字を1つ、白に黒い縁で(帯の絵の字に揃える)。"""
+    from neotja.player.difficulty import draw_outlined, ui_family
+    f = QFont(ui_family())
+    f.setPixelSize(px)
+    f.setBold(True)
+    fm = QFontMetricsF(f)
+    base = cy - fm.tightBoundingRect("0").center().y()
+    draw_outlined(p, text, f, cx - fm.horizontalAdvance(text) / 2, base, edge,
+                  fill="#ffffff", outline="#000000")
 
 
 def _solid(im):
@@ -137,14 +150,14 @@ class DanBoard:
     def paint_badge(self, p, part, total):
         """右上の曲名の下の「n曲目」。"""
         pm = self.art.get("Songs")
-        x, y, w, h = 1588 / 1.5, 104 / 1.5, 192, 32 / 1.5
+        x, y, w, h = GENRE_PLATE            # ジャンルの帯とぴったり重ねる
         if pm is not None:
-            _pic(p, pm, x, y, w, h, 46, 5, 203, 23)
-            _text(p, x + 38, y + h / 2, str(part + 1), 20, 0, "#141414", .5)
-            _text(p, x + 138, y + h / 2, str(total), 20, 0, "#141414", .5)
+            p.drawPixmap(GENRE_POS[0], GENRE_POS[1], pm)
+            _round(p, x + 42, y + h / 2, str(part + 1))
+            _round(p, x + 148, y + h / 2, str(total))
         else:
-            _box(p, x, y, w, h, "#f8fafc", h / 2)
-            _text(p, x + w / 2, y + h / 2, "%d曲目 / %d曲" % (part + 1, total), 17, 0, "#141414", .5)
+            _box(p, x, y, w, h, "#c4daf2", h / 2)
+            _round(p, x + w / 2, y + h / 2, "%d曲目  %d曲" % (part + 1, total))
 
     # --- 下 -----------------------------------------------------------
     def paint(self, p, rows, part, now):
