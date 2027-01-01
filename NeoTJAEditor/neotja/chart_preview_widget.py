@@ -3105,15 +3105,17 @@ class ChartPreviewWidget(QWidget):
         self._play_press(kind, side, at=self._current_chart_time() - self.input_lag_sec)
 
     def _play_press(self, kind, side=0, at=None):
-        """1打を判定して、音を鳴らして、描き直す。at は押した譜面時刻。"""
+        """1打を判定して、音を鳴らして、描き直す。at は判定に使う譜面時刻
+        (無ければ、いまの時刻)。画面の記録は、いつもいまの時刻で残す。"""
         st = self._play_state
         if st is None:
             return
-        now = self._current_chart_time() if at is None else at
+        real = self._current_chart_time()
+        now = real if at is None else at
         st.advance(now)
         before = st.span_at(now)
         popped_before = before is not None and before.pop_t is not None
-        st.press(now, kind, side)
+        st.press(now, kind, side, shown=real)
         # 風船・くす玉を叩ききった打かどうか。叩ききった打だけ、その場で
         # 破裂音を鳴らす。区間の終点で鳴らす再生モードの仕掛け
         # (_scan_balloon_pops)は演奏モードでは止めてあるので、ここが唯一の

@@ -257,7 +257,7 @@ class PlayState:
         self._gauge = max(0.0, min(self._gauge_cap, self._gauge + float(delta)))
 
     # ------------------------------------------------------------------
-    def press(self, now: float, kind: str, side: int = 0):
+    def press(self, now: float, kind: str, side: int = 0, shown=None):
         """叩いた。結果を返す。
 
         戻り値は次のどれか。
@@ -270,10 +270,15 @@ class PlayState:
 
         side は叩いた側(0=左 / 1=右)。判定には使わず、太鼓のどちらの半分を
         光らせるかにだけ使う。
+
+        now は**判定に使う**時刻(インプットラグを引いたもの)。shown は実際に
+        押した時刻で、光・飛ぶ音符・点など**画面に出す**記録はこちらで残す
+        (now で残すと、引いたぶんだけ演出が進んだ所から始まる)。
         """
         now = float(now)
-        self.last_press = (now, kind)
-        self._presses.append((now, kind, int(side)))
+        shown = now if shown is None else float(shown)
+        self.last_press = (shown, kind)
+        self._presses.append((shown, kind, int(side)))
         if len(self._presses) > 64:
             del self._presses[:-64]
 
@@ -285,10 +290,10 @@ class PlayState:
             # (打音だけ鳴って何も起きない)。連打は面でも縁でも1打。
             if span.don_only and kind != KIND_DON:
                 return ("empty", None)
-            if span.hit(now):
+            if span.hit(shown):
                 self.roll_hits += 1
                 self.score += ROLL_HIT_SCORE
-                self._gain(now, ROLL_HIT_SCORE)
+                self._gain(shown, ROLL_HIT_SCORE)
             return ("roll", j)
 
         # --- いちばん近い「その面の」未判定の音符 ---
@@ -314,7 +319,7 @@ class PlayState:
             res, gain = JUDGE_BAD, 0
             self.bad += 1
         self._judge[i] = res
-        self._hit_at[i] = now
+        self._hit_at[i] = shown
         if res == JUDGE_BAD:
             self.combo = self._carry = 0
             self._add_gauge(self.GAUGE_BAD)
@@ -323,10 +328,10 @@ class PlayState:
             self.max_combo = max(self.max_combo, self.combo)
             self.song_max_combo = max(self.song_max_combo, self.combo - self._carry)
             self.score += gain
-            self._gain(now, gain)
+            self._gain(shown, gain)
             self._add_gauge(self.GAUGE_GOOD if res == JUDGE_GOOD
                             else self.GAUGE_OK)
-        self.last_judge = (now, res, c, self.combo)
+        self.last_judge = (shown, res, c, self.combo)
         return ("note", i, res)
 
     # ------------------------------------------------------------------
