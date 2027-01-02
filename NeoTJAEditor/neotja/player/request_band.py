@@ -1,6 +1,6 @@
 """配信リクエストの曲を演奏しているあいだ、画面の下に出す帯。
 
-左の白い所がいまの曲(番号・曲名・送った人)、右へ次の4曲。コメントは出さない
+左の端に「配信リクエスト」の区画、白い所がいまの曲(番号・曲名・送った人)、右へ次の4曲。コメントは出さない
 (利用者の指定 2027-01-02)。
 ゲーム画面は OS 側の窓で、部品を重ねられないので、画面自身に描いてもらう
 (game_screen.set_bottom_band)。1マスずつ絵にしておき、毎コマは貼るだけ。
@@ -13,8 +13,9 @@ from PySide6.QtGui import QPainter, QPixmap, QPolygonF
 from neotja.player import look
 from neotja.player.request_panel import BLUE, DIM, EDGE, RED, WHITE, RequestPanel
 
-#: 帯の高さ・いまの曲の右の端(下の辺)・次の曲の幅と間。1920x1080 の数。
-H, CUR, STEP, CELL = 150, 640, 322, 310
+#: 帯の高さ・「配信リクエスト」の区画の右の端・いまの曲の左と右の端(下の辺)・
+#: 次の曲の幅と間。1920x1080 の数。
+H, TAG, CUR0, CUR, STEP, CELL = 150, 196, 212, 704, 304, 292
 #: 上の細い線。
 RIM = 5
 NEXT = 4
@@ -50,7 +51,7 @@ class RequestBand:
     def _bake(self, i, scale):
         """(左の端, 絵)。i は -1 が地、0 がいまの曲、1〜 が次の曲。"""
         k = scale / 1.5
-        x, w = ((0, 1920) if i < 0 else (0, CUR + math.ceil(TILT)) if i == 0
+        x, w = ((0, 1920) if i < 0 else (CUR0, CUR - CUR0 + math.ceil(TILT)) if i == 0
                 else (CUR + 12 + (i - 1) * STEP, CELL + math.ceil(TILT)))
         x = math.floor(x * k) / k       # 画素にそろえる
         pm = QPixmap(math.ceil(w * k) + 1, math.ceil((H + RIM) * k))
@@ -62,6 +63,12 @@ class RequestBand:
         if i < 0:
             q.fillRect(QRectF(0, 0, 1920, RIM), EDGE)
             q.fillRect(QRectF(0, RIM, 1921, H), look.BASE)
+            q.translate(0, RIM)
+            self._face(q, TAG, CUR0 - TAG, EDGE)
+            self._face(q, -60, TAG + 60, RED)
+            look.draw_icon(q, "requests", 100, 45, 27, WHITE)
+            look.text_mid(q, 98, 93, "配信", 28, WHITE)
+            look.text_mid(q, 98, 124, "リクエスト", 28, WHITE, 168)
         else:
             q.translate(0, RIM)
             (self._now if i == 0 else self._next)(q, self.cells[i])
@@ -76,17 +83,17 @@ class RequestBand:
                                  QPointF(x + w, H), QPointF(x, H)]))
 
     def _now(self, q, r):
-        self._face(q, -60, CUR + 60, look.SELECT)
-        look.text_mid(q, 88, H / 2, str(r["ticket"] or r["no"]), 104, RED, 130)
-        self._title(q, 172, 54, r["title"], 54, look.TEXT_ON, 466)
-        RequestPanel._who(q, 174, 114, r["sender"], 30, look.TEXT_ON, 400)
+        self._face(q, 0, CUR - CUR0, look.SELECT)
+        look.text_mid(q, 74, H / 2, str(r["ticket"] or r["no"]), 92, RED, 104)
+        self._title(q, 136, 54, r["title"], 50, look.TEXT_ON, 358)
+        RequestPanel._who(q, 138, 114, r["sender"], 30, look.TEXT_ON, 290)
 
     def _next(self, q, r):
         self._face(q, 0, CELL, look.CARD)
         look.text_mid(q, 62, H / 2, str(r["ticket"] or r["no"]), 58, BLUE, 80)
-        size, lines = look.fit_text(r["title"], look.song_font, 32, 196, 76, keep=0.55)
+        size, lines = look.fit_text(r["title"], look.song_font, 32, 180, 76, keep=0.55)
         look.draw_lines(q, 112, 54 - len(lines) * size * look.LINE / 2, lines, size,
                         look.song_font, WHITE)
-        RequestPanel._who(q, 108, 120, r["sender"], 23, DIM, 166)
+        RequestPanel._who(q, 108, 120, r["sender"], 23, DIM, 150)
 
     _title = staticmethod(RequestPanel._title)
