@@ -99,6 +99,8 @@ class Requests(QObject):
                     r["courses"] = song_lists.song_info(str(self.store().path(r)))["courses"]
                 except (ValueError, OSError):
                     r["courses"] = []
+                if not os.path.isfile(r.get("saved") or ""):
+                    r["saved"] = ""     # 消した・動かした写しは、もう一度保存できる
             lists.append(rows)
         self.panel.set_rows(*lists)
 
@@ -219,6 +221,9 @@ class Requests(QObject):
         if action == "play":
             self.play(row)
             return
+        if action == "save":
+            self.save(row)
+            return
         try:
             self.store().change(row["no"], action)
             if action in ("undo", "restore"):
@@ -226,6 +231,27 @@ class Requests(QObject):
         except (OSError, sqlite3.Error):
             self.panel.tell("保存できませんでした。空き容量を確認してください。")
         self.refresh()
+
+    def save(self, row):
+        """手元に残す。履歴を削除しても消えない所へ写し、選曲の一覧にも出す。"""
+        from neotja.player import song_lists
+        if row.get("saved"):
+            self.panel.tell("もう保存してあります")
+            return
+        h = self.host
+        try:
+            where = user_dirs.user_dir("request_songs")
+            self.store().save(row, where)
+        except (OSError, ValueError, sqlite3.Error):
+            self.panel.tell("保存できませんでした。空き容量を確認してください。")
+            return
+        if song_lists.add_folder(h.cfg, str(where), FOLDER):
+            h._save_settings()
+        h.library.reload()
+        h.changes.remember()
+        self.refresh()
+        self.panel.tell("保存しました。選曲の「%s」に入っています。" % os.path.basename(str(where)),
+                        good=True)
 
     def _path(self, row):
         """演奏できる譜面の場所。できなければ None(わけは板に出す)。"""

@@ -149,7 +149,7 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(([(r["title"], r["ran"]) for r in self.panel.rows], self.panel.at),
                          ([("A", 1), ("B", 0)], 1))
         self.panel.at = 0
-        self.assertEqual([a[0] for a in self.panel.actions()], ["play", "undo", ""])
+        self.assertEqual([a[0] for a in self.panel.actions()], ["play", "undo", "save", ""])
         self.panel.step(1.0)
         self.panel.grab()
         self.keys(Qt.Key_J, Qt.Key_K, Qt.Key_J)                 # 未演奏に戻す
@@ -238,6 +238,29 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in dst.iterdir()), ["audio01.ogg", "chart01.tja"])
         dst, songs = run("twice", [("1.mc", _mc("Oni Lv.20")), ("2.mc", _mc("Oni Lv.25")), ("1.ogg", ogg)])
         self.assertEqual([s["title"] for s in songs], ["試験/の曲", "試験/の曲 Oni Lv.25"])
+
+    def test_save_keeps_a_copy_in_the_song_list(self):
+        from neotja.player import song_lists
+        self.add("残す曲", "残す曲")
+        self.open()
+        for want in ("残す曲", "残す曲_2"):
+            self.req._on_row("save", self.panel.rows[0])
+            f = pathlib.Path(self.panel.rows[0]["saved"])
+            self.assertEqual((f.parent.name, sorted(os.listdir(f.parent))),
+                             (want, ["残す曲.ogg", "残す曲.tja"]))
+            info = f.read_text("cp932")
+            self.assertTrue(info.startswith("WAVE:残す曲.ogg"))
+            self.assertIn("TITLE:残す曲", info)
+            self.assertIn("保存済み", [a[1] for a in self.panel.actions()])
+            self.req._on_row("save", self.panel.rows[0])            # 2度目は何もしない
+            self.assertEqual(len(os.listdir(f.parent.parent)), 2 if "2" in want else 1)
+            # 別の曲が同じ名前のときは _2
+            self.add("残す曲")
+            self.req._on_row("done", self.panel.rows[0])
+        roots = [os.path.basename(e["path"]) for e in song_lists.folders(self.cfg)]
+        self.assertEqual(roots.count("リクエストの譜面"), 1)
+        self.req.store().clean()
+        self.assertTrue(f.is_file())
 
     def test_receive_over_http(self):
         self.open()

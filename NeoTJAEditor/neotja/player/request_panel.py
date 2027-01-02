@@ -26,10 +26,13 @@ LOW, HIGH, TALK, GAP = 79, 176, 46, 9
 TOP, BOTTOM = 264, 968
 #: 開け閉め(ミリ秒)。行の伸び縮みの速さ(大きいほど速い)。
 SLIDE_MS, QUICK = 130, 20.0
-ACTIONS = (("play", "遊ぶ", 116), ("later", "最後に回す", 172), ("done", "見送る", 128),
-           ("", "戻る", 104))
-AGAIN = (("play", "もう一度遊ぶ", 176), ("undo", "未演奏に戻す", 176), ("", "戻る", 104))
-BACK = (("restore", "受付順に戻す", 220), ("", "戻る", 104))
+ACTIONS = (("play", "遊ぶ", 84), ("later", "最後に回す", 150), ("done", "見送る", 104),
+           ("save", "保存", 84), ("", "戻る", 84))
+AGAIN = (("play", "もう一度遊ぶ", 176), ("undo", "未演奏に戻す", 176),
+         ("save", "保存", 84), ("", "戻る", 84))
+BACK = (("restore", "受付順に戻す", 200), ("save", "保存", 84), ("", "戻る", 84))
+#: ON/OFF のつまみが動く時間(ミリ秒)。
+FLIP_MS = 130
 
 
 def _x(y):
@@ -43,7 +46,7 @@ class RequestPanel(QWidget):
     copy_requested = Signal()
     #: ("auto" か "band", 入れたか)。
     option_changed = Signal(str, bool)
-    #: (すること, 行)。play / later / done / undo / restore。
+    #: (すること, 行)。play / later / done / undo / save / restore。
     row_action = Signal(str, object)
     #: 履歴の片付け。押した(数を聞く)・決めた。
     clean_asked = Signal()
@@ -57,6 +60,8 @@ class RequestPanel(QWidget):
         self.setMouseTracking(True)
         self.state, self._wait0 = "off", 0.0
         self.options = {"auto": True, "band": True}
+        #: つまみの場所(0 = OFF、1 = ON)。
+        self._knob = {"auto": 1.0, "band": 1.0}
         self.history = False
         self._lists = ([], [])
         #: 片付けてよいか聞いているときの (曲の数, 容量)。
@@ -107,6 +112,8 @@ class RequestPanel(QWidget):
 
     def set_options(self, auto, band):
         self.options = {"auto": auto, "band": band}
+        if not self._timer.isActive():
+            self._knob = {n: float(v) for n, v in self.options.items()}
         self.update()
 
     def tell(self, text, good=False):
@@ -145,8 +152,12 @@ class RequestPanel(QWidget):
 
     def actions(self):
         if self.history:
-            return BACK
-        return AGAIN if self._on_row() and self.rows[self.at].get("ran") else ACTIONS
+            acts = BACK
+        else:
+            acts = AGAIN if self._on_row() and self.rows[self.at].get("ran") else ACTIONS
+        if self._on_row() and self.rows[self.at].get("saved"):
+            acts = tuple(("save", "保存済み", 116) if a[0] == "save" else a for a in acts)
+        return acts
 
     # --- 出し入れ --------------------------------------------------------
     def is_open(self):
@@ -265,6 +276,10 @@ class RequestPanel(QWidget):
         self._scroll += (scroll - self._scroll) * k
         if abs(scroll - self._scroll) < 0.4:
             self._scroll = scroll
+        for n, v in self.options.items():
+            d = dt * 1000.0 / FLIP_MS
+            self._knob[n] = min(1.0, self._knob[n] + d) if v else max(0.0, self._knob[n] - d)
+            still = still and self._knob[n] == float(v)
         if still and self._scroll == scroll:
             self._timer.stop()
         self.update()
@@ -511,13 +526,19 @@ class RequestPanel(QWidget):
         high = self._high()
         note = self._note if time.monotonic() < self._note_until else ""
         at = None if isinstance(self.at, int) else self.at
-        self._bake(p, ("frame", self.state, self.history, tuple(self.options.values()), at, note, not self.rows,
+        self._bake(p, ("frame", self.state, self.history, at, note, not self.rows,
                        self._asking, bool(self._lists[1])), 700, 0, 1220, high,
                    lambda q: (q.translate(-700, 0), self._draw_frame(q, high, note)))
         if not self.history:
             left = sum(not r.get("ran") for r in self.rows)
             self._bake(p, ("head", self.state, left, self._waited() if self.state != "off" else 0),
                        1350, 0, 540, 92, lambda q: self._draw_state(q, left))
+            rects = self._button_rects()
+            for name in self.options:
+                if name in rects:
+                    r, v = rects[name], round(self._knob[name] * 12) / 12.0
+                    self._bake(p, ("switch", name, v, at == name), r.right() - 130, r.y(), 124,
+                               r.height(), lambda q: self._draw_switch(q, v, at == name))
         p.setClipRect(QRectF(700, self._top(), 1220, BOTTOM - self._top()))
         for i, y, h in self._row_spans():
             g = self._grow.get(self.rows[i]["no"], 0.0)
@@ -559,18 +580,37 @@ class RequestPanel(QWidget):
             look.text_mid(p, 1405, 560, "履歴はありません" if self.history
                           else "届いた曲はありません", 34, DIM)
         names = {"clean": "履歴を削除", "keep": "やめる", "erase": "削除する", "start": "受付を開始", "stop": "受付を停止", "copy": "リンクをコピー",
-                 "auto": "自動で次の曲へ　" + ("ON" if self.options["auto"] else "OFF"),
-                 "band": "演奏中の帯　" + ("ON" if self.options["band"] else "OFF"),
+                 "auto": "自動で次の曲へ", "band": "演奏中の帯",
                  "history": "受付順" if self.history else "履歴", "close": "閉じる"}
         for name, r in self._button_rects().items():
             on = name == self.at
             p.setPen(QPen(LINE, 2))
             p.setBrush(look.SELECT if on else BOX)
             p.drawRect(r)
-            look.text_mid(p, r.center().x(), r.center().y(), names[name],
-                          30, look.TEXT_ON if on else WHITE)
+            ink = look.TEXT_ON if on else WHITE
+            if name in self.options:    # つまみは _draw_switch
+                look.text_at(p, r.left() + 24, r.center().y(), names[name], 30, ink)
+            else:
+                look.text_mid(p, r.center().x(), r.center().y(), names[name], 30, ink)
         if note:
             look.text_mid(p, 1400, 988, note, 23, GREEN if self._note_good else GOLD, 920)
+
+    @staticmethod
+    def _draw_switch(p, v, lit):
+        """ON/OFF のつまみ(設定の板と同じ形)。v は 0〜1、lit は選んでいるか。"""
+        r = QRectF(4, 11, 104, 36)
+        off = QColor(120, 120, 121) if lit else QColor(58, 58, 59)
+        p.setPen(QPen(look.mix(QColor(150, 150, 151), BLUE, v), 2))
+        p.setBrush(look.mix(off, QColor(31, 111, 196), v))
+        p.drawRoundedRect(r, 18, 18)
+        d = r.height() - 8
+        p.setPen(Qt.NoPen)
+        p.setBrush(WHITE)
+        p.drawEllipse(QRectF(r.left() + 4 + (r.width() - 8 - d) * v, r.top() + 4, d, d))
+        if v > 0.5:
+            look.text_mid(p, r.left() + 38, r.center().y(), "ON", 21, WHITE)
+        else:
+            look.text_mid(p, r.right() - 36, r.center().y(), "OFF", 21, WHITE)
 
     def _draw_state(self, p, left):
         """受付の様子と時間、待っている曲の数(右の端が 530)。"""
@@ -658,7 +698,7 @@ class RequestPanel(QWidget):
                     self._draw_actions(q)
             top = y + (h - full) / 2
             self._bake(p, ("high", room) + key, x, top, 850, full, big)
-            self._bake(p, ("side", act, self.history, tuple(r["courses"])), 880, top + full - HIGH,
+            self._bake(p, ("side", act, self.history, bool(r.get("saved")), tuple(r["courses"])), 880, top + full - HIGH,
                        1030, HIGH, side)
             if ran:
                 self._check(p, 1852, top + 50, 24, QColor(22, 120, 66))

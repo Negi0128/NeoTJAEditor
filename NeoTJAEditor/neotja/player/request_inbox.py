@@ -64,6 +64,9 @@ class Store:
             if 'ran' not in {row['name'] for row in db.execute('PRAGMA table_info(queue)')}:
                 # 1 = 演奏した。played だけなら見送った曲。
                 db.execute('ALTER TABLE queue ADD COLUMN ran INTEGER DEFAULT 0')
+            if 'saved' not in {row['name'] for row in db.execute('PRAGMA table_info(queue)')}:
+                # 手元に残した写しの場所。
+                db.execute("ALTER TABLE queue ADD COLUMN saved TEXT DEFAULT ''")
             db.execute('CREATE INDEX IF NOT EXISTS by_ticket ON queue(session,ticket)')
 
     @contextlib.contextmanager
@@ -94,6 +97,37 @@ class Store:
                 target.suffix.lower() != '.tja' or not target.is_file()):
             raise ValueError('譜面を開けません。保存先を確認してください。')
         return target
+
+    def save(self, row, where):
+        """譜面と音源を where/曲名/ へ写し、TJA の場所を返す。受け取った物はそのまま。
+
+        名前は曲名にそろえる。同じ名前のフォルダがあれば _2 を付ける。"""
+        from neotja import chart_pack
+        src = self.path(row)
+        lines = src.read_text('utf-8-sig').split('\n')
+        audio = src.parent / lines[0][5:].strip()       # 1行目は必ず WAVE(request_unpack)
+        if not lines[0].startswith('WAVE:') or audio.parent != src.parent:
+            raise ValueError('譜面を開けません。')
+        name = chart_pack.safe_name(row['title'])
+        work = Path(tempfile.mkdtemp(dir=str(where), prefix='.neotja_'))
+        try:
+            lines[0] = 'WAVE:' + name + audio.suffix
+            shutil.copyfile(audio, work / (name + audio.suffix))
+            chart_pack._write_tja(work / (name + '.tja'), '\r\n'.join(lines))
+            for n in range(1, 1000):
+                dest = Path(where) / (name + ('' if n == 1 else '_%d' % n))
+                if not os.path.lexists(dest):
+                    work.rename(dest)
+                    break
+            else:
+                raise OSError(name)
+        except BaseException:
+            shutil.rmtree(work, ignore_errors=True)
+            raise
+        out = dest / (name + '.tja')
+        with self.conn() as db:
+            db.execute('UPDATE queue SET saved=? WHERE no=?', (str(out), row['no']))
+        return out
 
     def change(self, no, action):
         with self.conn() as db:
