@@ -16,16 +16,19 @@ import unicodedata
 import zipfile
 import zlib
 
+from neotja import malody
+
 
 MAX_ZIP = 50 * 1024 * 1024
 MAX_TOTAL = 128 * 1024 * 1024
 MAX_TJA = 2 * 1024 * 1024
 MAX_FILES = 256
 MAX_CHARTS = 32
-AUDIO = ('.ogg', '.wav', '.mp3', '.m4a', '.flac', '.aac', '.opus')
+AUDIO = ('.ogg',)
 # Common non-playing material is never written out.
 _SKIPPED = ('.txt', '.md', '.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif',
-            '.ini', '.def', '.bak', '.db', '.ds_store', '.lrc', '.json')
+            '.ini', '.def', '.bak', '.db', '.ds_store', '.lrc', '.json',
+            '.wav', '.mp3', '.m4a', '.flac', '.aac', '.opus')
 _DEVICE = re.compile(r'^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)$', re.I)
 _UNSAFE = re.compile(r'[<>:"|?*\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]')
 _WAVE = re.compile(r'^#?WAVE\s*:(.*)$', re.I)
@@ -112,18 +115,20 @@ def _members(z, expected):
             continue
         files.add(key)
         ext = key[-1][key[-1].rfind('.'):] if '.' in key[-1] else ''
-        if ext not in AUDIO + ('.tja',) + _SKIPPED:
-            raise ValueError('ZIPにはTJAと音源のみを入れてください。実行ファイルや入れ子のZIPは使えません。')
+        if ext not in AUDIO + ('.tja', '.mc') + _SKIPPED:
+            raise ValueError('ZIPには .tja と .ogg だけを入れてください。実行ファイルや入れ子のZIPは使えません。')
         if key[0] == '__macosx' or key[-1].startswith('._'):
             continue
-        if ext == '.tja':
+        if ext in ('.tja', '.mc'):
             if not 0 < info.file_size <= MAX_TJA or len(charts) >= MAX_CHARTS:
-                raise ValueError('TJAは1件2MB以内で、1つのZIPに32譜面までです。')
-            charts.append((key, info, name.split('/')[-1][:-4]))
+                raise ValueError('譜面は1件2MB以内で、1つのZIPに32譜面までです。')
+            charts.append((key, info, name.split('/')[-1][:-len(ext)]))
         elif ext in AUDIO:
             audio[key] = info, ext
-    if not charts or not audio:
-        raise ValueError('ZIPにTJAと音源を一緒に入れてください。')
+    if not charts:
+        raise ValueError('ZIPに .tja が入っていません。')
+    if not audio:
+        raise ValueError('ZIPに .ogg が入っていません。')
     return charts, audio
 
 
@@ -149,6 +154,56 @@ def _resolve(key, wave, audio):
         if len(matching) == 1:
             return matching[0]
     raise ValueError('TJAのWAVEと音源のファイル名やフォルダーが一致しません。')
+
+
+def _malody(z, charts, audio):
+    """Malody の .mc を TJA にする。[(本文の行, 音源, 曲名)]。
+
+    同じ曲の難易度ちがいは1つの TJA にまとめる。"""
+    made, found = [], False
+    for key, info, _ in charts:
+        text = z.read(info).decode('utf-8-sig')
+        # 桁の多すぎる数は、計算が終わらなくなるので読まない
+        if re.search(r'\d{25}|[eE]\+?\d{3}', text):
+            raise ValueError('.mcz の譜面を読み取れません。')
+        mc = malody.peek(text)
+        found = True
+        if mc is None:
+            continue
+        if max(len(mc.data['note']), 4 * len(mc.data['time']),
+               4 * len(mc.data.get('effect') or ())) > 20000:
+            raise ValueError('.mcz の譜面が大きすぎます。')
+        local = [p for p in audio if p[:-1] == key[:-1]]
+        want = mc.sound.replace('\\', '/').rpartition('/')[2]
+        want = unicodedata.normalize('NFC', want).casefold()
+        song = next((p for p in local if p[-1] == want),
+                    local[0] if len(local) == 1 else None)
+        if song is None:
+            raise ValueError('.mcz に音源(.ogg)が入っていません。')
+        try:
+            body = [s for s in malody.convert(mc, '').split('\n')
+                    if not s.startswith('WAVE:')]
+        except (ValueError, TypeError, AttributeError, ArithmeticError):
+            raise ValueError('.mcz の譜面を変換できませんでした。') from None
+        at = next(i for i, s in enumerate(body) if s.startswith('COURSE:'))
+        head, course = body[:at], body[at]
+        for one in made:
+            if one[:2] == [song, head] and course not in one[2]:
+                one[2].extend(body[at:])
+                break
+        else:
+            same = any(one[0] == song and one[3] == mc.title for one in made)
+            made.append([song, head, body[at:], mc.title, mc.version if same else ''])
+    if found and not made:
+        raise ValueError('.mcz に太鼓の譜面が入っていません。')
+    out = []
+    for song, head, body, title, version in made:
+        if version:             # 1つにまとめられない同じ曲は、名前で分かるように
+            title += ' ' + version
+            head = ['TITLE:' + title] + head[1:]
+        title = ''.join(c for c in title if c.isprintable()).strip()
+        out.append((head + body, song, title[:160] or '無題'))
+    return out
 
 
 def _chart(raw, default):
@@ -197,15 +252,7 @@ def _chart(raw, default):
 
 
 def _audio_header(buf, ext):
-    if ext == '.wav':
-        return buf[:4] in (b'RIFF', b'RF64') and buf[8:12] == b'WAVE'
-    if ext in ('.ogg', '.opus'):
-        return buf.startswith(b'OggS\x00')
-    if ext == '.m4a':
-        return buf[4:8] == b'ftyp'
-    if ext == '.flac':
-        return buf.startswith((b'fLaC', b'ID3'))
-    return buf.startswith(b'ID3') or (len(buf) >= 2 and buf[0] == 255 and buf[1] & 224 == 224)
+    return buf.startswith(b'OggS\x00')
 
 
 def _copy_audio(z, info, ext, dest):
@@ -228,9 +275,13 @@ def _copy_audio(z, info, ext, dest):
 def _import(z, stage, expected):
     charts, audio = _members(z, expected)
     queue, tracks = [], {}
+    ready = []
     for key, info, stem in charts:
-        body, wave, title = _chart(z.read(info), stem)
-        song = _resolve(key, wave, audio)
+        if key[-1].endswith('.tja'):
+            body, wave, title = _chart(z.read(info), stem)
+            ready.append((body, _resolve(key, wave, audio), title))
+    ready += _malody(z, [c for c in charts if c[0][-1].endswith('.mc')], audio)
+    for body, song, title in ready:
         if song not in tracks:
             entry, ext = audio[song]
             name = 'audio%02d%s' % (len(tracks) + 1, ext)

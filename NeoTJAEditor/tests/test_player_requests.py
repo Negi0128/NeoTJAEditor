@@ -7,6 +7,7 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+import pathlib
 import zipfile
 from unittest import mock
 
@@ -207,6 +208,37 @@ class RequestTests(unittest.TestCase):
         self.host.play_entering.emit()
         self.assertFalse(self.req.advance(self.host._play_ctx[0]))
 
+    def test_only_tja_and_ogg_and_malody_is_converted(self):
+        from neotja.player.request_unpack import unpack
+        from test_chart_pack import _mc
+        ogg = b"OggS" + b"\0" * 60
+
+        def run(name, files):
+            src, dst = (pathlib.Path(self.tmp.name) / (name + e) for e in (".zip", ""))
+            with zipfile.ZipFile(src, "w") as z:
+                for n, data in files:
+                    z.writestr(n, data)
+            return dst, unpack(src, dst)
+        tja = chart("曲")
+        for i, (files, why) in enumerate((
+                ([("a.tja", tja)], ".ogg"), ([("song.ogg", ogg)], ".tja"),
+                ([("a.tja", tja), ("song.mp3", b"ID3" + b"\0" * 60)], ".ogg"),
+                ([("a.mc", _mc("4K", 0)), ("1.ogg", ogg)], "太鼓"),
+                ([("a.mc", _mc().replace("20", "9" * 30) if isinstance(_mc(), str)
+                   else _mc().replace(b"20", b"9" * 30)), ("1.ogg", ogg)], "読み取れ"))):
+            with self.assertRaises(ValueError) as e:
+                run("bad%d" % i, files)
+            self.assertIn(why, str(e.exception))
+        dst, songs = run("mcz", [("0/1.mc", _mc("Hard Lv.13")), ("0/2.mc", _mc("Oni Lv.20")),
+                                 ("0/3.mc", _mc("4K", 0)), ("0/1.ogg", ogg), ("0/bg.png", b"x")])
+        self.assertEqual([s["title"] for s in songs], ["試験/の曲"])   # 難易度ちがいは1曲
+        text = (dst / songs[0]["path"]).read_text("utf-8-sig")
+        self.assertEqual([text.count(s) for s in ("COURSE:Hard", "COURSE:Oni", "#START", "WAVE:audio01.ogg")],
+                         [1, 1, 2, 1])
+        self.assertEqual(sorted(p.name for p in dst.iterdir()), ["audio01.ogg", "chart01.tja"])
+        dst, songs = run("twice", [("1.mc", _mc("Oni Lv.20")), ("2.mc", _mc("Oni Lv.25")), ("1.ogg", ogg)])
+        self.assertEqual([s["title"] for s in songs], ["試験/の曲", "試験/の曲 Oni Lv.25"])
+
     def test_receive_over_http(self):
         self.open()
         self.keys(Qt.Key_J)
@@ -217,7 +249,7 @@ class RequestTests(unittest.TestCase):
         self.assertTrue(self.req.link.startswith(URL + "/r/"))
         base = "http://127.0.0.1:%d" % self.req.box.port
         page = base + self.req.box.route
-        self.assertIn("譜面と音源を選ぶ", urllib.request.urlopen(page, timeout=5).read().decode())
+        self.assertIn("ZIPを選ぶ", urllib.request.urlopen(page, timeout=5).read().decode())
         with self.assertRaises(urllib.error.HTTPError):
             urllib.request.urlopen(base + "/", timeout=5)
 

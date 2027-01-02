@@ -20,13 +20,13 @@ h1{font-size:clamp(25px,6vw,34px);line-height:1.3;margin:0 0 18px}
 #said{font-size:15px;line-height:1.45;color:#464647;overflow-wrap:anywhere}#said:empty{display:none}
 #foot{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}#who{display:flex;align-items:center;gap:7px;font-size:17px;overflow-wrap:anywhere}#who svg{flex:none;width:18px;height:18px}
 #levels{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}#levels span{color:#fff;border-radius:99px;padding:2px 13px;font-size:14px;white-space:nowrap}
-.Easy{background:#d9472b}.Normal{background:#5c9c34}.Hard{background:#2f7f88}.Oni{background:#c2187a}.Edit{background:#6a3fc0}
+.mc{background:#4a4a4b}.Easy{background:#d9472b}.Normal{background:#5c9c34}.Hard{background:#2f7f88}.Oni{background:#c2187a}.Edit{background:#6a3fc0}
 input:not([type=file]),button,#pick{font:inherit;color:inherit;width:100%;border-radius:0;border:2px solid var(--line);background:var(--box)}
 #zip{position:absolute;width:1px;height:1px;opacity:0}
 #pick{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:104px;padding:16px;cursor:pointer;text-align:center;font-size:20px;line-height:1.4}
 #pick small{color:var(--dim);font-size:14px;font-weight:600;margin-top:4px}
 #pick:hover,#pick.in,#zip:focus-visible+#pick,input:not([type=file]):focus{border-color:var(--lit);outline:0}#pick.in{background:var(--card)}
-#files{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px}#files li{display:flex;align-items:center;background:var(--card);padding:0 0 0 14px;font-size:15px;min-height:44px}#files span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#files button{width:48px;height:44px;border:0;background:none;color:var(--dim);font-size:22px;line-height:1}
+#files{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px}#files li{display:flex;align-items:center;background:var(--card);padding:0 0 0 14px;font-size:15px;min-height:44px}#files span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row{display:grid;grid-template-columns:1fr 1.7fr;gap:16px;margin:20px 0}label.t{display:flex;justify-content:space-between;margin-bottom:6px}label.t small{color:var(--dim);font-size:14px}
 input:not([type=file]){height:52px;padding:0 14px;font-weight:600}input::placeholder{color:#8f8f90}
 button{cursor:pointer}button:focus-visible{outline:3px solid #4a9eff;outline-offset:2px}
@@ -41,7 +41,7 @@ footer{color:var(--dim);font-size:13px;font-weight:500;margin-top:20px}#done p{m
 <main><h1 id="head">配信リクエスト</h1>
 <section id="song" class="none"><div id="tag"><svg viewBox="0 0 32 32" fill="none" stroke="#fff" stroke-width="2.6"><path id="mark" d="M16 4v17M9 14l7 7 7-7M4 20v8h24v-8"/></svg><span id="no" hidden></span></div>
 <div id="face"><div id="title">曲名</div><div id="said"></div><div id="foot"><span id="who"><svg viewBox="0 0 20 20" fill="currentColor"><circle cx="10" cy="5.6" r="4.6"/><path d="M1 19a9 7.6 0 0 1 18 0z"/></svg><span id="name">匿名</span></span><span id="levels"></span></div></div></section>
-<form id="request"><input type="file" id="zip" multiple><label id="pick" for="zip"><span id="ask">譜面と音源を選ぶ</span><small>.tja と音源、または ZIP（50MB まで）</small></label><ul id="files"></ul>
+<form id="request"><input type="file" id="zip"><label id="pick" for="zip"><span id="ask">ZIPを選ぶ</span><small>.tja と .ogg の入った ZIP、または .mcz（50MB まで）</small></label><ul id="files"></ul>
 <div class="row"><div><label class="t" for="by">名前</label><input id="by" maxlength="32" autocomplete="off" placeholder="匿名"></div>
 <div><label class="t" for="note">コメント<small id="left">0 / 60</small></label><input id="note" maxlength="60" autocomplete="off"></div></div>
 <button class="go" id="submit" disabled><i id="bar"></i><span id="word">リクエストする</span></button></form>
@@ -49,51 +49,55 @@ footer{color:var(--dim);font-size:13px;font-weight:500;margin-top:20px}#done p{m
 <div role="status" id="msg"></div>
 <footer>名前・曲名・コメントは配信に映ることがあります。送る権利のある譜面と音源だけを送ってください。</footer></main>
 <script>
-const $=id=>document.getElementById(id),MAX=52428800,AUDIO=/\.(ogg|wav|mp3|m4a|flac|aac|opus)$/i,NAMES={Easy:'かんたん',Normal:'ふつう',Hard:'むずかしい',Oni:'おに',Edit:'おに'};
-let list=[],body=null,uid='',busy=false,turn=0;
-const say=t=>{$('msg').textContent=t},stem=n=>n.replace(/\.[^.]*$/,'').normalize('NFC').toLowerCase(),base=n=>n.split(/[\\/]/).pop();
+const $=id=>document.getElementById(id),MAX=52428800,NAMES={Easy:'かんたん',Normal:'ふつう',Hard:'むずかしい',Oni:'おに',Edit:'おに'};
+let file=null,body=null,uid='',busy=false,turn=0;
+const say=t=>{$('msg').textContent=t},base=n=>n.split('/').pop(),dir=n=>n.slice(0,n.length-base(n).length),same=s=>s.normalize('NFC').toLowerCase(),stem=n=>n.replace(/\.[^.\/]*$/,'');
 function text(b){try{return new TextDecoder('utf-8',{fatal:true}).decode(b)}catch{return new TextDecoder('shift_jis').decode(b)}}
 // TJA の曲名・音源・難易度
-function read(src,file){const r={title:'',wave:'',levels:[]};let c='Oni';
+function tja(src,name){const r={name,title:'',wave:'',levels:[]};let c='Oni';
  for(const l of src.split(/\r\n?|\n/)){const m=/^\s*(TITLE|WAVE|COURSE|LEVEL)\s*:(.*)$/i.exec(l);if(!m)continue;const k=m[1].toUpperCase(),v=m[2].trim();
-  if(k==='TITLE')r.title=r.title||v;else if(k==='WAVE')r.wave=r.wave||v.replace(/^"|"$/g,'').replace(/\s+\/\/.*$/,'');
+  if(k==='TITLE')r.title=r.title||v;else if(k==='WAVE')r.wave=r.wave||v.replace(/\s+\/\/.*$/,'').replace(/^"|"$/g,'').replace(/\\/g,'/').replace(/^\.\//,'');
   else if(k==='COURSE')c={0:'Easy',1:'Normal',2:'Hard',3:'Oni',4:'Edit',easy:'Easy',normal:'Normal',hard:'Hard',oni:'Oni',edit:'Edit',ura:'Edit'}[v.toLowerCase()]||'';
-  else if(c&&!r.levels.some(x=>x[0]===c))r.levels.push([c,parseInt(v)||0])}
- r.title=r.title||base(file).replace(/\.tja$/i,'');r.levels.sort((a,b)=>Object.keys(NAMES).indexOf(a[0])-Object.keys(NAMES).indexOf(b[0]));return r}
-// ZIP の中の TJA を見る(札に出すだけ。検査は受け取る側がする)
-async function peek(f){const b=new Uint8Array(await f.arrayBuffer()),d=new DataView(b.buffer),out=[];let e=b.length-22;while(e>=0&&d.getUint32(e,true)!==0x06054b50)e--;if(e<0)return out;
- let p=d.getUint32(e+16,true);for(let n=d.getUint16(e+10,true);n--&&p+46<=b.length&&d.getUint32(p,true)===0x02014b50;){const nl=d.getUint16(p+28,true),name=text(b.subarray(p+46,p+46+nl)),m=d.getUint16(p+10,true),size=d.getUint32(p+20,true),o=d.getUint32(p+42,true);
-  if(/\.tja$/i.test(name)&&!/(^|\/)(__MACOSX\/|\._)/i.test(name)&&size<2097152){const s=o+30+d.getUint16(o+26,true)+d.getUint16(o+28,true),raw=b.subarray(s,s+size);
-   if(m===0)out.push(read(text(raw),name));else if(m===8&&window.DecompressionStream)out.push(read(text(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()),name))}
-  p+=46+nl+d.getUint16(p+30,true)+d.getUint16(p+32,true)}return out}
-// 選んだファイルを、圧縮なしの ZIP にまとめる
-const TABLE=Uint32Array.from({length:256},(_,i)=>{for(let k=8;k--;)i=i&1?i>>>1^0xedb88320:i>>>1;return i});
-function crc(b){let c=~0;for(let i=0;i<b.length;i++)c=TABLE[(c^b[i])&255]^c>>>8;return~c>>>0}
-function pack(items){const parts=[],heads=[];let at=0,hs=0;for(const[name,data]of items){const n=new TextEncoder().encode(name),c=crc(data),h=new DataView(new ArrayBuffer(30)),t=new DataView(new ArrayBuffer(46));
-  h.setUint32(0,0x04034b50,true);t.setUint32(0,0x02014b50,true);t.setUint16(4,20,true);for(const[v,o]of[[h,4],[t,6]]){v.setUint16(o,20,true);v.setUint16(o+2,0x800,true);v.setUint16(o+8,33,true);v.setUint32(o+10,c,true);v.setUint32(o+14,data.length,true);v.setUint32(o+18,data.length,true);v.setUint16(o+22,n.length,true)}
-  t.setUint32(42,at,true);parts.push(h,n,data);heads.push(t,n);at+=30+n.length+data.length;hs+=46+n.length}
+  else if(c&&!r.levels.some(x=>x[0]===c))r.levels.push([c,NAMES[c]+'　★'+(parseInt(v)||0)])}
+ r.title=r.title||stem(base(name));r.levels.sort((a,b)=>Object.keys(NAMES).indexOf(a[0])-Object.keys(NAMES).indexOf(b[0]));return r}
+// Malody の太鼓の譜面(変換は受け取る側)。ほかのモードは null
+function malody(src,name){let d;try{d=JSON.parse(src.replace(/^\ufeff/,''))}catch{return null}const m=d&&d.meta;if(!m||m.mode!==5||!Array.isArray(d.note))return null;
+ const s=m.song||{},n=d.note.find(n=>n&&n.type===1&&n.sound);return{name,mc:true,title:String(s.titleorg||s.title||'無題'),wave:n?base(String(n.sound).replace(/\\/g,'/')):'',levels:m.version?[['mc',String(m.version)]]:[]}}
+// ZIP の目次
+async function index(f){const bad='ZIPを読み取れません。',cut=Math.max(0,f.size-65557),t=new DataView(await f.slice(cut).arrayBuffer());let e=t.byteLength-22;while(e>=0&&t.getUint32(e,true)!==0x06054b50)e--;if(e<0)throw bad;
+ const count=t.getUint16(e+10,true),len=t.getUint32(e+12,true),at=t.getUint32(e+16,true);if(at+len>f.size)throw bad;
+ const b=new Uint8Array(await f.slice(at,at+len).arrayBuffer()),d=new DataView(b.buffer),out=[];
+ for(let p=0,n=count;n--;){if(p+46>b.length||d.getUint32(p,true)!==0x02014b50)throw bad;const nl=d.getUint16(p+28,true);
+  out.push({name:text(b.subarray(p+46,p+46+nl)).replace(/\\/g,'/'),flag:d.getUint16(p+8,true),method:d.getUint16(p+10,true),crc:d.getUint32(p+16,true),packed:d.getUint32(p+20,true),size:d.getUint32(p+24,true),at:d.getUint32(p+42,true)});p+=46+nl+d.getUint16(p+30,true)+d.getUint16(p+32,true)}
+ return out.filter(x=>!/\/$|(^|\/)(__MACOSX\/|\._)/i.test(x.name))}
+async function raw(f,x){if(x.flag&1)throw'パスワードのない ZIP を選んでください。';if(x.method!==0&&x.method!==8)throw'普通の形式の ZIP にしてください。';
+ const h=new DataView(await f.slice(x.at,x.at+30).arrayBuffer());if(h.byteLength<30||h.getUint32(0,true)!==0x04034b50)throw'ZIPを読み取れません。';const s=x.at+30+h.getUint16(26,true)+h.getUint16(28,true);return f.slice(s,s+x.packed)}
+async function open(f,x){if(x.size>2097152)throw'譜面は1つ 2MB までです。';let b=await raw(f,x);if(x.method===8){if(!window.DecompressionStream)throw'ブラウザを新しくしてから送ってください。';b=new Response(b.stream().pipeThrough(new DecompressionStream('deflate-raw')))}return text(await b.arrayBuffer())}
+// 譜面と、その譜面が使う .ogg だけを新しい ZIP に詰める(中身は圧縮されたまま写す)
+async function pack(f,items){const parts=[],heads=[];let at=0,hs=0;for(const[name,x]of items){const n=new TextEncoder().encode(name),h=new DataView(new ArrayBuffer(30)),t=new DataView(new ArrayBuffer(46));
+  h.setUint32(0,0x04034b50,true);t.setUint32(0,0x02014b50,true);t.setUint16(4,20,true);for(const[v,o]of[[h,4],[t,6]]){v.setUint16(o,20,true);v.setUint16(o+2,0x800,true);v.setUint16(o+4,x.method,true);v.setUint16(o+8,33,true);v.setUint32(o+10,x.crc,true);v.setUint32(o+14,x.packed,true);v.setUint32(o+18,x.size,true);v.setUint16(o+22,n.length,true)}
+  t.setUint32(42,at,true);parts.push(h,n,await raw(f,x));heads.push(t,n);at+=30+n.length+x.packed;hs+=46+n.length}
  const e=new DataView(new ArrayBuffer(22));e.setUint32(0,0x06054b50,true);e.setUint16(8,items.length,true);e.setUint16(10,items.length,true);e.setUint32(12,hs,true);e.setUint32(16,at,true);return new Blob([...parts,...heads,e],{type:'application/zip'})}
-async function gather(){const tja=list.filter(f=>/\.tja$/i.test(f.name)),snd=list.filter(f=>AUDIO.test(f.name)),songs=[],out=new Map();
- for(const f of tja){const raw=new Uint8Array(await f.arrayBuffer());songs.push({...read(text(raw),f.name),raw,file:f.name})}
- if(!tja.length)return{songs,need:snd.length?'譜面（.tja）も選んでください。':''};
- if(!snd.length)return{songs,need:'音源'+(songs[0].wave?'（'+base(songs[0].wave)+'）':'')+'も選んでください。'};
- for(const s of songs){const want=s.wave?stem(base(s.wave)):stem(s.file);let a=snd.find(f=>f.name.normalize('NFC').toLowerCase()===base(s.wave).normalize('NFC').toLowerCase())||snd.find(f=>stem(f.name)===want);
-  if(!a&&snd.length===1&&(songs.length===1||!s.wave))a=snd[0];if(!a)return{songs,need:'音源（'+(base(s.wave)||s.title)+'）も選んでください。'};
-  // 1曲と1音源なら、名前が違っていても合わせる
-  const ext=/\.[^.]*$/.exec(a.name)[0].toLowerCase(),name=s.wave?s.wave.replace(/\\/g,'/').replace(/^\.\//,'').replace(/\.[^.\/]*$/,'')+ext:base(s.file).replace(/\.tja$/i,'')+ext;out.set(name,a)}
- const items=[];songs.forEach((s,i)=>items.push([(songs.length>1?(i+1)+'_':'')+s.file,s.raw]));for(const[n,a]of out)items.push([n,new Uint8Array(await a.arrayBuffer())]);return{songs,blob:pack(items)}}
-function card(songs){const s=songs&&songs[0];$('song').classList.toggle('none',!s);$('title').textContent=s?s.title+(songs.length>1?'　ほか'+(songs.length-1)+'曲':''):list.length?list[0].name:'曲名';
- $('levels').replaceChildren(...(s?s.levels:[]).map(([c,l])=>{const e=document.createElement('span');e.className=c;e.textContent=NAMES[c]+'　★'+l;return e}))}
+async function gather(f){const all=await index(f),ogg=all.filter(x=>/\.ogg$/i.test(x.name)),songs=[],items=new Map();let other=false;
+ for(const x of all){let s=null;if(/\.tja$/i.test(x.name))s=tja(await open(f,x),x.name);else if(/\.mc$/i.test(x.name)){s=malody(await open(f,x),x.name);other=other||!s}if(s){songs.push(s);items.set(x.name,x)}}
+ if(!songs.length)return{songs,need:other?'太鼓の譜面が入っていません。':ogg.length?'ZIPに .tja が入っていません。':'ZIPに .tja と .ogg が入っていません。'};
+ if(!ogg.length)return{songs,need:'ZIPに .ogg が入っていません。'};
+ for(const s of songs){const near=ogg.filter(x=>dir(x.name)===dir(s.name)),want=same(dir(s.name)+(s.wave||stem(base(s.name))+'.ogg'));
+  let a=ogg.find(x=>same(x.name)===want)||(s.mc?null:ogg.find(x=>same(stem(x.name))===stem(want)))||((s.mc||!s.wave)&&near.length===1?near[0]:null);
+  // 譜面も音源も1つずつなら、名前が違っていても合わせる
+  if(a)items.set(a.name,a);else if(songs.length===1&&ogg.length===1)items.set(dir(s.name)+(s.mc?'song.ogg':stem(s.wave||base(s.name))+'.ogg'),ogg[0]);
+  else return{songs,need:'「'+s.title+'」の .ogg（'+(stem(base(s.wave))||stem(base(s.name)))+'.ogg）が入っていません。'}}
+ const blob=await pack(f,[...items]);return blob.size>MAX?{songs,need:'譜面と音源で 50MB までです。'}:{songs,blob,names:[...items.keys()]}}
+function card(songs){const s=songs&&songs[0],n=new Set((songs||[]).map(x=>x.title)).size,tags=s?songs.filter(x=>x===s||x.mc&&s.mc&&x.title===s.title).flatMap(x=>x.levels):[];$('song').classList.toggle('none',!s);$('title').textContent=s?s.title+(n>1?'　ほか'+(n-1)+'曲':''):file?file.name:'曲名';
+ $('levels').replaceChildren(...tags.slice(0,8).map(([c,l])=>{const e=document.createElement('span');e.className=c;e.textContent=l;return e}))}
 function typed(){$('name').textContent=$('by').value.trim()||'匿名';$('said').textContent=$('note').value.trim();$('left').textContent=$('note').value.length+' / 60'}
-async function refresh(){const me=++turn;body=null;$('submit').disabled=true;say('');$('files').replaceChildren(...list.map(f=>{const li=document.createElement('li'),s=document.createElement('span'),x=document.createElement('button');s.textContent=f.name;x.type='button';x.textContent='×';x.ariaLabel=f.name+' を外す';x.onclick=()=>{if(!busy){list=list.filter(g=>g!==f);refresh()}};li.append(s,x);return li}));
- $('ask').textContent=list.length?'ファイルを追加する':'譜面と音源を選ぶ';
- if(list.reduce((n,f)=>n+f.size,0)>MAX-65536&&!(list.length===1&&list[0].size<=MAX)){card();say('合わせて 50MB までです。');return}
- let songs=[],blob=null,need='';try{if(list.length&&/\.zip$/i.test(list[0].name)){blob=list[0];songs=await peek(blob).catch(()=>[])}else({songs,blob,need}=await gather())}catch{need='ファイルを読めませんでした。選び直してください。'}
- if(me!==turn)return;card(songs);if(!songs.length&&blob)$('song').classList.remove('none');if(need){say(need);return}
- if(blob){body=blob;uid=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');$('submit').disabled=false}}
-function choose(files){if(busy)return;const fs=[...files],zip=fs.find(f=>/\.zip$/i.test(f.name)),ok=fs.filter(f=>/\.tja$/i.test(f.name)||AUDIO.test(f.name));if(!fs.length)return;
- if(zip)list=[zip];else if(ok.length)list=[...list.filter(f=>!/\.zip$/i.test(f.name)&&!ok.some(g=>g.name===f.name)),...ok];
- const bad=!zip&&!ok.length;refresh().then(()=>{if(bad)say('.tja と音源か、ZIP を選んでください。')})}
+async function refresh(){const me=++turn;body=null;$('submit').disabled=true;say('');$('files').replaceChildren();$('ask').textContent=file?'ZIPを選び直す':'ZIPを選ぶ';
+ if(!file){card();return}
+ let r;try{r=/\.(zip|mcz)$/i.test(file.name)?await gather(file):{need:'ZIP か .mcz を選んでください。'}}catch(e){r={need:typeof e==='string'?e:'ZIPを読み取れません。'}}
+ if(me!==turn)return;card(r.songs);if(r.need){say(r.need);return}
+ $('files').replaceChildren(...r.names.map(n=>{const li=document.createElement('li'),s=document.createElement('span');s.textContent=base(n);li.append(s);return li}));
+ body=r.blob;uid=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');$('submit').disabled=false}
+function choose(files){if(busy||!files.length)return;file=files[0];refresh()}
 $('zip').onchange=()=>{choose($('zip').files);$('zip').value=''};
 addEventListener('dragover',e=>{e.preventDefault();$('pick').classList.add('in')});addEventListener('dragleave',e=>{if(!e.relatedTarget)$('pick').classList.remove('in')});addEventListener('drop',e=>{e.preventDefault();$('pick').classList.remove('in');if(!$('request').hidden)choose(e.dataTransfer.files)});
 $('by').oninput=$('note').oninput=typed;
@@ -104,5 +108,5 @@ $('request').onsubmit=e=>{e.preventDefault();if(!body||busy)return;lock(true);sa
  q.onloadend=()=>{lock(false);let r={};try{r=JSON.parse(q.responseText)}catch{}
   if(q.status===200&&r.first){$('request').hidden=true;$('done').hidden=false;$('head').textContent='リクエストしました';$('mark').ownerSVGElement.style.display='none';$('no').hidden=false;$('no').textContent=r.first;$('no').style.fontSize=String(r.first).length>2?'32px':'';$('reply').textContent=r.total>1?r.first+' 〜 '+(r.first+r.total-1)+' 番で受け付けました。':r.first+' 番で受け付けました。';scrollTo(0,0)}
   else say(r.error||'送信できませんでした。受付が終わっていないか確認して、もう一度押してください。')};q.send(body)};
-$('more').onclick=()=>{list=[];$('note').value='';typed();$('request').hidden=false;$('done').hidden=true;$('head').textContent='配信リクエスト';$('mark').ownerSVGElement.style.display='';$('no').hidden=true;refresh()};typed();
+$('more').onclick=()=>{file=null;$('note').value='';typed();$('request').hidden=false;$('done').hidden=true;$('head').textContent='配信リクエスト';$('mark').ownerSVGElement.style.display='';$('no').hidden=true;refresh()};typed();
 </script></body></html>

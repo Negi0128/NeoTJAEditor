@@ -27,6 +27,7 @@ https://github.com/Luicat/mc2tja)を参考にした。モバイル版の malody.
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
+import bisect
 import json
 import math
 import re
@@ -146,14 +147,11 @@ def convert(mc, wave):
         s = _beat(x.get("sign"))
         if s is not None and s > 0:
             signs.append((b, s))
+    sign_beats = [b for b, _ in signs]
 
     def sign_at(beat):
-        cur = Fraction(4)
-        for b, s in signs:
-            if b > beat:
-                break
-            cur = s
-        return cur
+        i = bisect.bisect_right(sign_beats, beat)
+        return signs[i - 1][1] if i else Fraction(4)
 
     def sec(beat):
         t, was, bpm = 0.0, Fraction(0), bpms[0][1]["bpm"]
