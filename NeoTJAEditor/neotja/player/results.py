@@ -17,7 +17,7 @@ import time
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (QBrush, QColor, QFontMetricsF, QImage,
                            QLinearGradient, QPainter, QPainterPath, QPen, QPixmap)
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QLineEdit, QWidget
 
 from neotja import settings as settings_mod
 from neotja.player import look, reveal, song_lists
@@ -289,6 +289,8 @@ def _kantei(p, x, cy, text, px, edge=0.0, color="#ffffff", align=0):
 class ResultsPage(QWidget):
     retry_requested = Signal()
     library_requested = Signal()
+    #: 配信リクエストの曲で、送った人への返事を書いた。
+    reply_sent = Signal(str)
     #: 操作音("don" 決定 / "ka" 選ぶ)。
     sound_requested = Signal(str)
 
@@ -297,6 +299,9 @@ class ResultsPage(QWidget):
     CHART = QRectF(1050, 190, 820, 486)
     TABLE = QRectF(1050, 692, 820, 359)
     BTN_Y, BTN_H, BTN_GAP = 975, 76, 16
+    #: 配信リクエストの曲: 返事の枠と、書くボタン。
+    REPLY = QRectF(1080, 872, 760, 84)
+    REPLY_BTN = QRectF(1080, 972, 760, 62)
     #: 動くもの(虹のゲージと魂の炎)を描き直す間隔。
     ANIM_MS = 50
 
@@ -336,8 +341,16 @@ class ResultsPage(QWidget):
         self.btn_retry.clicked.connect(self.retry_requested)
         self.btn_back.clicked.connect(lambda: self.sound_requested.emit("back"))
         self.btn_back.clicked.connect(self.library_requested)
-        for b in (self.btn_retry, self.btn_back):
+        #: 配信リクエストの曲: {"sender", "comment", "reply"}。無ければ None(順位を出す)。
+        self.request = None
+        self.btn_reply = FlatButton("コメントを書く", parent=self)
+        self.btn_reply.clicked.connect(self._write)
+        self.edit = QLineEdit(self)
+        self.edit.setMaxLength(60)
+        for b in (self.btn_retry, self.btn_back, self.btn_reply, self.edit):
             b.installEventFilter(self)
+        self.btn_reply.hide()
+        self.edit.hide()
 
     # ------------------------------------------------------------------
     def set_result(self, path, course, level, values, table=(), best=None, mine=None, icons=()):
@@ -356,6 +369,7 @@ class ResultsPage(QWidget):
                             int(self.values.get("full_score") or 0))
         self.timing = timing(self.values.get("offsets"))
         self.table, self.best, self.mine, self.icons = list(table), best, mine, list(icons)
+        self.set_request(None)
         self._reveal_timer.stop()
         self._t0, self._wait = None, False
         self._make_plan()
@@ -369,6 +383,52 @@ class ResultsPage(QWidget):
         self._video_bg = self._bg_scaled = self._still = None
         self.btn_retry.setFocus(Qt.OtherFocusReason)
         self.update()
+
+    # --- 配信リクエスト: 順位の代わりに、コメントと返事 -------------------
+    def set_request(self, info):
+        self.request = dict(info) if info else None
+        self.edit.hide()
+        self.btn_reply.setVisible(self.request is not None)
+        self._sync_reply()
+
+    def _sync_reply(self):
+        self.btn_reply.setText(
+            "送る" if not self.edit.isHidden() else
+            "コメントを直す" if self.request and self.request["reply"] else "コメントを書く")
+        self._still = None
+        self.update()
+
+    def _write(self):
+        if not self.edit.isHidden():
+            self._written(True)
+            return
+        if self.revealing():
+            self.finish_reveal()
+        self.sound_requested.emit("don")
+        s = self._place()[0]
+        f = look.song_font(max(11, 32 * s))
+        self.edit.setStyleSheet(
+            'QLineEdit { background: #f0f0f1; color: #121213; border: %dpx solid #f14830;'
+            ' padding: 0 %dpx; font-family: "%s"; font-size: %dpx; }'
+            % (max(2, int(4 * s)), int(18 * s), f.family(), f.pixelSize()))
+        self.edit.setText(self.request["reply"])
+        self.edit.show()
+        self.edit.setFocus(Qt.OtherFocusReason)
+        self.edit.selectAll()
+        self._sync_reply()
+
+    def _written(self, keep):
+        """書き終えた。keep が False なら書く前のまま。"""
+        if self.edit.isHidden():
+            return
+        text = " ".join("".join(c if c.isprintable() else " " for c in self.edit.text()).split())
+        self.edit.hide()
+        self.btn_reply.setFocus(Qt.OtherFocusReason)
+        if keep and text != self.request["reply"]:
+            self.request["reply"] = text
+            self.reply_sent.emit(text)
+        self.sound_requested.emit("don" if keep else "back")
+        self._sync_reply()
 
     def new_best(self):
         """自己ベストを超えたか(初めての曲も)。"""
@@ -493,28 +553,41 @@ class ResultsPage(QWidget):
     # ------------------------------------------------------------------
     # キー: Esc = 選曲画面に戻る、矢印・Tab で2つを行き来、Enter/Space で押す。
     def eventFilter(self, obj, ev):
-        if ev.type() == ev.Type.KeyPress and obj in (self.btn_retry, self.btn_back):
+        if obj is self.edit:
+            if (ev.type() in (ev.Type.KeyPress, ev.Type.ShortcutOverride)
+                    and ev.key() in (Qt.Key_Escape, Qt.Key_Return, Qt.Key_Enter)):
+                ev.accept()
+                if ev.type() == ev.Type.KeyPress:
+                    self._written(ev.key() != Qt.Key_Escape)
+                return True
+            return False
+        if ev.type() == ev.Type.KeyPress and obj in self._buttons():
             if self._key(ev):
                 return True
         return False
 
     def keyPressEvent(self, ev):
-        self._key(ev)
+        if self.edit.isHidden():        # 書いているあいだは、上下の矢印などで動かない
+            self._key(ev)
         ev.accept()
 
+    def _buttons(self):
+        return [self.btn_retry, self.btn_back] + ([self.btn_reply] if self.request else [])
+
     def _key(self, ev):
-        k = ev.key()
+        k, row = ev.key(), self._buttons()
+        at = next((i for i, b in enumerate(row) if b.hasFocus()), 0)
         if k == Qt.Key_Escape:
             self.sound_requested.emit("back")
             self.library_requested.emit()
             return True
         if k in (Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right, Qt.Key_Tab,
                  Qt.Key_Backtab, Qt.Key_D, Qt.Key_K):
-            nxt = self.btn_back if self.btn_retry.hasFocus() else self.btn_retry
-            nxt.setFocus(Qt.TabFocusReason)
+            back = k in (Qt.Key_Up, Qt.Key_Left, Qt.Key_Backtab, Qt.Key_D)
+            row[(at + (-1 if back else 1)) % len(row)].setFocus(Qt.TabFocusReason)
             self.sound_requested.emit("ka")
-            self.btn_retry.update()
-            self.btn_back.update()
+            for b in row:
+                b.update()
             return True
         if k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space, Qt.Key_F, Qt.Key_J):
             if ev.isAutoRepeat():
@@ -522,12 +595,12 @@ class ResultsPage(QWidget):
             if self.revealing():        # 出し切る前の1打は、残りを出すだけ
                 self.finish_reveal()
                 return True
-            (self.btn_back if self.btn_back.hasFocus() else self.btn_retry).click()
+            row[at].click()
             return True
         return False
 
     def focusNextPrevChild(self, nxt):
-        return False         # Tab は _key で2つのあいだを行き来する
+        return False         # Tab は _key でボタンのあいだを行き来する
 
     # ------------------------------------------------------------------
     def _place(self):
@@ -550,6 +623,9 @@ class ResultsPage(QWidget):
             b.scale = self._place()[0]
             b.setGeometry(self._map(QRectF(self.PANEL.left() + i * (w + self.BTN_GAP),
                                            self.BTN_Y, w, self.BTN_H)).toRect())
+        self.btn_reply.scale = self._place()[0]
+        self.btn_reply.setGeometry(self._map(self.REPLY_BTN).toRect())
+        self.edit.setGeometry(self._map(self.REPLY).toRect())
 
     def showEvent(self, ev):
         super().showEvent(ev)
@@ -823,7 +899,12 @@ class ResultsPage(QWidget):
         r = self.TABLE
         x, head = r.left(), 64
         p.fillRect(r, QColor(36, 36, 37, 238))
-        look.text_at(p, x + 30, r.top() + head / 2 + 2, "Ranking", 30, QColor(235, 235, 236))
+        look.text_at(p, x + 30, r.top() + head / 2 + 2, "Comment" if self.request else "Ranking",
+                     30, QColor(235, 235, 236))
+        if self.request:
+            p.fillRect(QRectF(x, r.top() + head, r.width(), 104), QColor(50, 50, 51))
+            p.fillRect(self.REPLY, QColor(24, 24, 25))
+            return
         cols = (x + 440, x + 548, x + 650, x + 762)
         for i, cx in enumerate(cols):
             self._paint_label(p, i, cx, r.top() + head / 2 + 2, 1.0, .5)
@@ -835,6 +916,9 @@ class ResultsPage(QWidget):
     def _paint_rows(self, p, u):
         """順位の行が右から1つずつ入る。"""
         r, head = self.TABLE, 64
+        if self.request:
+            self._paint_talk(p, u)
+            return
         x, high = r.left(), (r.height() - head) / 3
         cols = (x + 440, x + 548, x + 650, x + 762)
         for i, row in enumerate(self.table[:3]):
@@ -846,6 +930,34 @@ class ResultsPage(QWidget):
                 p.translate(160 * (1 - v), 0)
                 self._paint_row(p, i, row, x, r.top() + head + i * high, high, cols)
                 p.restore()
+
+    def _paint_talk(self, p, u):
+        """送った人の名前とコメント、その下に自分の返事。"""
+        from neotja.player.request_panel import RequestPanel
+        q, r = self.request, self.TABLE
+        mid = r.top() + 64 + 52
+        for i, (text, cy) in enumerate(((q["comment"], mid), (q["reply"], self.REPLY.center().y()))):
+            v = reveal.out((u - i * .25) / .6)
+            if v <= 0:
+                continue
+            p.save()
+            p.setClipRect(r)
+            p.setOpacity(v)
+            p.translate(160 * (1 - v), 0)
+            x, ink = r.left() + 30, QColor(245, 245, 246)
+            if i == 0:
+                RequestPanel._who(p, x, mid - 26 if text else mid, q["sender"], 26,
+                                  QColor(196, 196, 197), 700)
+                cy = mid + 20
+            else:
+                x += 20
+            if text:
+                room = r.right() - 50 - x
+                size, lines = look.fit_text(text, look.song_font, 34 if i else 32, room,
+                                            74 if i else 54, keep=.5)
+                look.draw_lines(p, x, cy - len(lines) * size * look.LINE / 2, lines, size,
+                                look.song_font, ink)
+            p.restore()
 
     def _paint_row(self, p, i, row, x, y, high, cols):
         r, me = self.TABLE, row[2]

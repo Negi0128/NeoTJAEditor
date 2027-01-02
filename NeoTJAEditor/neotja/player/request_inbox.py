@@ -1,8 +1,10 @@
 """配信リクエストの受け取り口と、届いた譜面の置き場。
 
 ゆぅさんの「配信リクエスト」プラグインの受け取りの部分を元にしている。
-外から届く口は「受付ページを出す」「ZIP を1つ受け取る」の2つだけで、届いた物や
-待ちの一覧を外から読む口は無い。ZIP の検査は request_unpack.py。
+外から届く口は「受付ページを出す」「ZIP を1つ受け取る」「待ちの一覧を返す」
+「自分の送った曲を取り消す」の4つ。一覧に出すのは番号・曲名・名前だけで、
+コメントとファイルは返さない。成績と返事は、送ったときの番号(本人だけが持つ)を
+添えた人にだけ返す。ZIP の検査は request_unpack.py。
 """
 import contextlib
 import io
@@ -11,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import select
 import shutil
 import socket
 import sqlite3
@@ -24,7 +27,7 @@ from .request_unpack import unpack, MAX_ZIP
 # Bounds apply even when multiple viewers share the same public link.
 CAPACITY = 5 * 1024**3
 MAX_WAITING = 300
-MAX_ACTIVE = 5
+MAX_ACTIVE = 12
 MAX_FILES_PER_SESSION = 100
 PAGE = Path(__file__).resolve().parent.parent / 'assets' / 'request.html'
 ID = re.compile(r'[a-f0-9]{32}')
@@ -43,6 +46,10 @@ class Store:
         self.folders = self.root / '譜面'
         self.folders.mkdir(exist_ok=True)
         self.gate = threading.Lock()
+        #: 難易度選択に進んだ曲(取り消せない)と、取り消しとの取り合いを防ぐ鍵。
+        self._picked, self._choice = None, threading.Lock()
+        #: 中身を変えるたびに増やす。外へ返す一覧は、変わるまで作り直さない。
+        self._version, self._shown = 0, None
         with self.conn() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS submissions(
@@ -67,6 +74,12 @@ class Store:
             if 'saved' not in {row['name'] for row in db.execute('PRAGMA table_info(queue)')}:
                 # 手元に残した写しの場所。
                 db.execute("ALTER TABLE queue ADD COLUMN saved TEXT DEFAULT ''")
+            have = {row['name'] for row in db.execute('PRAGMA table_info(queue)')}
+            # 送った人が取り消した / 演奏の成績(JSON) / 配信者の返事
+            for name, kind in (('withdrawn', 'INTEGER NOT NULL DEFAULT 0'),
+                               ('result', "TEXT DEFAULT ''"), ('reply', "TEXT DEFAULT ''")):
+                if name not in have:
+                    db.execute('ALTER TABLE queue ADD COLUMN %s %s' % (name, kind))
             db.execute('CREATE INDEX IF NOT EXISTS by_ticket ON queue(session,ticket)')
 
     @contextlib.contextmanager
@@ -81,12 +94,97 @@ class Store:
         keep = [int(n) for n in keep]
         order = 'played DESC, no DESC' if history else 'priority, no'
         cond = 'played > 0' if history else (
-            'played = 0 OR no IN (%s)' % ','.join(map(str, keep)))
+            '(played = 0 OR no IN (%s))' % ','.join(map(str, keep)))
         with self.conn() as db:
             return [dict(r) for r in db.execute(
                 "SELECT queue.*, strftime('%Y/%m/%d %H:%M', stamp,'unixepoch','localtime') received "
-                "FROM queue LEFT JOIN submissions ON submissions.id=queue.folder WHERE "
+                "FROM queue LEFT JOIN submissions ON submissions.id=queue.folder WHERE withdrawn=0 AND "
                 + cond + ' ORDER BY ' + order + ' LIMIT %d' % (300 + len(keep)))]
+
+    def waiting(self, limit):
+        """待っている曲の先頭から limit 曲(演奏中の帯用。ファイルは見ない)。"""
+        with self.conn() as db:
+            return [dict(r) for r in db.execute(
+                'SELECT no,ticket,title,sender FROM queue WHERE played=0 ORDER BY priority,no '
+                'LIMIT ?', (limit,))]
+
+    def find(self, path):
+        """その譜面の行。無ければ None。"""
+        p = Path(path)
+        with self.conn() as db:
+            r = db.execute('SELECT * FROM queue WHERE folder=? AND file=? AND withdrawn=0',
+                           (p.parent.name, p.name)).fetchone()
+        return dict(r) if r is not None else None
+
+    def newest(self):
+        """いちばん新しく届いた、待っている曲の番号。"""
+        with self.conn() as db:
+            return db.execute('SELECT MAX(no) FROM queue WHERE played=0').fetchone()[0] or 0
+
+    # --- 送った人へ見せる物 ------------------------------------------------
+    def touch(self):
+        self._version += 1
+
+    def pick(self, no):
+        """難易度選択へ進む。取り消されていたら False。None なら選ぶのをやめた。"""
+        with self._choice:
+            if no is not None:
+                with self.conn() as db:
+                    if db.execute('SELECT 1 FROM queue WHERE no=? AND withdrawn=0',
+                                  (no,)).fetchone() is None:
+                        return False
+            if self._picked != no:
+                self._picked = no
+                self.touch()
+        return True
+
+    def withdraw(self, session, ticket, uid):
+        """送った人の取り消し。"ok" / "other"(自分の曲ではない) / "late"(選曲中・演奏済み)。"""
+        with self._choice, self.conn() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT no,played,withdrawn FROM queue WHERE session=? AND ticket=? '
+                             'AND folder=?', (session, ticket, uid)).fetchone()
+            if row is None:
+                return 'other'
+            if row['withdrawn']:
+                return 'ok'
+            if row['played'] or row['no'] == self._picked:
+                return 'late'
+            db.execute('UPDATE queue SET withdrawn=1,played=? WHERE no=?',
+                       (int(time.time()*1000), row['no']))
+        self.touch()
+        return 'ok'
+
+    def set_result(self, no, result):
+        with self.conn() as db:
+            db.execute('UPDATE queue SET result=? WHERE no=?',
+                       (json.dumps(result, ensure_ascii=False), no))
+        self.touch()
+
+    def set_reply(self, no, text):
+        with self.conn() as db:
+            db.execute('UPDATE queue SET reply=? WHERE no=?', (text, no))
+        self.touch()
+
+    def public(self, session, uids=()):
+        """送る側の画面に出す物。rows は待っている曲、mine は uids で送って演奏された曲。"""
+        key = (session, self._version, self._picked)
+        got = self._shown
+        if got is None or got[0] != key:
+            rows, mine = [], {}
+            with self.conn() as db:
+                for r in db.execute('SELECT * FROM queue WHERE session=? AND withdrawn=0 '
+                                    'ORDER BY priority,no', (session,)):
+                    if not r['played']:
+                        rows.append({'ticket': r['ticket'], 'title': r['title'],
+                                     'sender': r['sender'], 'picked': r['no'] == key[2]})
+                    elif r['ran']:
+                        mine.setdefault(r['folder'], []).append({
+                            'ticket': r['ticket'], 'title': r['title'], 'reply': r['reply'] or '',
+                            'result': json.loads(r['result']) if r['result'] else None})
+            got = self._shown = (key, rows, mine)
+        return {'rows': got[1], 'mine': sorted((one for u in uids for one in got[2].get(u, ())),
+                                               key=lambda one: -one['ticket'])}
 
     def path(self, row):
         if not ID.fullmatch(row['folder']):
@@ -130,6 +228,12 @@ class Store:
         return out
 
     def change(self, no, action):
+        self._change(no, action)
+        if action in ('done', 'ran') and self._picked == no:
+            self._picked = None
+        self.touch()
+
+    def _change(self, no, action):
         with self.conn() as db:
             if action == 'done':
                 db.execute('UPDATE queue SET played=? WHERE no=? AND played=0',
@@ -138,9 +242,9 @@ class Store:
                 db.execute('UPDATE queue SET played=?,ran=1 WHERE no=? AND played=0',
                            (int(time.time()*1000), no))
             elif action == 'undo':
-                db.execute('UPDATE queue SET played=0,ran=0 WHERE no=?', (no,))
+                db.execute('UPDATE queue SET played=0,ran=0 WHERE no=? AND withdrawn=0', (no,))
             elif action == 'restore':
-                db.execute('UPDATE queue SET played=0,priority=0,ran=0 WHERE no=?', (no,))
+                db.execute('UPDATE queue SET played=0,priority=0,ran=0 WHERE no=? AND withdrawn=0', (no,))
             elif action == 'later':
                 db.execute('UPDATE queue SET priority=(SELECT COALESCE(MAX(priority),0)+1 FROM queue) WHERE no=?', (no,))
             else:
@@ -203,6 +307,7 @@ class Store:
                     if moved:
                         shutil.rmtree(dest,ignore_errors=True)
                     raise
+                self.touch()
                 return first,len(songs)
 
     def cleanable(self, protected=()):
@@ -359,18 +464,43 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.allowed(''):self.respond(200,PAGE.read_bytes())
+        elif self.allowed('queue'):
+            uids=[u for u in self.headers.get('X-Mine','')[:3300].split(',') if ID.fullmatch(u)]
+            try:self.respond(200,self.server.store.public(self.server.session,dict.fromkeys(uids)))
+            except sqlite3.Error:self.respond(503,{'error':'一覧を取得できません。'})
         else:self.respond(404,{'error':'受付リンクを確認してください。'})
     do_HEAD=do_GET
+
+    def cancel(self):
+        s=self.server
+        uid,ticket=self.headers.get('X-Request-ID',''),self.headers.get('X-Ticket','')
+        if (not ID.fullmatch(uid) or not re.fullmatch('[1-9][0-9]{0,8}',ticket) or
+                self.headers.get('Transfer-Encoding') or self.headers.get('Content-Length','0')!='0'):
+            return self.respond(400,{'error':'ページを開き直してください。'})
+        # 番号だけでは取り消せない。送ったときの X-Request-ID を持つ人だけ。
+        try:got=s.store.withdraw(s.session,int(ticket),uid)
+        except sqlite3.Error:
+            return self.respond(503,{'error':'少し待って、もう一度押してください。'})
+        if got!='ok':
+            return self.respond(*((403,{'error':'自分が送った曲だけ取り消せます。'}) if got=='other' else
+                                  (409,{'error':'選曲中か演奏した曲は取り消せません。'})))
+        if not s.stopping.is_set():
+            try:s.notify()
+            except Exception:pass
+        self.respond(200,{'ok':True})
 
     def do_POST(self):
         from urllib.parse import unquote
         s = self.server
-        if not self.allowed('submit'):
+        cancel=self.allowed('cancel')
+        if not cancel and not self.allowed('submit'):
             return self.respond(404,{'error':'受付が終了したか、リンクが違います。'})
         host=self.headers.get('Host','').lower()
         origin=self.headers.get('Origin','')
         if origin and origin!=('http://' if host==s.local else 'https://')+host:
             return self.respond(403,{'error':'受付ページから送信してください。'})
+        if cancel:
+            return self.cancel()
         if (self.headers.get_content_type()!='application/zip' or
                 len(self.headers.get_all('Content-Length',[])) != 1 or
                 self.headers.get('Transfer-Encoding')):
@@ -461,6 +591,8 @@ class Receiver:
         http.limits=threading.Lock()
         http.attempts=[]
         http.seen=set()
+        # 止めるときに起こす口。無ければ定期的に見に行くことになる。
+        self._wake,self._bell=socket.socketpair()
         self.thread=threading.Thread(target=self._run,daemon=True)
         self.thread.start()
 
@@ -471,14 +603,22 @@ class Receiver:
         return origin+self.route
 
     def _run(self):
-        try:self.http.serve_forever(poll_interval=.04)
-        finally:self.http.server_close()
+        # 届くまで眠って待つ(演奏中に何度も起きない)。
+        http=self.http
+        try:
+            while not http.stopping.is_set():
+                ready=select.select((http,self._wake),(),())[0]
+                if http in ready and not http.stopping.is_set():
+                    http._handle_request_noblock()
+        finally:
+            http.server_close()
+            self._wake.close()
 
     def stop(self):
         if not self.http.stopping.is_set():
             self.http.cancel_clients()
-            self.http.shutdown()
-            self.thread.join(.05)
+            self._bell.close()          # これで _run が起きる
+            self.thread.join(.15)
             # Let the interrupted handlers unlink partial ZIPs, without
             # making the UI wait for disk I/O if an import was underway.
             with self.http.idle:

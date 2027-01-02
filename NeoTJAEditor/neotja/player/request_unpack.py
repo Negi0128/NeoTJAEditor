@@ -12,6 +12,7 @@ import re
 import stat
 import struct
 import tempfile
+import time
 import unicodedata
 import zipfile
 import zlib
@@ -216,8 +217,15 @@ def _chart(raw, default):
     body = []
     title, wave = '', None
     active, complete = False, False
+    until = time.perf_counter() + .002
     for line in text.splitlines():
+        if time.perf_counter() > until:     # 演奏中でも画面を止めないよう、ときどき譲る
+            time.sleep(.001)
+            until = time.perf_counter() + .002
         command = line.lstrip('\ufeff \t\u3000').strip()
+        if not command or command[0] in '0123456789,':      # 音符の行
+            body.append(line)
+            continue
         if _UNSUPPORTED.match(command):
             raise ValueError('外部ファイルの読込命令や段位を含む譜面は使えません。')
         if _OPTIONAL_MEDIA.match(command):

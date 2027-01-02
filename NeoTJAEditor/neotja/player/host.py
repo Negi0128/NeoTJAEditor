@@ -2016,6 +2016,8 @@ class PlayerHost(QWidget):
         self.results.set_result(path, course, self.difficulty.levels.get(course), values,
                                 score_store.table(self.scores.plays(sig), mine),
                                 best=best, mine=mine, icons=icons)
+        self.results.set_request(self.requests.finished(
+            path, course, self.difficulty.levels.get(course), values, auto))
         # 背景が動画なら、結果画面でも無音・ループで流す(離れるときに止める)。
         self._video_handoff(path, self.results.set_video_frame,
                             self.results.clear_video_frame)

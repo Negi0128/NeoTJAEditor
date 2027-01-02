@@ -3,7 +3,7 @@
 左の端に「配信リクエスト」の区画、白い所がいまの曲(番号・曲名・送った人)、右へ次の4曲。コメントは出さない
 (利用者の指定 2027-01-02)。
 ゲーム画面は OS 側の窓で、部品を重ねられないので、画面自身に描いてもらう
-(game_screen.set_bottom_band)。1マスずつ絵にしておき、毎コマは貼るだけ。
+(game_screen.set_bottom_band)。1マスずつ絵にして1枚にまとめ、毎コマは貼るだけ。
 """
 import math
 
@@ -27,26 +27,36 @@ class RequestBand:
     height = (H + RIM) / 1.5
 
     def __init__(self, now, rows):
-        self._pms, self._scale = {}, None
+        self._pms, self._scale, self._flat = {}, None, None
+        self.cells = []
         self.set_rows(now, rows)
 
     def set_rows(self, now, rows):
         keys = ("no", "ticket", "title", "sender")
-        self.cells = [{k: r.get(k) for k in keys} for r in [now] + list(rows)[:NEXT]]
+        cells = [{k: r.get(k) for k in keys} for r in [now] + list(rows)[:NEXT]]
+        if cells == self.cells:
+            return False
+        self.cells, self._flat = cells, None
+        return True
 
     def paint(self, p, scale):
         """p は 1280x720 の数で描く状態。scale はその1が何画素か。"""
         if self._scale != scale:
-            self._pms, self._scale = {}, scale
-        y = 720 - self.height
-        used = {}
-        for i in range(-1, len(self.cells)):
-            key = (i,) + (tuple(self.cells[i].values()) if i >= 0 else ())
-            got = self._pms.get(key) or self._bake(i, scale)
-            used[key] = got
-            x, pm = got
-            p.drawPixmap(QPointF(x / 1.5, y), pm)
-        self._pms = used
+            self._pms, self._scale, self._flat = {}, scale, None
+        if self._flat is None:          # 中身が変わるまで、1枚にまとめた絵を貼るだけ
+            used = {}
+            for i in range(-1, len(self.cells)):
+                key = (i,) + (tuple(self.cells[i].values()) if i >= 0 else ())
+                used[key] = self._pms.get(key) or self._bake(i, scale)
+            self._pms = used
+            (_x, base), *rest = used.values()
+            flat = base.copy()
+            q = QPainter(flat)
+            for x, pm in rest:
+                q.drawPixmap(QPointF(x / 1.5, 0), pm)
+            q.end()
+            self._flat = flat
+        p.drawPixmap(QPointF(0, 720 - self.height), self._flat)
 
     def _bake(self, i, scale):
         """(左の端, 絵)。i は -1 が地、0 がいまの曲、1〜 が次の曲。"""

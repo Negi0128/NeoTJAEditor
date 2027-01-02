@@ -33,6 +33,18 @@ button{cursor:pointer}button:focus-visible{outline:3px solid #4a9eff;outline-off
 .go{position:relative;min-height:66px;font-size:22px;font-weight:800;background:var(--lit);color:var(--on);border:0;overflow:hidden}.go:hover:enabled{background:#fff}.go:disabled{background:#3a3a3b;color:#8f8f90;cursor:default}
 .go i{position:absolute;inset:0 auto 0 0;width:0;background:var(--red);transition:width .15s linear}.go.busy{color:#fff}.go span{position:relative}
 #msg{color:var(--gold);margin:12px 0 0;overflow-wrap:anywhere}#msg:empty{display:none}
+.part{margin-top:30px}.part h2{font-size:21px;line-height:1.3;margin:0 0 12px;display:flex;align-items:baseline;gap:12px}.part h2 small{color:var(--dim);font-size:15px}
+.part ol{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+#rows li{display:flex;align-items:center;gap:14px;min-height:64px;padding:8px 14px 8px 0;background:var(--card)}#rows li.me{background:#3a3a3b}
+#rows b{flex:none;width:56px;text-align:center;font-size:25px;line-height:1;color:#3eb0d4}#rows div{flex:1;min-width:0}
+.n{font-weight:800;line-height:1.3;overflow-wrap:anywhere}.w{display:flex;align-items:center;gap:6px;color:#d4d4d5;font-size:14px;overflow-wrap:anywhere}.w svg{flex:none;width:14px;height:14px}
+#rows button{width:auto;min-height:44px;padding:0 14px;font-size:15px}#rows em{font-style:normal;color:var(--gold);font-size:15px}
+#mine li{background:var(--lit);color:var(--on);padding:14px 18px 16px;border-left:8px solid var(--red)}
+#mine .n{font-size:20px}#mine .s{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;margin-top:6px}#mine .s b{font-size:32px;line-height:1.2;font-variant-numeric:tabular-nums}
+#mine .s span{color:#fff;border-radius:99px;padding:2px 13px;font-size:14px}#mine .s i{font-style:normal;font-weight:800;padding:2px 10px;font-size:14px;background:#d3d3d4}#mine .s i.rainbow{background:linear-gradient(90deg,#ffb3b3,#ffe08a,#b8f0b0,#a9e0ff,#e0bfff)}#mine .s i.gold{background:#f3cb4e}
+#mine dl{display:flex;flex-wrap:wrap;gap:0 18px;margin:4px 0 0;font-size:15px}#mine dl div{display:flex;gap:6px}#mine dt{color:#5b5b5c}#mine dd{margin:0;font-weight:800;font-variant-numeric:tabular-nums}
+#mine p{margin:10px 0 0;padding:10px 14px;background:#fff;overflow-wrap:anywhere}
+dialog{width:min(400px,calc(100% - 32px));border:2px solid var(--line);background:var(--card);color:inherit;padding:22px}dialog::backdrop{background:#000a}dialog p{margin:0 0 18px;overflow-wrap:anywhere}dialog div{display:grid;grid-template-columns:1fr 1fr;gap:12px}dialog button{min-height:50px}#yes{background:var(--red);border-color:var(--red)}
 footer{color:var(--dim);font-size:13px;font-weight:500;margin-top:20px}#done p{margin:0 0 20px;font-size:18px}
 @media(max-width:560px){.row{grid-template-columns:1fr}#tag{width:82px}#face{padding:14px 26px 14px 30px}#no{font-size:36px}#levels{margin-left:0}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
@@ -47,7 +59,10 @@ footer{color:var(--dim);font-size:13px;font-weight:500;margin-top:20px}#done p{m
 <button class="go" id="submit" disabled><i id="bar"></i><span id="word">リクエストする</span></button></form>
 <section id="done" hidden><p id="reply"></p><button type="button" class="go" id="more">別の曲をリクエスト</button></section>
 <div role="status" id="msg"></div>
-<footer>名前・曲名・コメントは配信に映ることがあります。送る権利のある譜面と音源だけを送ってください。</footer></main>
+<section id="got" class="part" hidden><h2>演奏されました</h2><ol id="mine"></ol></section>
+<section id="queue" class="part" hidden><h2>リクエスト一覧<small id="count"></small></h2><ol id="rows"></ol></section>
+<dialog id="ask2"><p id="which"></p><div><button type="button" id="no2">やめる</button><button type="button" id="yes">取り消す</button></div></dialog>
+<footer>名前・曲名はこの一覧に出ます。名前・曲名・コメントは配信に映ることがあります。送る権利のある譜面と音源だけを送ってください。</footer></main>
 <script>
 const $=id=>document.getElementById(id),MAX=52428800,NAMES={Easy:'かんたん',Normal:'ふつう',Hard:'むずかしい',Oni:'おに',Edit:'おに'};
 let file=null,body=null,uid='',busy=false,turn=0;
@@ -57,7 +72,7 @@ function text(b){try{return new TextDecoder('utf-8',{fatal:true}).decode(b)}catc
 function tja(src,name){const r={name,title:'',wave:'',levels:[]};let c='Oni';
  for(const l of src.split(/\r\n?|\n/)){const m=/^\s*(TITLE|WAVE|COURSE|LEVEL)\s*:(.*)$/i.exec(l);if(!m)continue;const k=m[1].toUpperCase(),v=m[2].trim();
   if(k==='TITLE')r.title=r.title||v;else if(k==='WAVE')r.wave=r.wave||v.replace(/\s+\/\/.*$/,'').replace(/^"|"$/g,'').replace(/\\/g,'/').replace(/^\.\//,'');
-  else if(k==='COURSE')c={0:'Easy',1:'Normal',2:'Hard',3:'Oni',4:'Edit',easy:'Easy',normal:'Normal',hard:'Hard',oni:'Oni',edit:'Edit',ura:'Edit'}[v.toLowerCase()]||'';
+  else if(k==='COURSE')c={0:'Easy',1:'Normal',2:'Hard',3:'Oni',4:'Edit',easy:'Easy',normal:'Normal',hard:'Hard',oni:'Oni',edit:'Edit',ura:'Edit','かんたん':'Easy','簡単':'Easy','ふつう':'Normal','普通':'Normal','むずかしい':'Hard','難しい':'Hard','おに':'Oni','鬼':'Oni','裏':'Edit','おに裏':'Edit','鬼裏':'Edit','裏おに':'Edit','おに(裏)':'Edit','鬼(裏)':'Edit'}[v.split('//')[0].trim().toLowerCase().replace('（','(').replace('）',')')]||'';
   else if(c&&!r.levels.some(x=>x[0]===c))r.levels.push([c,NAMES[c]+'　★'+(parseInt(v)||0)])}
  r.title=r.title||stem(base(name));r.levels.sort((a,b)=>Object.keys(NAMES).indexOf(a[0])-Object.keys(NAMES).indexOf(b[0]));return r}
 // Malody の太鼓の譜面(変換は受け取る側)。ほかのモードは null
@@ -106,7 +121,29 @@ $('request').onsubmit=e=>{e.preventDefault();if(!body||busy)return;lock(true);sa
  const q=new XMLHttpRequest();q.open('POST','submit');q.timeout=160000;q.setRequestHeader('Content-Type','application/zip');q.setRequestHeader('X-Request-ID',uid);q.setRequestHeader('X-Display-Name',encodeURIComponent($('by').value.trim()));q.setRequestHeader('X-Comment',encodeURIComponent($('note').value.trim()));
  q.upload.onprogress=e=>{if(e.lengthComputable)$('bar').style.width=e.loaded/e.total*100+'%';if(e.loaded===e.total)$('word').textContent='確認中'};
  q.onloadend=()=>{lock(false);let r={};try{r=JSON.parse(q.responseText)}catch{}
-  if(q.status===200&&r.first){$('request').hidden=true;$('done').hidden=false;$('head').textContent='リクエストしました';$('mark').ownerSVGElement.style.display='none';$('no').hidden=false;$('no').textContent=r.first;$('no').style.fontSize=String(r.first).length>2?'32px':'';$('reply').textContent=r.total>1?r.first+' 〜 '+(r.first+r.total-1)+' 番で受け付けました。':r.first+' 番で受け付けました。';scrollTo(0,0)}
+  if(q.status===200&&r.first){for(let i=0;i<r.total;i++)keep(r.first+i,uid);poll();$('request').hidden=true;$('done').hidden=false;$('head').textContent='リクエストしました';$('mark').ownerSVGElement.style.display='none';$('no').hidden=false;$('no').textContent=r.first;$('no').style.fontSize=String(r.first).length>2?'32px':'';$('reply').textContent=r.total>1?r.first+' 〜 '+(r.first+r.total-1)+' 番で受け付けました。':r.first+' 番で受け付けました。';scrollTo(0,0)}
   else say(r.error||'送信できませんでした。受付が終わっていないか確認して、もう一度押してください。')};q.send(body)};
 $('more').onclick=()=>{file=null;$('note').value='';typed();$('request').hidden=false;$('done').hidden=true;$('head').textContent='配信リクエスト';$('mark').ownerSVGElement.style.display='';$('no').hidden=true;refresh()};typed();
+// 待っている曲と、自分の送った曲の成績。送ったときの番号(uid)はこのブラウザにだけ残す
+const KEY='neotja.request:'+location.pathname,el=(t,c,s)=>{const e=document.createElement(t);if(c)e.className=c;if(s!=null)e.textContent=s;return e};
+let own={},last='',timer=0,held=null;try{own=JSON.parse(localStorage.getItem(KEY))||{}}catch{}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(own))}catch{}}
+function keep(no,id){own[no]=id;save()}
+function person(name){const w=el('span','w'),s=document.querySelector('#who svg').cloneNode(true);w.append(s,name);return w}
+function line(r){const li=el('li',own[r.ticket]?'me':''),d=el('div');d.append(el('div','n',r.title),person(r.sender));li.append(el('b','',r.ticket),d);
+ if(r.picked)li.append(el('em','','選曲中'));else if(own[r.ticket]){const b=el('button','','取り消す');b.type='button';b.onclick=()=>{held=r;$('which').textContent=r.ticket+' 番「'+r.title+'」を取り消しますか？';$('ask2').showModal()};li.append(b)}return li}
+function score(r){const li=el('li'),v=r.result;li.append(el('div','n',r.title));
+ if(v){const s=el('div','s');s.append(el('b','',v.score.toLocaleString('en-US')),el('span',v.course,NAMES[v.course]+(v.level==null?'':'　★'+v.level)));
+  if(v.crown)s.append(el('i',v.crown,{silver:'クリア',gold:'フルコンボ',rainbow:'全良'}[v.crown]));
+  const dl=el('dl');for(const[t,k]of[['良','good'],['可','ok'],['不可','bad'],['連打数','rolls'],['最大コンボ','max_combo']]){const d=el('div');d.append(el('dt','',t),el('dd','',v[k]));dl.append(d)}li.append(s,dl)}
+ if(r.reply)li.append(el('p','',r.reply));return li}
+async function poll(){clearTimeout(timer);if(document.hidden)return;
+ try{const ids=[...new Set(Object.keys(own).sort((a,b)=>b-a).map(k=>own[k]))].slice(0,60),q=await fetch('queue',{cache:'no-store',headers:ids.length?{'X-Mine':ids.join()}:{}});if(!q.ok)throw 0;
+  const s=await q.text(),d=JSON.parse(s);$('live').textContent='受付中';$('live').style.opacity=1;
+  if(s!==last){last=s;$('queue').hidden=!d.rows.length;$('count').textContent=d.rows.length+'曲';$('rows').replaceChildren(...d.rows.map(line));$('got').hidden=!d.mine.length;$('mine').replaceChildren(...d.mine.map(score))}
+ }catch{$('live').textContent='接続を確認中';$('live').style.opacity=.6}
+ timer=setTimeout(poll,10000)}
+$('no2').onclick=()=>$('ask2').close();
+$('yes').onclick=async()=>{const r=held;$('ask2').close();try{const q=await fetch('cancel',{method:'POST',headers:{'X-Request-ID':own[r.ticket],'X-Ticket':r.ticket}}),a=await q.json();if(q.ok){delete own[r.ticket];save();say(r.ticket+' 番を取り消しました。')}else say(a.error)}catch{say('取り消せませんでした。もう一度押してください。')}last='';poll()};
+document.addEventListener('visibilitychange',poll);poll();
 </script></body></html>

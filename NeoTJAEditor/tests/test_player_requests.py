@@ -1,4 +1,5 @@
 """配信リクエスト: 板の操作、受け取り口、演奏とのつながり。"""
+import datetime
 import io
 import json
 import os
@@ -12,7 +13,7 @@ import zipfile
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, QPoint, Qt, Signal
 from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -295,6 +296,116 @@ class RequestTests(unittest.TestCase):
         with self.assertRaises(urllib.error.URLError):
             urllib.request.urlopen(page, timeout=2)
         self.assertEqual(self.titles(), ["届いた曲"])           # 届いた物は残る
+
+    def accept(self):
+        self.req.start()
+        self.req.tunnel.ready.emit(URL)
+        return "http://127.0.0.1:%d%s" % (self.req.box.port, self.req.box.route)
+
+    def send(self, page, title):
+        uid = os.urandom(16).hex()
+        got = json.load(urllib.request.urlopen(urllib.request.Request(
+            page + "submit", zipped(title), {"Content-Type": "application/zip",
+                                             "X-Request-ID": uid}), timeout=10))
+        QTest.qWait(50)
+        return uid, got["first"]
+
+    def queue(self, page, *uids):
+        r = urllib.request.Request(page + "queue", headers={"X-Mine": ",".join(uids)})
+        return json.load(urllib.request.urlopen(r, timeout=5))
+
+    def cancel(self, page, uid, ticket):
+        try:
+            return urllib.request.urlopen(urllib.request.Request(
+                page + "cancel", b"", {"X-Request-ID": uid, "X-Ticket": str(ticket)}),
+                timeout=5).status
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    def test_sender_can_cancel_only_what_is_still_waiting(self):
+        page = self.accept()
+        a, no_a = self.send(page, "A")
+        b, no_b = self.send(page, "B")
+        self.assertEqual([r["title"] for r in self.queue(page)["rows"]], ["A", "B"])
+        self.assertNotIn(a, json.dumps(self.queue(page)))       # 番号(uid)は外へ出さない
+        self.assertEqual(self.cancel(page, b, no_a), 403)       # 人の曲
+        self.open()
+        self.keys(Qt.Key_Space)                                 # A の難易度選択へ
+        self.assertEqual(len(self.opened), 1)
+        self.assertEqual([r["picked"] for r in self.queue(page)["rows"]], [True, False])
+        self.assertEqual(self.cancel(page, a, no_a), 409)
+        self.host.body.setCurrentWidget(self.host.library)      # 選ぶのをやめた
+        stale = self.req.rows()[0]
+        self.assertEqual(self.cancel(page, a, no_a), 200)
+        self.assertEqual(self.cancel(page, a, no_a), 200)       # 2回押しても同じ
+        self.assertEqual([r["title"] for r in self.req.rows()], ["B"])
+        self.assertEqual(self.req.rows(history=True), [])
+        self.req.play(stale)                                    # 板が古いまま選んだ
+        self.assertEqual(len(self.opened), 1)
+        self.assertEqual([r["title"] for r in self.queue(page)["rows"]], ["B"])
+
+    def test_result_and_reply_reach_only_the_sender(self):
+        page = self.accept()
+        a, _ = self.send(page, "A")
+        b, _ = self.send(page, "B")
+        path = str(self.req.store().path(self.req.rows()[0]))
+        self.host._play_ctx = (path, "Oni")
+        self.host.play_entering.emit()
+        v = {"score": 1000000, "good": 4, "ok": 0, "bad": 0, "rolls": 0, "max_combo": 4,
+             "note_count": 4, "cleared": True}
+        self.assertEqual(self.req.finished(path, "Oni", 10, v, True)["sender"], "匿名")
+        self.assertIsNone(self.queue(page, a)["mine"][0]["result"])     # オートは送らない
+        self.host.results.set_request(self.req.finished(path, "Oni", 10, v, False))
+        self.host.results.reply_sent.emit("たのしかった")
+        got = self.queue(page, a)["mine"][0]
+        self.assertEqual((got["title"], got["reply"]), ("A", "たのしかった"))
+        self.assertEqual((got["result"]["score"], got["result"]["crown"]), (1000000, "rainbow"))
+        self.assertEqual((self.queue(page, b)["mine"], self.queue(page)["mine"]), ([], []))
+        self.req.stop()
+        self.assertIsNone(self.req.finished(path, "Oni", 10, v, False))     # もう届かない
+
+    def test_writing_a_comment_on_the_results_screen(self):
+        r, sent = self.host.results, []
+        r.reply_sent.connect(sent.append)
+        self.host.body.setCurrentWidget(r)
+        QTest.qWaitForWindowActive(self.host)
+        r.set_request(None)
+        self.assertEqual((len(r._buttons()), r.btn_reply.isVisible()), (2, False))
+        r.set_request({"sender": "a", "comment": "b", "reply": ""})
+        r.btn_retry.setFocus()
+        QTest.keyClick(r.btn_retry, Qt.Key_D)                   # 左端から回って、コメントへ
+        self.assertTrue(r.btn_reply.hasFocus())
+        QTest.keyClick(r.btn_reply, Qt.Key_F)
+        self.assertTrue(r.edit.hasFocus())
+        QTest.keyClicks(r.edit, "dfjk")                         # 太鼓のキーも字になる
+        QTest.keyClick(r.edit, Qt.Key_Return)
+        self.assertEqual((sent, r.edit.isVisible(), r.btn_reply.hasFocus()), (["dfjk"], False, True))
+        r.btn_reply.click()
+        r.edit.setText("x")
+        QTest.keyClick(r.edit, Qt.Key_Escape)                   # やめたら前のまま
+        self.assertEqual((sent, r.request["reply"]), (["dfjk"], "dfjk"))
+        self.assertIs(self.host.body.currentWidget(), r)
+        r.grab()
+
+    def test_double_click_goes_to_the_song(self):
+        self.add("A", "B")
+        self.open()
+        k, ox = self.panel._k()
+        _i, y, _h = self.panel._row_spans()[1]
+        at = QPoint(int(ox + 1300 * k), int((y + 30) * k))
+        QTest.mouseClick(self.panel, Qt.LeftButton, Qt.NoModifier, at)
+        QTest.mouseDClick(self.panel, Qt.LeftButton, Qt.NoModifier, at)
+        self.assertEqual([os.path.basename(os.path.dirname(p)) for p in self.opened],
+                         [self.req.rows()[1]["folder"]])
+
+    def test_link_says_what_it_is(self):
+        self.accept()
+        today = datetime.date.today().strftime("%m/%d")
+        self.cfg["nameplate_name"] = "Negi"
+        self.assertEqual(self.req.link_text(),
+                         "Negi %s 配信リクエストURL 【NeoTJAPlayer】\n%s" % (today, self.req.link))
+        self.cfg["nameplate_name"] = "どんちゃん"
+        self.assertTrue(self.req.link_text().startswith(today))
 
     def test_f2_and_the_badge_only_while_accepting(self):
         badge = self.req.badge

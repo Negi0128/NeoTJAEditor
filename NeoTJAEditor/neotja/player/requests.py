@@ -3,6 +3,7 @@
 受付を始めると、このPCの中だけの受け取り口(request_inbox)を開き、合作と同じ
 トンネル(neotja/tunnel.py)で外からの入口を1つ作る。アプリを閉じると受付も終わる。
 """
+import datetime
 import os
 import sqlite3
 import time
@@ -33,8 +34,8 @@ class Requests(QObject):
         self.box = self.tunnel = self._store = None
         self.link = ""
         self._since = 0.0
-        #: いま演奏している(し終えた)リクエストの譜面。
-        self._active = None
+        #: いま演奏している(し終えた)リクエストの譜面と、その行。
+        self._active = self._row = None
         self._band = None
         #: 起動してから演奏した曲の番号。薄くして、一覧に残しておく。
         self._ran = set()
@@ -57,6 +58,8 @@ class Requests(QObject):
         self.arrived.connect(self._tell_arrival, Qt.QueuedConnection)
         self.arrived.connect(self._fill_band, Qt.QueuedConnection)
         host.play_entering.connect(self._on_entering)
+        host.body.currentChanged.connect(self._on_page)
+        host.results.reply_sent.connect(self.reply)
 
     def store(self):
         if self._store is None:
@@ -121,12 +124,16 @@ class Requests(QObject):
             self.badge.drop()
 
     def _tell_arrival(self):
+        if not self.badge.isVisible():  # 曲名表示・演奏中は、音も知らせも出さない
+            try:
+                self._told = max(self._told, self.store().newest())
+            except (OSError, sqlite3.Error):
+                pass
+            return
         new = [r for r in self.rows() if r["no"] > self._told]
         if not new:
             return
         self._told = max(r["no"] for r in new)
-        if not self.badge.isVisible():
-            return                      # 曲名表示・演奏中は、音も知らせも出さない
         now = time.monotonic()
         if now - self._rang > 1.5:      # 続けて届いても、音は重ねない
             self._rang = now
@@ -211,9 +218,17 @@ class Requests(QObject):
             box.stop()
         self.refresh()
 
+    def link_text(self):
+        """貼った先で何のリンクか分かるように、名前と日付を添える。"""
+        name = str(self.host.cfg.get("nameplate_name") or "").strip()
+        if name in ("", "どんちゃん"):   # 名札を決めていない
+            name = str(self.host.cfg.get("collab_name") or "").strip()
+        head = "%s 配信リクエストURL 【NeoTJAPlayer】" % datetime.date.today().strftime("%m/%d")
+        return (name + " " if name else "") + head + "\n" + self.link
+
     def copy(self):
         if self.link:
-            QApplication.clipboard().setText(self.link)
+            QApplication.clipboard().setText(self.link_text())
             self.panel.tell("リンクをコピーしました", good=True)
 
     # --- 曲 --------------------------------------------------------------
@@ -272,6 +287,14 @@ class Requests(QObject):
         path = self._path(row)
         if path is None:
             return
+        try:
+            if not self.store().pick(row["no"]):
+                self.panel.tell("このリクエストは取り消されました。")
+                self.refresh()
+                return
+        except (OSError, sqlite3.Error):
+            self.panel.tell("一覧を読めませんでした。もう一度選んでください。")
+            return
         h = self.host
         self.panel.drop()
         h.home.close_settings()
@@ -280,9 +303,16 @@ class Requests(QObject):
         h._result_ctx = None
         h._opened_play(path)
 
+    def _on_page(self, _i):
+        """難易度選択から戻ったら、送った人がまた取り消せる。"""
+        h = self.host
+        if self._store is not None and h.body.currentWidget() in (
+                h.home, h.library, h.opened, h.results, h.dan_page):
+            self._store.pick(None)
+
     def _on_entering(self):
         """演奏が始まった。待っていた譜面なら、演奏済みにする。"""
-        h, self._active = self.host, None
+        h, self._active, self._row = self.host, None, None
         self.show_band(False)
         if (not self.has_store() or h._play_ctx is None or h._dan is not None
                 or h._calib is not None or h.playlist_session() is not None):
@@ -291,14 +321,13 @@ class Requests(QObject):
         if not os.path.abspath(path).startswith(str(self.store().folders)):
             return
         self._active = path             # もう一度演奏したときも、終われば次へ
-        for r in self.rows():
-            try:
-                if _same(str(self.store().path(r)), path):
-                    self.store().change(r["no"], "ran")
-                    self._ran.add(r["no"])
-                    break
-            except (ValueError, OSError, sqlite3.Error):
-                continue
+        try:
+            r = self._row = self.store().find(path)
+            if r is not None and not r["played"]:
+                self.store().change(r["no"], "ran")
+                self._ran.add(r["no"])
+        except (OSError, sqlite3.Error):
+            pass
         self.show_band(True)
         self.sync_badge()
 
@@ -322,24 +351,49 @@ class Requests(QObject):
         """いまの曲と、次の曲を入れる。演奏中に届いた曲もここで足す。"""
         if self._active is None or not (new or self._band is not None):
             return
-        now, rest = None, []
-        for r in self.rows() + self.rows(history=True):
-            try:
-                if now is None and _same(str(self.store().path(r)), self._active):
-                    now = r
-                    continue
-            except (ValueError, OSError):
-                continue
-            if not r["played"]:
-                rest.append(r)
+        now = self._row
         if now is None:
             return
+        from neotja.player.request_band import NEXT, RequestBand
+        try:
+            rest = [r for r in self.store().waiting(NEXT + 1) if r["no"] != now["no"]]
+        except (OSError, sqlite3.Error):
+            return
         if new:
-            from neotja.player.request_band import RequestBand
             self._band = RequestBand(now, rest)
-        else:
-            self._band.set_rows(now, rest)
+        elif self._band.set_rows(now, rest):
             self._screen().update()
+
+    # --- 成績と返事 -------------------------------------------------------
+    def finished(self, path, course, level, values, auto):
+        """演奏が終わった。リクエストの曲なら成績を送った人の画面へ出す。
+
+        戻り値は成績画面の Comment の枠に出す物。リンクが閉じていれば届かないので
+        None(いつもの順位を出す)。オートの成績は送らない。"""
+        r = self._row
+        if (r is None or self._active is None or not _same(path, self._active)
+                or self.box is None or r["session"] != self.box.session):
+            return None
+        if not auto and values:
+            from neotja.player.results import crown_kind
+            keys = ("score", "good", "ok", "bad", "rolls", "max_combo")
+            try:
+                self.store().set_result(r["no"], dict(
+                    {k: int(values.get(k) or 0) for k in keys},
+                    course=course, level=level, crown=crown_kind(values) or ""))
+            except (OSError, sqlite3.Error):
+                return None
+        return {k: r.get(k) or "" for k in ("sender", "comment", "reply")}
+
+    def reply(self, text):
+        """成績画面で書いた返事。"""
+        if self._row is None:
+            return
+        try:
+            self.store().set_reply(self._row["no"], text)
+            self._row["reply"] = text
+        except (OSError, sqlite3.Error):
+            pass
 
     def advance(self, path):
         """成績を閉じた。自動で次の曲へ進むなら True。"""

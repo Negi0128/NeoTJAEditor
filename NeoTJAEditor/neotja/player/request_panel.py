@@ -73,6 +73,8 @@ class RequestPanel(QWidget):
         self.act = None
         #: 最後に回した・見送ったとき: 選ぶ場所はそのまま(次の曲になる)。
         self._stay = False
+        #: 1回目に押した曲(2回押しで演奏へ進む)。
+        self._clicked = None
         self._grow, self._scroll = {}, 0.0      # 行の伸び具合(受付の番号ごと)
         self._note, self._note_good, self._note_until = "", False, 0.0
         self._back_to, self._slide, self._goal, self._pm = None, 0.0, 0, None
@@ -355,8 +357,29 @@ class RequestPanel(QWidget):
         elif k in (Qt.Key_F, Qt.Key_J, Qt.Key_Return, Qt.Key_Enter):
             if not ev.isAutoRepeat():
                 self.decide()
+        elif k == Qt.Key_Space:         # 待っている曲は、そのまま難易度選択へ
+            if not ev.isAutoRepeat() and not (self.act is None and self._play_now()):
+                self.decide()
         elif k == Qt.Key_Escape:
             self._back()
+
+    def _play_now(self):
+        """選んでいる曲の「演奏」をすぐ決める。できなければ False。"""
+        if not self._on_row() or self.actions()[0][0] != "play":
+            return False
+        self.act = 0
+        self.decide()
+        return True
+
+    def mouseDoubleClickEvent(self, ev):
+        """曲名の上の2回押し。1回目で行が動くので、場所からは選び直さない。"""
+        ev.accept()
+        no, self._clicked = self._clicked, None
+        if (ev.button() == Qt.LeftButton and self.is_open() and no is not None
+                and self._on_row() and self.rows[self.at]["no"] == no and self.act == 0):
+            self._play_now()
+        elif no is None:
+            self.mousePressEvent(ev)
 
     def _hit(self, pos):
         """そこにあるもの。(選ぶもの, することの番目か None)。板の外は ("out", None)。"""
@@ -387,6 +410,7 @@ class RequestPanel(QWidget):
         if ev.button() != Qt.LeftButton or not self.is_open():
             return
         at, j = self._hit(ev.position())
+        self._clicked = (self.rows[at]["no"] if isinstance(at, int) and j is None else None)
         if at == "out":
             self.close_panel()
         elif at is not None:
