@@ -46,7 +46,15 @@ class Requests(QObject):
         p.option_changed.connect(self._set_option)
         p.row_action.connect(self._on_row)
         p.opening.connect(self.refresh)
+        from neotja.player.request_badge import RequestBadge
+        self.badge = RequestBadge(host)
+        self.badge.clicked.connect(host.toggle_requests)
+        #: 知らせ終わった曲の番号(これより大きいのが新しく届いた曲)。
+        self._told = 0
+        p.clean_requested.connect(self.clean)
+        p.clean_asked.connect(self._ask_clean)
         self.arrived.connect(self.refresh, Qt.QueuedConnection)
+        self.arrived.connect(self._tell_arrival, Qt.QueuedConnection)
         self.arrived.connect(self._fill_band, Qt.QueuedConnection)
         host.play_entering.connect(self._on_entering)
 
@@ -80,6 +88,7 @@ class Requests(QObject):
         self.panel.set_state("open" if self.link else "wait" if self.box else "off",
                              time.monotonic() - self._since)
         self.panel.set_options(*(bool(self.host.cfg.get(k, True)) for k in (AUTO, BAND)))
+        self.sync_badge()
         if not self.panel.isVisible():
             return
         lists = []
@@ -92,6 +101,55 @@ class Requests(QObject):
                     r["courses"] = []
             lists.append(rows)
         self.panel.set_rows(*lists)
+
+    # --- 受付中の札と、届いた知らせ ---------------------------------------
+    def sync_badge(self, page=None):
+        """受付中は、板を開ける画面にいつも出しておく。"""
+        h = self.host
+        page = page or h.body.currentWidget()
+        on = self.box is not None and page in h.request_pages()
+        h.results.title_room = 940 if on else 1800
+        if on:
+            self.badge.show_state("open" if self.link else "wait", len(self.rows()),
+                                  page not in (h.opened, h.results))
+            if self.panel.isVisible():
+                self.badge.note.drop()
+                self.panel.raise_()
+        elif self.badge.isVisible():
+            self.badge.drop()
+
+    def _tell_arrival(self):
+        new = [r for r in self.rows() if r["no"] > self._told]
+        if not new:
+            return
+        self._told = max(r["no"] for r in new)
+        if self.badge.isVisible() and not self.panel.isVisible():
+            first = min(new, key=lambda r: r["no"])
+            more = sum(r["folder"] == first["folder"] for r in new) - 1
+            self.badge.note.tell(first["title"] + ("　ほか%d曲" % more if more else ""),
+                                 first["sender"])
+
+    # --- 履歴の片付け -----------------------------------------------------
+    def _in_use(self):
+        """いま鳴っている・演奏している譜面のフォルダ(消さない)。"""
+        h = self.host
+        paths = [self._active, h.current_song, (h._play_ctx or ("",))[0],
+                 (h._result_ctx or ("",))[0]]
+        return {os.path.basename(os.path.dirname(os.path.abspath(p))) for p in paths if p}
+
+    def _ask_clean(self):
+        try:
+            self.panel.ask_clean(*self.store().cleanable(self._in_use()))
+        except (OSError, sqlite3.Error):
+            self.panel.tell("一覧を読めませんでした。ユーザーデータのフォルダを確認してください。")
+
+    def clean(self):
+        try:
+            n = self.store().clean(self._in_use())
+            self.panel.tell("%d曲を削除しました" % n, good=True)
+        except (OSError, sqlite3.Error):
+            self.panel.tell("削除できないファイルがありました。")
+        self.refresh()
 
     def _set_option(self, name, on):
         self.host.cfg[{"auto": AUTO, "band": BAND}[name]] = bool(on)
@@ -108,6 +166,7 @@ class Requests(QObject):
             self.panel.tell("受付を始められませんでした。空き容量を確認してください。")
             return
         self._since = time.monotonic()
+        self._told = max([r["no"] for r in self.rows()] or [0])
         t = self.tunnel = self.tunnel_factory(self)
         t.ready.connect(self._on_ready)
         t.failed.connect(self._on_failed)
@@ -209,6 +268,7 @@ class Requests(QObject):
             except (ValueError, OSError, sqlite3.Error):
                 continue
         self.show_band(True)
+        self.sync_badge()
 
     # --- 演奏中の帯 -------------------------------------------------------
     def _screen(self):
@@ -263,3 +323,4 @@ class Requests(QObject):
     def shutdown(self):
         self.panel.drop()
         self.stop()
+        self.badge.drop()

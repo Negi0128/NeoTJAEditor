@@ -301,6 +301,8 @@ class ResultsPage(QWidget):
         self.setObjectName("resultsPage")
         self.cfg = config_data
         self.path = self.title = self.subtitle = ""
+        #: 曲名に使える幅。右上に受付の札が出ているあいだは狭める。
+        self.title_room = 1800
         self.course, self.level = "Oni", None
         self.values = {}
         self.crown = self.rank = self.timing = self.best = self.mine = None
@@ -541,7 +543,7 @@ class ResultsPage(QWidget):
     def _still_pixmap(self, over):
         """動かない所をまとめて描いた絵(背景の動画の1コマごとに描き直さない)。"""
         dpr = self.devicePixelRatioF()
-        key = (self.width(), self.height(), dpr, over, self._step)
+        key = (self.width(), self.height(), dpr, over, self._step, self.title_room)
         if self._still is not None and self._still_key == key:
             return self._still
         s, ox, oy = self._place()
@@ -569,7 +571,7 @@ class ResultsPage(QWidget):
                 (self.subtitle, 28, .24, 40, 103)):
             if not text:
                 continue
-            size, lines = look.fit_text(text, title_font, px, 1800, high)
+            size, lines = look.fit_text(text, title_font, px, self.title_room, high)
             top = cy - (len(lines) - 1) * size * look.LINE / 2
             for i, v in enumerate(lines):
                 _kantei(p, 960, top + i * size * look.LINE, v, size, size * edge, align=.5)

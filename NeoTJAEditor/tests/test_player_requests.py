@@ -82,7 +82,7 @@ class RequestTests(unittest.TestCase):
             self.req.store().receive(f, os.urandom(16).hex(), "送り主%d" % i, threading.Event(), "s")
 
     def open(self):
-        self.host.toggle_requests()
+        self.host._on_home("requests")
         self.panel.step(1.0)            # 出終わる
         self.panel.step(0.05)
         self.assertTrue(self.panel.is_open())
@@ -144,7 +144,7 @@ class RequestTests(unittest.TestCase):
         self.host.play_entering.emit()
         self.assertEqual([r["title"] for r in self.req.rows()], ["B"])
         self.panel.set_state("off")
-        self.host.toggle_requests()                             # 演奏済みは残り、次の曲を選ぶ
+        self.host.toggle_requests(card=True)                    # 演奏済みは残り、次の曲を選ぶ
         self.assertEqual(([(r["title"], r["ran"]) for r in self.panel.rows], self.panel.at),
                          ([("A", 1), ("B", 0)], 1))
         self.panel.at = 0
@@ -240,6 +240,64 @@ class RequestTests(unittest.TestCase):
         with self.assertRaises(urllib.error.URLError):
             urllib.request.urlopen(page, timeout=2)
         self.assertEqual(self.titles(), ["届いた曲"])           # 届いた物は残る
+
+    def test_f2_and_the_badge_only_while_accepting(self):
+        badge = self.req.badge
+        self.host.toggle_requests()
+        self.assertFalse(self.panel.isVisible())                # 受付前は F2 で出ない
+        self.assertFalse(badge.isVisible())
+        self.add("前の日の曲")
+        self.open()
+        self.panel.at = "start"
+        self.keys(Qt.Key_J)
+        self.assertTrue(badge.isVisible())
+        self.assertEqual((badge.state, badge.count), ("wait", 1))
+        self.req.tunnel.ready.emit(URL)
+        self.assertEqual(badge.state, "open")
+        self.host.toggle_requests()
+        self.panel.step(1.0)
+        self.add("いま来た曲")
+        self.req.arrived.emit()
+        QTest.qWait(30)
+        self.assertEqual((badge.count, badge.note.title), (2, "いま来た曲"))
+        self.assertTrue(badge.note.isVisible())
+        for page in self.host.request_pages():
+            self.host._set_page(page)
+            self.assertTrue(badge.isVisible())
+            badge.grab()
+        badge.note.grab()
+        self.assertEqual(self.host.results.title_room, 940)     # 成績の曲名とぶつからない
+        self.host._set_page(self.host.intro)
+        self.assertFalse(badge.isVisible() or badge.note.isVisible())
+        self.host._set_page(self.host.home)
+        QTest.mouseClick(badge, Qt.LeftButton)
+        self.assertTrue(self.panel.is_open())
+        self.req.stop()
+        self.assertFalse(badge.isVisible())
+
+    def test_clean_history_asks_first_and_keeps_what_is_waiting(self):
+        self.add("A", "B", "C")
+        rows = self.req.rows()
+        folders = [self.req.store().path(r).parent for r in rows]
+        self.req.store().change(rows[0]["no"], "ran")
+        self.req.store().change(rows[1]["no"], "done")
+        self.host.current_song = str(self.req.store().path(rows[1]))   # いま鳴っている
+        self.open()
+        self.panel.at = "history"
+        self.keys(Qt.Key_J)
+        self.panel.at = "clean"
+        self.keys(Qt.Key_J)
+        self.assertEqual((self.panel.order(), self.panel.at), (["keep", "erase"], "keep"))
+        self.assertEqual(self.panel._asking[0], 1)
+        self.panel.grab()
+        self.keys(Qt.Key_J)                                     # やめる
+        self.assertTrue(folders[0].exists())
+        self.panel.at = "clean"
+        self.keys(Qt.Key_J, Qt.Key_K, Qt.Key_J)                 # 削除する
+        self.assertEqual([f.exists() for f in folders], [False, True, True])
+        self.assertEqual(self.titles(), ["B"])
+        self.assertEqual([r["title"] for r in self.req.rows()], ["C"])
+        self.assertEqual([n for n in os.listdir(self.req.store().root) if n.startswith(".")], [])
 
     def test_link_failure_is_told(self):
         self.open()

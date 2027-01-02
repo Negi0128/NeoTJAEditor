@@ -936,19 +936,26 @@ class PlayerHost(QWidget):
             self._sync_plate_setting()
             self.drawer.open_panel()
 
-    def toggle_requests(self):
-        """F2: 配信リクエストの板を開く・閉じる。曲名表示と演奏のあいだは開かない。"""
+    def request_pages(self):
+        """配信リクエストの板を開ける画面。"""
+        return (self.home, self.library, self.opened, self.difficulty, self.results,
+                self.dan_page)
+
+    def toggle_requests(self, card=False):
+        """F2: 配信リクエストの板を開く・閉じる。開けるのは受付中だけで、始めるときは
+        入口の札(card)から。曲名表示と演奏のあいだは開かない。"""
         from PySide6.QtWidgets import QApplication
         panel = self.requests.panel
         if panel.is_open():
             panel.close_panel()
-        elif (QApplication.activeModalWidget() is None and not self.body.is_fading()
-              and self.body.currentWidget() in (self.home, self.library, self.opened,
-                                                self.difficulty, self.results)
+        elif ((card or self.requests.box is not None)
+              and QApplication.activeModalWidget() is None and not self.body.is_fading()
+              and self.body.currentWidget() in self.request_pages()
               and not any(w.isVisible() for w in (
                   self.notice, self.plate_warning, self.dan_menu, self.dan_options,
                   self.key_page, self.drawer, self.home.settings, self.difficulty.settings))
-              and self._pl_session is None and self._dan is None and self._calib is None):
+              and self._pl_session is None and self._dan is None and self._calib is None
+              and self._dan_rec is None):
             panel.open_panel()
 
     def _on_home_setting(self, key, value):
@@ -998,6 +1005,7 @@ class PlayerHost(QWidget):
         self.body.fit_canvas()
         if self.requests.panel.isVisible():
             self.requests.panel.setGeometry(self.rect())
+        self.requests.sync_badge()
         for w in (self.drawer, self.notice, self.plate_warning, self.dan_menu, self.key_page):
             if w.isVisible():
                 w.setGeometry(self.body.rect())
@@ -1200,6 +1208,16 @@ class PlayerHost(QWidget):
             if page is self.library:
                 self.library.stage.touch()
             self.layout().activate()
+            if fade in (None, "cross"):
+                self.requests.sync_badge(page)
+        if fade not in (None, "cross"):     # 黒を挟むあいだは、受付の札も隠す
+            self.requests.badge.drop()
+            then = done
+
+            def done():
+                self.requests.sync_badge(page)
+                if then is not None:
+                    then()
         if fade == "cross":
             self.body.fade_to(page, mode=fade, ms=SLIDE_MS, done=done, on_switch=bars,
                               step=self._step_to(page))

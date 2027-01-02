@@ -45,6 +45,9 @@ class RequestPanel(QWidget):
     option_changed = Signal(str, bool)
     #: (すること, 行)。play / later / done / undo / restore。
     row_action = Signal(str, object)
+    #: 履歴の片付け。押した(数を聞く)・決めた。
+    clean_asked = Signal()
+    clean_requested = Signal()
     #: 開くところ(一覧を読み直す)。
     opening = Signal()
 
@@ -56,6 +59,8 @@ class RequestPanel(QWidget):
         self.options = {"auto": True, "band": True}
         self.history = False
         self._lists = ([], [])
+        #: 片付けてよいか聞いているときの (曲の数, 容量)。
+        self._asking = None
         #: 選んでいるもの。行なら番目の数、ボタンなら名前。
         self.at = "start"
         #: 選んだ行でのすることの番目。None なら行を選んでいるだけ。
@@ -79,7 +84,7 @@ class RequestPanel(QWidget):
     # --- 中身 ------------------------------------------------------------
     @property
     def rows(self):
-        return self._lists[1 if self.history else 0]
+        return [] if self._asking else self._lists[1 if self.history else 0]
 
     def set_rows(self, waiting, history):
         was = self.rows[self.at]["no"] if self._on_row() else None
@@ -113,17 +118,27 @@ class RequestPanel(QWidget):
     def buttons(self):
         """一覧より上のボタン。"""
         if self.history:
-            return []
+            return ["clean"] if self._lists[1] and not self._asking else []
         on = {"off": ["start"], "wait": ["stop"], "open": ["copy", "stop"]}[self.state]
         return on + ["auto", "band"]
 
     def order(self):
+        if self._asking:
+            return ["keep", "erase"]
         return self.buttons() + list(range(len(self.rows))) + ["history", "close"]
 
     @staticmethod
     def _full(r):
         """選んだときの行の高さ。"""
         return HIGH + (TALK if r.get("comment") else 0)
+
+    def ask_clean(self, n, size):
+        """片付けてよいか聞く。"""
+        if not n:
+            self.tell("いま消せる曲はありません。")
+            return
+        self._asking, self.at = (n, size), "keep"
+        self.update()
 
     def _on_row(self):
         return isinstance(self.at, int) and self.at < len(self.rows)
@@ -144,7 +159,7 @@ class RequestPanel(QWidget):
             self.sound_requested.emit("don")
         if not self.isVisible():
             self._back_to = QApplication.focusWidget()
-        self.history, self.act = False, None
+        self.history, self.act, self._asking = False, None, None
         self._scroll, self._grow = 0.0, {}
         self.setGeometry(self.parentWidget().rect())
         self._goal = 1
@@ -290,6 +305,12 @@ class RequestPanel(QWidget):
             self.history = not self.history
             self._settle()
             self._scroll = 0.0
+        elif at == "clean":
+            self.clean_asked.emit()
+        elif at in ("keep", "erase"):
+            self._asking, self.at = None, "history"
+            if at == "erase":
+                self.clean_requested.emit()
         elif at in self.options:
             self.options[at] = not self.options[at]
             self.option_changed.emit(at, self.options[at])
@@ -301,6 +322,10 @@ class RequestPanel(QWidget):
     def _back(self):
         if self.act is not None:
             self.act = None
+            self.sound_requested.emit("back")
+            self.update()
+        elif self._asking:
+            self._asking, self.at = None, "clean"
             self.sound_requested.emit("back")
             self.update()
         else:
@@ -385,10 +410,14 @@ class RequestPanel(QWidget):
         return self.height() / self._k()[0]
 
     def _top(self):
-        return 112 if self.history else TOP
+        return 192 if self.history else TOP
 
     def _button_rects(self):
+        if self._asking:
+            return {"keep": QRectF(1010, 610, 410, 66), "erase": QRectF(1436, 610, 410, 66)}
         out = {}
+        if "clean" in self.buttons():
+            out["clean"] = QRectF(1040, 112, 840, 62)
         if not self.history:
             if self.state == "off":
                 out["start"] = QRectF(1040, 112, 840, 62)
@@ -482,7 +511,8 @@ class RequestPanel(QWidget):
         high = self._high()
         note = self._note if time.monotonic() < self._note_until else ""
         at = None if isinstance(self.at, int) else self.at
-        self._bake(p, ("frame", self.state, self.history, tuple(self.options.values()), at, note, not self.rows), 700, 0, 1220, high,
+        self._bake(p, ("frame", self.state, self.history, tuple(self.options.values()), at, note, not self.rows,
+                       self._asking, bool(self._lists[1])), 700, 0, 1220, high,
                    lambda q: (q.translate(-700, 0), self._draw_frame(q, high, note)))
         if not self.history:
             left = sum(not r.get("ran") for r in self.rows)
@@ -516,10 +546,19 @@ class RequestPanel(QWidget):
         p.drawPolygon(QPolygonF([QPointF(_x(0) - 14, 0), QPointF(_x(0) + 2, 0),
                                  QPointF(_x(high) + 2, high), QPointF(_x(high) - 14, high)]))
         look.text_at(p, 1065, 48, "履歴" if self.history else "配信リクエスト", 40, WHITE)
-        if not self.rows:
+        if self._asking:
+            n, size = self._asking
+            mb = size / 1024.0 ** 2
+            for y, text in ((430, "演奏した曲と見送った曲を削除しますか？"),
+                            (490, "%d曲　%s" % (n, "%.1f GB" % (mb / 1024) if mb >= 1000
+                                                else "%.1f MB" % max(0.1, mb))),
+                            (545, "譜面と音源を消します。元には戻せません。")):
+                look.text_mid(p, 1428, y, text, 34 if y < 500 else 27, WHITE if y < 500 else DIM,
+                              900)
+        elif not self.rows:
             look.text_mid(p, 1405, 560, "履歴はありません" if self.history
                           else "届いた曲はありません", 34, DIM)
-        names = {"start": "受付を開始", "stop": "受付を停止", "copy": "リンクをコピー",
+        names = {"clean": "履歴を片付ける", "keep": "やめる", "erase": "削除する", "start": "受付を開始", "stop": "受付を停止", "copy": "リンクをコピー",
                  "auto": "自動で次の曲へ　" + ("ON" if self.options["auto"] else "OFF"),
                  "band": "演奏中の帯　" + ("ON" if self.options["band"] else "OFF"),
                  "history": "受付順" if self.history else "履歴", "close": "閉じる"}
@@ -584,10 +623,10 @@ class RequestPanel(QWidget):
                     self._check(q, right - 24, LOW / 2, 17, GREEN)
                     q.setOpacity(0.45)
                 look.text_mid(q, 50, LOW / 2, no, 46, BLUE, 100)
-                self._title(q, 130, 30, r["title"], 36, WHITE, 690 if ran else 740)
+                self._title(q, 130, 30, r["title"], 36, WHITE, min(690, right - 190) if ran else 740)
                 end = self._who(q, 132, 61, r["sender"], 23, NAME, 300)
                 if talk:
-                    look.text_at(q, end + 22, 61, talk, 21, DIM, (800 if ran else 850) - end)
+                    look.text_at(q, end + 22, 61, talk, 21, DIM, (min(800, right - 60) if ran else 850) - end)
             right = int(1880 - _x(y + LOW) - 56)
             if ran:                     # 印の場所は高さで変わる
                 key += (right,)

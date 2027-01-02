@@ -171,6 +171,15 @@ class Store:
                     raise
                 return first,len(songs)
 
+    def cleanable(self, protected=()):
+        """片付けると消える (曲の数, 容量)。同じ ZIP に待っている曲があれば残す。"""
+        with self.conn() as db:
+            got = [tuple(r) for r in db.execute(
+                'SELECT folder, count(*), (SELECT bytes FROM submissions WHERE id=folder) '
+                'FROM queue GROUP BY folder HAVING MIN(played)>0')]
+        got = [g for g in got if g[0] not in protected]
+        return sum(g[1] for g in got), sum(g[2] or 0 for g in got)
+
     def clean(self, protected=()):
         """Only remove completed request folders with no waiting/active chart."""
         with self.gate, self.conn() as db:
@@ -189,9 +198,13 @@ class Store:
                     if not all(f.is_file() and f.resolve()==f and
                                re.fullmatch(r'(?:chart|audio)[0-9]+\.[a-z0-9]{2,5}',f.name) for f in names):
                         continue
-                    for f in names:
-                        f.unlink()
-                    path.rmdir()
+                    # 使っているファイルがあれば改名で失敗する。途中まで消さない。
+                    gone = self.root / ('.clean-' + uid)
+                    try:
+                        path.rename(gone)
+                    except OSError:
+                        continue
+                    shutil.rmtree(gone, ignore_errors=True)
                 db.execute('DELETE FROM submissions WHERE id=?',(uid,))
                 removed += db.execute('DELETE FROM queue WHERE folder=?',(uid,)).rowcount
             return removed
