@@ -483,7 +483,7 @@ class IntroPage(Canvas):
         for y in (300, 770):
             p.fillRect(QRectF(full.x(), y, full.width(), 10), edge)
         paint_jacket(p, self._jacket, self.jacket_box(), 60)
-        look.draw_song(p, 760, 460, 1060, 250, self.title, self.subtitle, 130, 42, 1)
+        look.draw_head(p, 760, 460, self.title, self.subtitle, 1)
         x = paint_course(p, 756, 690, self.course, self.level) + 6
         paint_option_icons(p, x, 690, self.icons, 60)
         if self.counter:

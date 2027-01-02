@@ -123,6 +123,18 @@ class StageTests(unittest.TestCase):
             if all(self.st._text_of(w)[0].pm is not None for w in rows[:5]):
                 break
         self.assertTrue(all(self.st._text_of(w)[0].pm is not None for w in rows[:5]))
+        # ジャケットが届いても、曲名の大きさと場所は変わらない
+        from unittest import mock
+        from PySide6.QtGui import QPixmap
+        row = rows[0]
+        self.st._art.pop(row.path, None)
+        self.st._jackets.clear()
+        with mock.patch("neotja.chart_art.existing_art", return_value="x.png"):
+            before = self.st._text_of(row)
+        self.st._art[row.path] = (QPixmap(8, 8), None)
+        self.assertEqual(before, self.st._text_of(row))
+        self.st._art[row.path] = (None, None)
+        self.assertNotEqual(before[1], self.st._text_of(row)[1])
 
     def test_back_goes_up_one_level_each(self):
         self.open_folder()

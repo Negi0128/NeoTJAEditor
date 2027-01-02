@@ -1937,8 +1937,7 @@ class DifficultyPage(QWidget):
         x = jr.right() + 64 * k
         foot = (60 + 14) * k        # 印の段。印が無いときも空けておく(曲名が動かないように)
         high = jr.height() - foot
-        look.draw_song(p, x, jr.top() + high / 2, left + 1810 * k - x, high,
-                       self.title, self.subtitle, 120 * k, 38 * k, k)
+        look.draw_head(p, x, jr.top() + high / 2, self.title, self.subtitle, k)
 
     @staticmethod
     def _qss(s):

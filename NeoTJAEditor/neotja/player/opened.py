@@ -132,7 +132,7 @@ class OpenedPage(Canvas):
         p.fillRect(r, QColor(38, 38, 39, 245) if over else QColor(44, 44, 45))
         p.fillRect(QRectF(r.x(), r.y(), r.width(), 10), QColor("#4aa3ff"))
         paint_jacket(p, self._jacket, QRectF(300, 210, 400, 400))
-        look.draw_song(p, 750, 345, 870, 260, self.title, self.subtitle, 110, 38, 1)
+        look.draw_head(p, 750, 345, self.title, self.subtitle, 1)
         for name, text, c in self.chips():
             p.fillRect(c, QColor(56, 56, 57))
             p.fillRect(QRectF(c.x(), c.y(), c.width(), 8), QColor(COURSE_COLOR[name]))

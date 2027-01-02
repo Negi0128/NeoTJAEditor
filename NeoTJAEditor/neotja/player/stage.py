@@ -158,6 +158,7 @@ class SongStage(QWidget):
         self._sync_timer.setInterval(0)
         self._sync_timer.timeout.connect(self.sync)
         self._art = OrderedDict()       # 道 → (ジャケット, 背景)
+        self._jackets = {}              # 道 → ジャケットのファイルがあるか
         self._art_late = ""             # 動いているあいだに届いた曲(止まってから出す)
         self._art_worker = None
         self._art_timer = QTimer(self)
@@ -282,10 +283,9 @@ class SongStage(QWidget):
     def _text_of(self, row):
         """曲の行 → (曲名の絵, 高さの真ん中)。絵はまだできていないことがある。"""
         s, dpr = self._s(), self.devicePixelRatioF()
-        jacket = None if row.path == self._art_late else self._art.get(row.path, (None,))[0]
-        small = jacket is not None or row.thumb.pixmap is not None
-        args = (690 * s, (208 if small else 560) * s, row.info.get("title") or "",
-                row.info.get("subtitle") or "", 112 * s, 32 * s, s)
+        room, high, px, sub = look.HEAD
+        args = (room * s, high * s, row.info.get("title") or "",
+                row.info.get("subtitle") or "", px * s, sub * s, s)
         got = self._texts.get((args, dpr))
         if got is None:
             got = self._texts[args, dpr] = look.SongText(args, dpr)
@@ -293,7 +293,18 @@ class SongStage(QWidget):
                 self._texts.popitem(last=False)
         else:
             self._texts.move_to_end((args, dpr))
-        return got, ((700 if small else 500) - 10 - look.BAND_H) * s
+        return got, ((700 if self._has_jacket(row) else 500) - 10 - look.BAND_H) * s
+
+    def _has_jacket(self, row):
+        """ジャケットのある曲か。読み込む前からわかる(届いたときに曲名が動かないように)。"""
+        if row.path in self._art:
+            have = self._art[row.path][0] is not None
+        else:
+            have = self._jackets.get(row.path)
+            if have is None:
+                from neotja.chart_art import existing_art
+                have = self._jackets[row.path] = bool(existing_art(self.lib.cfg, row.path, "jacket"))
+        return have or row.thumb.pixmap is not None
 
     def _make_texts(self):
         """曲名の絵を少しずつ作る。動いているあいだは、いまの曲のぶんだけ。"""
@@ -352,11 +363,13 @@ class SongStage(QWidget):
     def forget_art(self, path):
         """背景・ジャケットを指定し直した曲。"""
         self._art.pop(path, None)
+        self._jackets.pop(path, None)
         self.touch()
 
     def reload(self):
         """絵を忘れて、曲の数を数え直す(設定の「曲を再読み込み」)。"""
         self._art.clear()
+        self._jackets.clear()
         old = list(self._counts)
         if self._count_worker is not None:
             self._counts.clear()        # 数えている途中: 終わってから数え直す

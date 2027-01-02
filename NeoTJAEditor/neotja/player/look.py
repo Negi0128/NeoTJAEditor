@@ -322,6 +322,15 @@ def draw_song(p, x, cy, room, high, title, sub, px, sub_px, s, bold=1.0):
                       edge * bold)
 
 
+#: 選んだ曲の名前の (幅, 高さ, 曲名の大きさ, 副題の大きさ)。選曲・難易度選択・曲名表示・
+#: 開いた曲の画面で同じ。画面が替わっても、大きさと折る所が変わらないように。
+HEAD = (690, 208, 112, 34)
+
+
+def draw_head(p, x, cy, title, sub, s):
+    draw_song(p, x, cy, HEAD[0] * s, HEAD[1] * s, title, sub, HEAD[2] * s, HEAD[3] * s, s)
+
+
 class SongText:
     """draw_song と同じものを1枚の絵にする。縁取りは重い(1曲 14〜45ms)ので、
     work() で1文字ずつ、渡した時刻まで進められる。できたら pm に入る。"""
