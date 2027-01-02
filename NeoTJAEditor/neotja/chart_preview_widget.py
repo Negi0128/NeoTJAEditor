@@ -1065,10 +1065,10 @@ class ChartPreviewWidget(QWidget):
             # 演奏モードでは、叩いて入った音符だけ飛ばす。不可と見送りは
             # 飛ばさない(魂も入らないので、飛ぶ絵だけ出るのはおかしい)。
             out = []
-            for i in range(len(self._note_times) - 1, -1, -1):
-                ht = st.hit_time(i)
-                if ht is None:
+            for i in reversed(st.hit_notes):
+                if i >= len(self._note_times):      # 譜面を差し替えている途中
                     continue
+                ht = st.hit_time(i)
                 el = now - ht
                 if el < 0.0:
                     continue

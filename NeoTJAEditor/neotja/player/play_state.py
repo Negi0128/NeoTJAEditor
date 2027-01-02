@@ -13,6 +13,8 @@
 """
 
 import bisect
+from array import array
+from operator import itemgetter
 
 from neotja.constants import KIND_DON
 from neotja.gauge import GaugeModel
@@ -28,6 +30,9 @@ KA_CHARS = frozenset("24")
 JUDGE_GOOD = "good"
 JUDGE_OK = "ok"
 JUDGE_BAD = "bad"
+
+#: 窓の端ちょうどを、小数の誤差で外さないためのゆとり(秒)。
+EPS = 1e-9
 
 #: 連打の帯が赤くなる速さ。1打で足すぶんと、毎秒戻るぶんと、ためられる上限。
 #: Anasoko(Notes.cs / GameKeyProc.cs)の値をそのまま採った。叩けば 0.25 ずつ
@@ -121,7 +126,8 @@ class PlayState:
 
     def __init__(self, preview_data: dict, roll_hit_speed: float = 45.0):
         data = preview_data or {}
-        notes = data.get("notes") or []
+        # 画面(ChartPreviewWidget)と同じ並べ方。負の #DELAY で前後しても番号がずれない。
+        notes = sorted(data.get("notes") or (), key=itemgetter(0))
         self._times = [float(n[0]) for n in notes]
         self._chars = [str(n[1]) for n in notes]
         self.note_count = len(self._times)
@@ -191,6 +197,10 @@ class PlayState:
         self._hit_at = [None] * self.note_count
         #: ここより前の音符は判定が済んでいる(不可の見送りを含む)。
         self._cursor = 0
+        #: ここより前の音符は、コンボとゲージへ足し終えている。
+        self._settled = 0
+        #: 叩いた音符の番号(譜面の順)。画面が直近の打を探すのに使う。
+        self.hit_notes = array("I")
         self.combo = 0
         self.max_combo = 0
         self.score = 0
@@ -228,15 +238,30 @@ class PlayState:
     def advance(self, now: float):
         """時間を進める。不可の窓を出た未判定の音符を不可にする。
 
-        press() より先に呼ぶこと。呼ばないと、通り過ぎた音符がいつまでも
-        叩ける状態で残る。"""
-        limit = float(now) - self.BAD_SEC
-        i = self._cursor
-        while i < self.note_count and self._times[i] < limit:
-            if self._judge[i] is None:
+        コンボとゲージは**譜面の順に**足す。先の音符を見逃したまま次を叩いたとき、
+        見逃しが後から来て、叩けた音符のコンボまで消すのを防ぐ。"""
+        limit = float(now) - self.BAD_SEC - EPS
+        i = self._settled
+        while i < self.note_count:
+            res = self._judge[i]
+            if res is None:
+                if self._times[i] >= limit:
+                    break
                 self._miss(i, self._times[i] + self.BAD_SEC)
+            elif res == JUDGE_BAD:          # 叩いて出した不可(数は press で足した)
+                self.combo = self._carry = 0
+                self._add_gauge(self.GAUGE_BAD)
+            else:
+                self.combo += 1
+                self.max_combo = max(self.max_combo, self.combo)
+                self.song_max_combo = max(self.song_max_combo, self.combo - self._carry)
+                self._add_gauge(self.GAUGE_GOOD if res == JUDGE_GOOD else self.GAUGE_OK)
             i += 1
-        self._cursor = i
+        self._settled = i
+        c = self._cursor
+        while c < i and self._times[c] < limit:
+            c += 1
+        self._cursor = c
 
     def _miss(self, i, when):
         """不可の窓を出た音符を見送りにする。
@@ -284,35 +309,40 @@ class PlayState:
 
         # --- 連打・風船が先。区間の中では音符の判定より優先する ---
         j = self._span_at(now)
+        popped = False
         if j is not None:
             span = self._spans[j]
-            # 風船・くす玉は面でしか叩けない。縁は区間の中でも素通りさせる
-            # (打音だけ鳴って何も起きない)。連打は面でも縁でも1打。
-            if span.don_only and kind != KIND_DON:
-                return ("empty", None)
-            if span.hit(shown):
-                self.roll_hits += 1
-                self.score += ROLL_HIT_SCORE
-                self._gain(shown, ROLL_HIT_SCORE)
-            return ("roll", j)
+            # 割れた後の風船は、すぐ後ろの音符の早打ちを飲み込まない。
+            popped = span.need > 0 and span.hits >= span.need
+            if not popped:
+                # 風船・くす玉は面でしか叩けない。縁は区間の中でも素通りさせる
+                # (打音だけ鳴って何も起きない)。連打は面でも縁でも1打。
+                if span.don_only and kind != KIND_DON:
+                    return ("empty", None)
+                if span.hit(shown):
+                    self.roll_hits += 1
+                    self.score += ROLL_HIT_SCORE
+                    self._gain(shown, ROLL_HIT_SCORE)
+                return ("roll", j)
 
-        # --- いちばん近い「その面の」未判定の音符 ---
+        # --- 「その面の」未判定の音符 ---
         # **面と縁を取り違えても音符は消費しない。** 本家は面用と縁用の
         # ねらいを別々に持っていて、ドンの音符しか窓に無いところでカツを
-        # 叩いても、音符には一切触れず空打ち音だけが鳴る。ここを「窓の中
-        # なら不可として食う」にしていたのは根拠のない思い込みで、ドン連打の
-        # 途中でカツが暴発すると即不可になる、という別物の挙動だった。
+        # 叩いても、音符には一切触れず空打ち音だけが鳴る。
         i = self._nearest(now, kind == KIND_DON)
         if i is None:
             return ("empty", None)
-        dt = abs(now - self._times[i])
-        c = self._chars[i]
-        self.hit_offsets.append(now - self._times[i])
+        off = now - self._times[i]
+        dt = abs(off)
+        # 割れた後の余分な連打を、後ろの音符の早すぎる不可にしない。
+        if popped and dt > self.OK_SEC + EPS:
+            return ("empty", None)
+        self.hit_offsets.append(off)
 
-        if dt <= self.GOOD_SEC:
+        if dt <= self.GOOD_SEC + EPS:
             res, gain = JUDGE_GOOD, self._per_note
             self.good += 1
-        elif dt <= self.OK_SEC:
+        elif dt <= self.OK_SEC + EPS:
             res, gain = JUDGE_OK, self._ok_score
             self.ok += 1
         else:
@@ -320,21 +350,17 @@ class PlayState:
             self.bad += 1
         self._judge[i] = res
         self._hit_at[i] = shown
-        if res == JUDGE_BAD:
-            self.combo = self._carry = 0
-            self._add_gauge(self.GAUGE_BAD)
+        if not self.hit_notes or i > self.hit_notes[-1]:
+            self.hit_notes.append(i)
         else:
-            self.combo += 1
-            self.max_combo = max(self.max_combo, self.combo)
-            self.song_max_combo = max(self.song_max_combo, self.combo - self._carry)
+            bisect.insort(self.hit_notes, i)
+        if gain:
             self.score += gain
             self._gain(shown, gain)
-            self._add_gauge(self.GAUGE_GOOD if res == JUDGE_GOOD
-                            else self.GAUGE_OK)
-        self.last_judge = (shown, res, c, self.combo)
+        self.advance(now)
+        self.last_judge = (shown, res, self._chars[i], self.combo)
         return ("note", i, res)
 
-    # ------------------------------------------------------------------
     def _gain(self, now, pts):
         if pts > 0:
             self._gains.append((float(now), int(pts)))
@@ -346,23 +372,49 @@ class PlayState:
         return [g for g in self._gains if t0 <= g[0] <= t1]
 
     def _nearest(self, now, want_don):
-        """不可の窓に入っている未判定の音符のうち、いちばん近いもの。
+        """叩いた面と同じ種類の未判定の音符から、狙ったはずの1つを選ぶ。
 
-        **叩いた面と同じ種類の音符しか返さない。** 面用と縁用でねらいを
-        別々に持つ本家と同じ見え方になる — 種類が違う音符は、窓の中に
-        あっても無かったことにして素通りさせる。"""
-        lo = bisect.bisect_left(self._times, now - self.BAD_SEC)
-        hi = bisect.bisect_right(self._times, now + self.BAD_SEC)
-        best, best_dt = None, None
+        ふだんはいちばん近いもの。ただし細かい配置(24分など)を一定に遅れて
+        叩くと、次の音符のほうが近くなって1打ずつずれる。可の窓が重なる所では
+        先に来た音符を優先する(ゆぅさんの修正案を参考、2027-01-03)。
+
+        種類が違う音符は、窓の中にあっても無かったことにして素通りさせる。"""
+        reach = self.BAD_SEC + EPS
+        half = self.OK_SEC * 0.5 + EPS
+        lo = bisect.bisect_left(self._times, now - reach, self._settled)
+        hi = bisect.bisect_right(self._times, now + reach, lo)
+        best = due = None
+        best_dt = float("inf")
         for i in range(lo, hi):
-            if self._judge[i] is not None:
+            if self._judge[i] is not None or (self._chars[i] in DON_CHARS) != bool(want_don):
                 continue
-            if (self._chars[i] in DON_CHARS) != bool(want_don):
-                continue
-            dt = abs(now - self._times[i])
-            if best_dt is None or dt < best_dt:
-                best, best_dt = i, dt
-        return best
+            off = now - self._times[i]
+            if due is None and 0 < off <= self.OK_SEC + EPS:
+                if off <= half:
+                    due = i
+                elif self._same_pace(i, off):
+                    return i
+            if abs(off) < best_dt:
+                best, best_dt = i, abs(off)
+            if off <= EPS:              # これより後ろは遠くなるだけ
+                break
+        if due is None or due == best:
+            return best
+        late = now - self._times[due]
+        if late <= self.GOOD_SEC + EPS:
+            return due
+        close = self._times[best] - self._times[due] <= self.OK_SEC + EPS
+        return due if late <= half and close else best
+
+    def _same_pace(self, i, off):
+        """1つ前の音符から、同じくらいの遅れで叩き続けているか。
+
+        見逃した直後・離れた配置・間隔が変わったときは False。"""
+        return (i > 0 and self.last_judge is not None and bool(self.hit_offsets)
+                and self._hit_at[i - 1] == self.last_judge[0]
+                and self._judge[i - 1] in (JUDGE_GOOD, JUDGE_OK)
+                and 0 < self._times[i] - self._times[i - 1] <= self.OK_SEC + EPS
+                and abs(off - self.hit_offsets[-1]) <= self.GOOD_SEC * 0.5 + EPS)
 
     def _span_at(self, now):
         """now が入っている連打・風船の区間。無ければ None。"""
@@ -428,4 +480,4 @@ class PlayState:
         """最後の音符の不可窓を過ぎたか。リザルトを出す合図に使う。"""
         if not self._times:
             return True
-        return float(now) > self._times[-1] + self.BAD_SEC
+        return self._times[-1] < float(now) - self.BAD_SEC - EPS
