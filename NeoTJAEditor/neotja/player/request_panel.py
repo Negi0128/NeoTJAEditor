@@ -558,7 +558,7 @@ class RequestPanel(QWidget):
         elif not self.rows:
             look.text_mid(p, 1405, 560, "履歴はありません" if self.history
                           else "届いた曲はありません", 34, DIM)
-        names = {"clean": "履歴を片付ける", "keep": "やめる", "erase": "削除する", "start": "受付を開始", "stop": "受付を停止", "copy": "リンクをコピー",
+        names = {"clean": "履歴を削除", "keep": "やめる", "erase": "削除する", "start": "受付を開始", "stop": "受付を停止", "copy": "リンクをコピー",
                  "auto": "自動で次の曲へ　" + ("ON" if self.options["auto"] else "OFF"),
                  "band": "演奏中の帯　" + ("ON" if self.options["band"] else "OFF"),
                  "history": "受付順" if self.history else "履歴", "close": "閉じる"}

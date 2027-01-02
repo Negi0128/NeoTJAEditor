@@ -1,7 +1,7 @@
 """配信リクエストの受付中、画面の上にずっと出しておく札と、届いた知らせ。
 
 札は「● F2 配信リクエスト 待ちの数」。押しても板が開く。上の帯がある画面では
-帯の中(ロゴの右)、無い画面では右上の角に置く。
+帯の中(ロゴの右)、無い画面では右上の角に置く。知らせは、どの画面でも右上。
 """
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QFontMetricsF, QPainter, QPen, QPolygonF
@@ -45,7 +45,7 @@ class RequestBadge(QWidget):
         w, h = round(W * s), round(H * s)
         x = round(LEFT * s) if bar else p.width() - round(28 * s) - w
         self.setGeometry(x, round((92 - H) / 2 * s), w, h)
-        self.note.place(x if bar else None, round(100 * s), s)
+        self.note.place(round(100 * s), s)
 
     def show_state(self, state, count, bar):
         if (state, count) != (self.state, self.count):
@@ -91,13 +91,13 @@ class RequestBadge(QWidget):
 
 
 class ArrivalNote(QWidget):
-    """「〇〇 が届きました」。数秒で消える。キーもマウスも取らない。"""
+    """曲名と「〇〇 からリクエスト」。数秒で消える。キーもマウスも取らない。"""
 
     def __init__(self, parent):
         super().__init__(parent)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.title = self.sender_name = ""
-        self._wide, self._x, self._scale = W, None, 1.0
+        self._wide, self._scale = W, 1.0
         self._y, self._t = 0, 0.0
         self._off = QTimer(self)
         self._off.setSingleShot(True)
@@ -108,20 +108,20 @@ class ArrivalNote(QWidget):
         self._goal = 0
         self.hide()
 
-    def place(self, x, y, s):
-        """x は左の端。None なら右にそろえる。幅は中身に合わせる。"""
-        self._x, self._y, self._scale = x, y, s
+    def place(self, y, s):
+        """右の端にそろえる。幅は中身に合わせる。"""
+        self._y, self._scale = y, s
         w = round(self._wide * s)
-        self.setGeometry(self.parentWidget().width() - round(28 * s) - w if x is None else x,
-                         y, w, round(NOTE_H * s))
+        self.setGeometry(self.parentWidget().width() - round(28 * s) - w, y, w,
+                         round(NOTE_H * s))
         self._step(0)
 
     def tell(self, title, sender):
         self.title, self.sender_name = title, sender
         need = max(QFontMetricsF(look.song_font(34)).horizontalAdvance(title),
-                   QFontMetricsF(look.ui_font(24)).horizontalAdvance(sender + "から届きました") + 46)
+                   QFontMetricsF(look.ui_font(24)).horizontalAdvance(sender + "からリクエスト") + 46)
         self._wide = min(NOTE_W, max(W, need + 72))
-        self.place(self._x, self._y, self._scale)
+        self.place(self._y, self._scale)
         self._goal = 1
         if not self.isVisible():
             self._t = 0.0
@@ -160,5 +160,5 @@ class ArrivalNote(QWidget):
         _slant(p, self._wide, NOTE_H, RED)
         RequestPanel._title(p, 36, 32, self.title, 34, WHITE, self._wide - 70)
         x = RequestPanel._who(p, 34, 69, self.sender_name, 24, WHITE, 420)
-        look.text_at(p, x + 14, 69, "から届きました", 24, WHITE)
+        look.text_at(p, x + 14, 69, "からリクエスト", 24, WHITE)
         p.end()
