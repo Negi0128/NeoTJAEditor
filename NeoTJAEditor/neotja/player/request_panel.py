@@ -1,14 +1,14 @@
 """配信リクエストの板。どの画面でも右から出る(F2)。
 
 D・K で上から順に選び、F・J で決める。曲を決めると、その行の難易度の所が
-「遊ぶ・最後に回す・見送る・戻る」に替わる。形は選曲画面と同じ斜め。
+「演奏・最後に回す・見送る・★(保存)・戻る」に替わる。形は選曲画面と同じ斜め。
 見た目は利用者と決めた(2027-01-02)。
 """
 import math
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QApplication, QWidget
 
 from neotja.player import look
@@ -16,6 +16,7 @@ from neotja.player.difficulty import COURSE_COLOR, SLOT_NAMES
 
 WHITE, NAME, DIM = QColor(245, 245, 246), QColor(212, 212, 213), QColor(150, 150, 151)
 RED, BLUE = QColor(241, 72, 48), QColor(62, 176, 212)
+PLAY = QColor(31, 111, 196)
 GREEN, GOLD = QColor(110, 214, 150), QColor(240, 190, 60)
 EDGE, BOX = QColor(138, 138, 139), QColor(36, 36, 37)
 LINE = QColor(105, 105, 106)
@@ -26,11 +27,11 @@ LOW, HIGH, TALK, GAP = 79, 176, 46, 9
 TOP, BOTTOM = 264, 968
 #: 開け閉め(ミリ秒)。行の伸び縮みの速さ(大きいほど速い)。
 SLIDE_MS, QUICK = 130, 20.0
-ACTIONS = (("play", "遊ぶ", 84), ("later", "最後に回す", 150), ("done", "見送る", 104),
-           ("save", "保存", 84), ("", "戻る", 84))
-AGAIN = (("play", "もう一度遊ぶ", 176), ("undo", "未演奏に戻す", 176),
-         ("save", "保存", 84), ("", "戻る", 84))
-BACK = (("restore", "受付順に戻す", 200), ("save", "保存", 84), ("", "戻る", 84))
+ACTIONS = (("play", "演奏", 160), ("later", "最後に回す", 150), ("done", "見送る", 104),
+           ("save", "", 0), ("", "戻る", 84))
+AGAIN = (("play", "もう一度", 200), ("undo", "未演奏に戻す", 176),
+         ("save", "", 0), ("", "戻る", 84))
+BACK = (("restore", "受付順に戻す", 200), ("save", "", 0), ("", "戻る", 84))
 #: ON/OFF のつまみが動く時間(ミリ秒)。
 FLIP_MS = 130
 
@@ -152,12 +153,8 @@ class RequestPanel(QWidget):
 
     def actions(self):
         if self.history:
-            acts = BACK
-        else:
-            acts = AGAIN if self._on_row() and self.rows[self.at].get("ran") else ACTIONS
-        if self._on_row() and self.rows[self.at].get("saved"):
-            acts = tuple(("save", "保存済み", 116) if a[0] == "save" else a for a in acts)
-        return acts
+            return BACK
+        return AGAIN if self._on_row() and self.rows[self.at].get("ran") else ACTIONS
 
     # --- 出し入れ --------------------------------------------------------
     def is_open(self):
@@ -373,9 +370,10 @@ class RequestPanel(QWidget):
         if self._top() <= y < BOTTOM:
             for i, top, h in self._row_spans():
                 if top <= y < top + h:
-                    if i == self.at and self.act is not None:
+                    if i == self.at:    # 星は、いつでも押せる
                         for j, r in enumerate(self._action_rects(top, h)):
-                            if r.contains(x, y):
+                            if r.contains(x, y) and (self.act is not None
+                                                     or self.actions()[j][0] == "save"):
                                 return i, j
                     return i, None
         return None, None
@@ -392,10 +390,10 @@ class RequestPanel(QWidget):
         if at == "out":
             self.close_panel()
         elif at is not None:
-            if at == self.at and self.act is not None:
-                if j is None:
-                    return
+            if j is not None:
                 self.act = j
+            elif at == self.at and self.act is not None:
+                return
             else:
                 self.at, self.act = at, None
             self.decide()
@@ -441,8 +439,8 @@ class RequestPanel(QWidget):
                 out["stop"] = QRectF(1466, 112, 414, 62)
             else:
                 out["stop"] = QRectF(1040, 112, 840, 62)
-            out["auto"] = QRectF(1030, 186, 420, 58)
-            out["band"] = QRectF(1466, 186, 414, 58)
+            out["auto"] = QRectF(1030, 186, 370, 58)
+            out["band"] = QRectF(1416, 186, 464, 58)
         out["history"] = QRectF(910, 1008, 470, 54)
         out["close"] = QRectF(1400, 1008, 480, 54)
         return out
@@ -460,12 +458,33 @@ class RequestPanel(QWidget):
 
     def _action_rects(self, top, h):
         acts = self.actions()
-        x = 1882 - sum(w for _k, _t, w in acts) - 8 * (len(acts) - 1)
+        x = 1882 - sum(w for _k, _t, w in acts) - 8 * (len(acts) - 2)
         out = []
-        for _k, _t, w in acts:
-            out.append(QRectF(x, top + h - 68, w, 50))
+        for kind, _t, w in acts:
+            if kind == "save":          # 曲名の右の星
+                out.append(self._star_rect(self.rows[self.at], top, h))
+                continue
+            up = 14 if kind == "play" else 0        # 演奏だけ大きい
+            out.append(QRectF(x, top + h - 68 - up, w, 50 + up))
             x += w + 8
         return out
+
+    @staticmethod
+    def _star_rect(r, top, h):
+        """選んだ行の、曲名のすぐ右の星。"""
+        room = 560 if r.get("ran") else 630
+        px = look.fit_text(r["title"], look.song_font, 54, room, 54 * 1.25, keep=0.0, floor=6.0)[0]
+        w = QFontMetricsF(look.song_font(px)).horizontalAdvance(r["title"])
+        return QRectF(_x(top + h) + 56 + 130 + min(w, room) + 14, top + 24, 52, 52)
+
+    @staticmethod
+    def _star(p, cx, cy, r, ink, fill):
+        """保存の星。保存してあれば塗る。"""
+        p.setPen(QPen(ink, r * .17, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(ink if fill else Qt.NoBrush)
+        p.drawPolygon(QPolygonF([QPointF(cx + q * math.sin(i * math.pi / 5),
+                                         cy + r * .06 - q * math.cos(i * math.pi / 5))
+                                 for i, q in enumerate((r, r * .44) * 5)]))
 
     # --- 絵 --------------------------------------------------------------
     def paintEvent(self, _ev):
@@ -579,8 +598,8 @@ class RequestPanel(QWidget):
         elif not self.rows:
             look.text_mid(p, 1405, 560, "履歴はありません" if self.history
                           else "届いた曲はありません", 34, DIM)
-        names = {"clean": "履歴を削除", "keep": "やめる", "erase": "削除する", "start": "受付を開始", "stop": "受付を停止", "copy": "リンクをコピー",
-                 "auto": "自動で次の曲へ", "band": "演奏中の帯",
+        names = {"clean": "履歴を削除", "keep": "やめる", "erase": "削除する", "start": "受付を開始", "stop": "受付を停止", "copy": "受付リンクをコピー",
+                 "auto": "自動で次の曲へ", "band": "演奏ゲームの帯の表示",
                  "history": "受付順" if self.history else "履歴", "close": "閉じる"}
         for name, r in self._button_rects().items():
             on = name == self.at
@@ -653,8 +672,8 @@ class RequestPanel(QWidget):
     def _draw_row(self, p, r, y, h, g, on):
         x, no = _x(y + h) + 56, str(r.get("ticket") or r["no"])
         talk, full = r.get("comment") or "", self._full(r)
-        ran = bool(r.get("ran"))
-        key = (r["no"], r["title"], r["sender"], no, talk, ran)
+        ran, saved = bool(r.get("ran")), bool(r.get("saved"))
+        key = (r["no"], r["title"], r["sender"], no, talk, ran, saved)
         if g < 0.5:                     # 普段の行
             p.setOpacity(1.0 - 2.0 * g)
 
@@ -663,7 +682,10 @@ class RequestPanel(QWidget):
                     self._check(q, right - 24, LOW / 2, 17, GREEN)
                     q.setOpacity(0.45)
                 look.text_mid(q, 50, LOW / 2, no, 46, BLUE, 100)
-                self._title(q, 130, 30, r["title"], 36, WHITE, min(690, right - 190) if ran else 740)
+                room = (min(690, right - 190) if ran else 740) - (40 if saved else 0)
+                end = self._title(q, 130, 30, r["title"], 36, WHITE, room)
+                if saved:
+                    self._star(q, end + 24, 30, 13, GOLD, True)
                 end = self._who(q, 132, 61, r["sender"], 23, NAME, 300)
                 if talk:
                     look.text_at(q, end + 22, 61, talk, 21, DIM, (min(800, right - 60) if ran else 850) - end)
@@ -684,7 +706,7 @@ class RequestPanel(QWidget):
                 if ran:
                     q.setOpacity(0.72)
                 look.text_mid(q, 50, full / 2, no, 104, RED, 116)
-                self._title(q, 130, 50, r["title"], 54, look.TEXT_ON, 660 if ran else 700)
+                self._title(q, 130, 50, r["title"], 54, look.TEXT_ON, 560 if ran else 630)
                 if talk:
                     size, lines = look.fit_text(talk, look.ui_font, 28, 700, 62, keep=0.8)
                     look.draw_lines(q, 132, 117 - len(lines) * size * look.LINE / 2, lines, size,
@@ -698,18 +720,25 @@ class RequestPanel(QWidget):
                     self._draw_actions(q)
             top = y + (h - full) / 2
             self._bake(p, ("high", room) + key, x, top, 850, full, big)
-            self._bake(p, ("side", act, self.history, bool(r.get("saved")), tuple(r["courses"])), 880, top + full - HIGH,
+            self._bake(p, ("side", act, ran, self.history, tuple(r["courses"])), 880, top + full - HIGH,
                        1030, HIGH, side)
+            b, lit = self._star_rect(r, top, full), act is not None and self.actions()[act][0] == "save"
+            if lit:
+                p.fillRect(b, RED)
+            self._star(p, b.center().x(), b.center().y(), 19,
+                       WHITE if lit else QColor(214, 150, 0) if r.get("saved") else QColor(120, 120, 121),
+                       bool(r.get("saved")))
             if ran:
                 self._check(p, 1852, top + 50, 24, QColor(22, 120, 66))
         p.setOpacity(1.0)
 
     @staticmethod
     def _title(p, x, cy, text, px, ink, room):
-        """曲名は省略しない。長ければ字を縮める。"""
+        """曲名は省略しない。長ければ字を縮める。右の端を返す。"""
         size, lines = look.fit_text(text, look.song_font, px, room, px * 1.25, keep=0.0,
                                     floor=6.0)
         look.draw_lines(p, x, cy - size * look.LINE / 2, lines[:1], size, look.song_font, ink)
+        return x + QFontMetricsF(look.song_font(size)).horizontalAdvance(lines[0])
 
     @staticmethod
     def _draw_courses(p, courses):
@@ -729,10 +758,23 @@ class RequestPanel(QWidget):
 
     def _draw_actions(self, p):
         rects = [r.translated(-880, 0) for r in self._action_rects(0, HIGH)]
-        for j, ((_k, text, _w), b) in enumerate(zip(self.actions(), rects)):
+        for j, ((kind, text, _w), b) in enumerate(zip(self.actions(), rects)):
             on = j == self.act
-            p.setPen(Qt.NoPen if on else QPen(QColor(110, 110, 111), 2))
-            p.setBrush(RED if on else Qt.NoBrush)
+            if kind == "save":          # 星は曲名の右(_draw_row)
+                continue
+            play = kind == "play"
+            p.setPen(Qt.NoPen if on or play else QPen(QColor(110, 110, 111), 2))
+            p.setBrush(RED if on else PLAY if play else Qt.NoBrush)
             p.drawRect(b)
+            cx, cy = b.center().x(), b.center().y()
+            if play:
+                w = QFontMetricsF(look.ui_font(34)).horizontalAdvance(text)
+                x = cx - (w + 36) / 2
+                p.setPen(Qt.NoPen)
+                p.setBrush(WHITE)
+                p.drawPolygon(QPolygonF([QPointF(x, cy - 14), QPointF(x + 24, cy),
+                                         QPointF(x, cy + 14)]))
+                look.text_at(p, x + 36, cy, text, 34, WHITE)
+                continue
             look.text_mid(p, b.center().x(), b.center().y(), text, 26,
                           WHITE if on else look.TEXT_ON, b.width() - 12)

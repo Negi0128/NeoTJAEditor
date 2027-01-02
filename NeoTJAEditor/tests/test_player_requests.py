@@ -251,7 +251,7 @@ class RequestTests(unittest.TestCase):
             info = f.read_text("cp932")
             self.assertTrue(info.startswith("WAVE:残す曲.ogg"))
             self.assertIn("TITLE:残す曲", info)
-            self.assertIn("保存済み", [a[1] for a in self.panel.actions()])
+            self.panel.grab()
             self.req._on_row("save", self.panel.rows[0])            # 2度目は何もしない
             self.assertEqual(len(os.listdir(f.parent.parent)), 2 if "2" in want else 1)
             # 別の曲が同じ名前のときは _2
