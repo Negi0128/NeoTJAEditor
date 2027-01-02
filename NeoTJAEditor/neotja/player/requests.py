@@ -50,7 +50,7 @@ class Requests(QObject):
         self.badge = RequestBadge(host)
         self.badge.clicked.connect(host.toggle_requests)
         #: 知らせ終わった曲の番号(これより大きいのが新しく届いた曲)。
-        self._told = 0
+        self._told, self._rang = 0, 0.0
         p.clean_requested.connect(self.clean)
         p.clean_asked.connect(self._ask_clean)
         self.arrived.connect(self.refresh, Qt.QueuedConnection)
@@ -123,7 +123,13 @@ class Requests(QObject):
         if not new:
             return
         self._told = max(r["no"] for r in new)
-        if self.badge.isVisible() and not self.panel.isVisible():
+        if not self.badge.isVisible():
+            return                      # 曲名表示・演奏中は、音も知らせも出さない
+        now = time.monotonic()
+        if now - self._rang > 1.5:      # 続けて届いても、音は重ねない
+            self._rang = now
+            self.host.sounds.play("arrive")
+        if not self.panel.isVisible():
             first = min(new, key=lambda r: r["no"])
             more = sum(r["folder"] == first["folder"] for r in new) - 1
             self.badge.note.tell(first["title"] + ("　ほか%d曲" % more if more else ""),

@@ -24,6 +24,7 @@ FILES = {
     "swap": "OniUraSwitch.ogg",                 # 表 / 裏
     "menu": "PauseMenu.ogg",                    # 一時停止のメニューを開く・決める
     "error": "Error.ogg",                       # できない操作
+    "arrive": "CardSuccess.ogg",                # 配信リクエストが届いた
     "pom": "Result_Pom.ogg",                    # 結果: 数字が出る
     "dan_door": "Dan/Section.ogg",              # 段位: ふすまが閉まって開く
     "dan_red": "Dan/Result_Red.ogg",            # 段位の成績: 合格・金合格・不合格の印

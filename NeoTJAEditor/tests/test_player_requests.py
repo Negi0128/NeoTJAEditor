@@ -256,9 +256,12 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(badge.state, "open")
         self.host.toggle_requests()
         self.panel.step(1.0)
+        rang = []
+        self.host.sounds.play = rang.append
         self.add("いま来た曲")
         self.req.arrived.emit()
         QTest.qWait(30)
+        self.assertEqual(rang, ["arrive"])
         self.assertEqual((badge.count, badge.note.title), (2, "いま来た曲"))
         self.assertTrue(badge.note.isVisible())
         for page in self.host.request_pages():
@@ -269,6 +272,11 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(self.host.results.title_room, 940)     # 成績の曲名とぶつからない
         self.host._set_page(self.host.intro)
         self.assertFalse(badge.isVisible() or badge.note.isVisible())
+        self.req._rang = 0.0
+        self.add("演奏中に来た曲")
+        self.req.arrived.emit()
+        QTest.qWait(30)
+        self.assertEqual(rang, ["arrive"])                      # 演奏中は鳴らさない
         self.host._set_page(self.host.home)
         QTest.mouseClick(badge, Qt.LeftButton)
         self.assertTrue(self.panel.is_open())
