@@ -217,7 +217,7 @@ class RequestTests(unittest.TestCase):
         self.assertTrue(self.req.link.startswith(URL + "/r/"))
         base = "http://127.0.0.1:%d" % self.req.box.port
         page = base + self.req.box.route
-        self.assertIn("譜面をリクエスト", urllib.request.urlopen(page, timeout=5).read().decode())
+        self.assertIn("譜面と音源を選ぶ", urllib.request.urlopen(page, timeout=5).read().decode())
         with self.assertRaises(urllib.error.HTTPError):
             urllib.request.urlopen(base + "/", timeout=5)
 
