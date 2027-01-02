@@ -12,6 +12,8 @@ from neotja.player.request_panel import BLUE, BOX, GOLD, LINE, RED, WHITE, Reque
 
 #: 札の幅・高さ、知らせのいちばん広い幅・高さ。上の帯での左の端。1920x1080 の数。
 W, H, NOTE_W, NOTE_H, LEFT = 456, 58, 760, 92, 470
+#: 知らせの字の左の端(その左にマーク)。
+TEXT_X = 104
 #: 知らせを出しておく長さと、出るときの動き(ミリ秒)。
 NOTE_MS, SLIDE_MS = 4500, 130
 
@@ -120,7 +122,7 @@ class ArrivalNote(QWidget):
         self.title, self.sender_name = title, sender
         need = max(QFontMetricsF(look.song_font(34)).horizontalAdvance(title),
                    QFontMetricsF(look.ui_font(24)).horizontalAdvance(sender + "からリクエスト") + 46)
-        self._wide = min(NOTE_W, max(W, need + 72))
+        self._wide = min(NOTE_W, max(W, need + TEXT_X + 36))
         self.place(self._y, self._scale)
         self._goal = 1
         if not self.isVisible():
@@ -158,7 +160,8 @@ class ArrivalNote(QWidget):
         p.setOpacity(self._t)
         p.scale(self.width() / self._wide, self.height() / NOTE_H)
         _slant(p, self._wide, NOTE_H, RED)
-        RequestPanel._title(p, 36, 32, self.title, 34, WHITE, self._wide - 70)
-        x = RequestPanel._who(p, 34, 69, self.sender_name, 24, WHITE, 420)
+        look.draw_icon(p, "requests", 58, NOTE_H / 2 - 1, 27, WHITE)
+        RequestPanel._title(p, TEXT_X, 32, self.title, 34, WHITE, self._wide - TEXT_X - 34)
+        x = RequestPanel._who(p, TEXT_X - 2, 69, self.sender_name, 24, WHITE, 420)
         look.text_at(p, x + 14, 69, "からリクエスト", 24, WHITE)
         p.end()
