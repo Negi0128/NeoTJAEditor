@@ -12,6 +12,7 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -111,7 +112,7 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(self.titles(), ["B", "C", "A"])
         self.keys(Qt.Key_F, Qt.Key_D, Qt.Key_F)                 # 戻る(左端から回る)
         self.assertEqual((self.titles(), self.panel.act), (["B", "C", "A"], None))
-        self.keys(Qt.Key_D, Qt.Key_D, Qt.Key_D, Qt.Key_D)       # auto → start → close → history
+        self.keys(*[Qt.Key_D] * 5)                            # band → auto → start → close → history
         self.assertEqual(self.panel.at, "history")
         at = self.panel.order().index(2)
         self.panel.at = 2
@@ -163,6 +164,36 @@ class RequestTests(unittest.TestCase):
         self.host._play_ctx = (self.opened[1], "Oni")
         self.host.play_entering.emit()
         self.assertFalse(self.req.advance(self.opened[1]))      # もう無い
+
+    def test_band_is_shown_only_while_a_request_is_played(self):
+        self.add("A", "B", "C")
+        seen = []
+        core = mock.MagicMock()
+        core.dock.game_screen.set_bottom_band = seen.append
+        p = mock.patch.object(self.host, "_core", core)
+        p.start()
+        self.addCleanup(p.stop)
+        rows = self.req.rows()
+        self.host._play_ctx = ("C:/other.tja", "Oni")
+        self.host.play_entering.emit()
+        self.assertEqual(seen, [])                              # ふつうの曲では出ない
+        self.host._play_ctx = (str(self.req.store().path(rows[0])), "Oni")
+        self.host.play_entering.emit()
+        names = lambda: [c["title"] for c in seen[-1].cells]    # noqa: E731
+        self.assertEqual(names(), ["A", "B", "C"])
+        pm = QPixmap(1280, 720)
+        q = QPainter(pm)
+        seen[-1].paint(q, 1.0)
+        q.end()
+        self.add("D")
+        self.req.arrived.emit()
+        QTest.qWait(30)
+        self.assertEqual(names(), ["A", "B", "C", "D"])         # 演奏中に届いた曲
+        self.req.show_band(False)
+        self.assertIsNone(seen[-1])
+        self.cfg["player_request_band"] = False
+        self.host.play_entering.emit()
+        self.assertIsNone(seen[-1])
 
     def test_auto_next_can_be_off(self):
         self.add("A", "B")

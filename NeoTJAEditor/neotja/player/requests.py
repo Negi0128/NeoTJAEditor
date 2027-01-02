@@ -15,7 +15,7 @@ from neotja.player.request_panel import RequestPanel
 
 #: 届いた譜面を置くフォルダ(ユーザーデータの下)。
 FOLDER = "配信リクエスト"
-AUTO = "player_request_auto"
+AUTO, BAND = "player_request_auto", "player_request_band"
 
 
 def _same(a, b):
@@ -35,6 +35,7 @@ class Requests(QObject):
         self._since = 0.0
         #: いま演奏している(し終えた)リクエストの譜面。
         self._active = None
+        self._band = None
         #: 起動してから演奏した曲の番号。薄くして、一覧に残しておく。
         self._ran = set()
         p = self.panel = RequestPanel(host)
@@ -42,10 +43,11 @@ class Requests(QObject):
         p.start_requested.connect(self.start)
         p.stop_requested.connect(self.stop)
         p.copy_requested.connect(self.copy)
-        p.auto_changed.connect(self._set_auto)
+        p.option_changed.connect(self._set_option)
         p.row_action.connect(self._on_row)
         p.opening.connect(self.refresh)
         self.arrived.connect(self.refresh, Qt.QueuedConnection)
+        self.arrived.connect(self._fill_band, Qt.QueuedConnection)
         host.play_entering.connect(self._on_entering)
 
     def store(self):
@@ -72,7 +74,7 @@ class Requests(QObject):
         from neotja.player import song_lists
         self.panel.set_state("open" if self.link else "wait" if self.box else "off",
                              time.monotonic() - self._since)
-        self.panel.set_auto(bool(self.host.cfg.get(AUTO, True)))
+        self.panel.set_options(*(bool(self.host.cfg.get(k, True)) for k in (AUTO, BAND)))
         if not self.panel.isVisible():
             return
         lists = []
@@ -86,8 +88,8 @@ class Requests(QObject):
             lists.append(rows)
         self.panel.set_rows(*lists)
 
-    def _set_auto(self, on):
-        self.host.cfg[AUTO] = bool(on)
+    def _set_option(self, name, on):
+        self.host.cfg[{"auto": AUTO, "band": BAND}[name]] = bool(on)
         self.host._save_settings()
 
     # --- 受付 ------------------------------------------------------------
@@ -185,6 +187,7 @@ class Requests(QObject):
     def _on_entering(self):
         """演奏が始まった。待っていた譜面なら、演奏済みにする。"""
         h, self._active = self.host, None
+        self.show_band(False)
         if (not self.has_store() or h._play_ctx is None or h._dan is not None
                 or h._calib is not None or h.playlist_session() is not None):
             return
@@ -200,6 +203,46 @@ class Requests(QObject):
                     break
             except (ValueError, OSError, sqlite3.Error):
                 continue
+        self.show_band(True)
+
+    # --- 演奏中の帯 -------------------------------------------------------
+    def _screen(self):
+        return getattr(getattr(self.host._core, "dock", None), "game_screen", None)
+
+    def show_band(self, on):
+        """リクエストの曲を演奏しているあいだだけ出す。"""
+        on = on and self._active is not None and bool(self.host.cfg.get(BAND, True))
+        if not on and self._band is None:
+            return
+        self._band = None
+        if on:
+            self._fill_band(new=True)
+        fn = getattr(self._screen(), "set_bottom_band", None)
+        if fn is not None:
+            fn(self._band)
+
+    def _fill_band(self, new=False):
+        """いまの曲と、次の曲を入れる。演奏中に届いた曲もここで足す。"""
+        if self._active is None or not (new or self._band is not None):
+            return
+        now, rest = None, []
+        for r in self.rows() + self.rows(history=True):
+            try:
+                if now is None and _same(str(self.store().path(r)), self._active):
+                    now = r
+                    continue
+            except (ValueError, OSError):
+                continue
+            if not r["played"]:
+                rest.append(r)
+        if now is None:
+            return
+        if new:
+            from neotja.player.request_band import RequestBand
+            self._band = RequestBand(now, rest)
+        else:
+            self._band.set_rows(now, rest)
+            self._screen().update()
 
     def advance(self, path):
         """成績を閉じた。自動で次の曲へ進むなら True。"""

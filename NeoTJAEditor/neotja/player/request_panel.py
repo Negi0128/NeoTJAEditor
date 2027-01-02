@@ -41,7 +41,8 @@ class RequestPanel(QWidget):
     start_requested = Signal()
     stop_requested = Signal()
     copy_requested = Signal()
-    auto_changed = Signal(bool)
+    #: ("auto" か "band", 入れたか)。
+    option_changed = Signal(str, bool)
     #: (すること, 行)。play / later / done / undo / restore。
     row_action = Signal(str, object)
     #: 開くところ(一覧を読み直す)。
@@ -51,7 +52,8 @@ class RequestPanel(QWidget):
         super().__init__(parent)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMouseTracking(True)
-        self.state, self._wait0, self.auto = "off", 0.0, True
+        self.state, self._wait0 = "off", 0.0
+        self.options = {"auto": True, "band": True}
         self.history = False
         self._lists = ([], [])
         #: 選んでいるもの。行なら番目の数、ボタンなら名前。
@@ -98,8 +100,8 @@ class RequestPanel(QWidget):
             self.at = "stop" if self.at == "start" else self.buttons()[0]
         self.update()
 
-    def set_auto(self, on):
-        self.auto = on
+    def set_options(self, auto, band):
+        self.options = {"auto": auto, "band": band}
         self.update()
 
     def tell(self, text, good=False):
@@ -113,7 +115,7 @@ class RequestPanel(QWidget):
         if self.history:
             return []
         on = {"off": ["start"], "wait": ["stop"], "open": ["copy", "stop"]}[self.state]
-        return on + ["auto"]
+        return on + ["auto", "band"]
 
     def order(self):
         return self.buttons() + list(range(len(self.rows))) + ["history", "close"]
@@ -288,9 +290,9 @@ class RequestPanel(QWidget):
             self.history = not self.history
             self._settle()
             self._scroll = 0.0
-        elif at == "auto":
-            self.auto = not self.auto
-            self.auto_changed.emit(self.auto)
+        elif at in self.options:
+            self.options[at] = not self.options[at]
+            self.option_changed.emit(at, self.options[at])
         else:
             {"start": self.start_requested, "stop": self.stop_requested,
              "copy": self.copy_requested}[at].emit()
@@ -395,7 +397,8 @@ class RequestPanel(QWidget):
                 out["stop"] = QRectF(1466, 112, 414, 62)
             else:
                 out["stop"] = QRectF(1040, 112, 840, 62)
-            out["auto"] = QRectF(1030, 186, 850, 58)
+            out["auto"] = QRectF(1030, 186, 420, 58)
+            out["band"] = QRectF(1466, 186, 414, 58)
         out["history"] = QRectF(910, 1008, 470, 54)
         out["close"] = QRectF(1400, 1008, 480, 54)
         return out
@@ -479,7 +482,7 @@ class RequestPanel(QWidget):
         high = self._high()
         note = self._note if time.monotonic() < self._note_until else ""
         at = None if isinstance(self.at, int) else self.at
-        self._bake(p, ("frame", self.state, self.history, self.auto, at, note, not self.rows), 700, 0, 1220, high,
+        self._bake(p, ("frame", self.state, self.history, tuple(self.options.values()), at, note, not self.rows), 700, 0, 1220, high,
                    lambda q: (q.translate(-700, 0), self._draw_frame(q, high, note)))
         if not self.history:
             left = sum(not r.get("ran") for r in self.rows)
@@ -517,7 +520,8 @@ class RequestPanel(QWidget):
             look.text_mid(p, 1405, 560, "履歴はありません" if self.history
                           else "届いた曲はありません", 34, DIM)
         names = {"start": "受付を開始", "stop": "受付を停止", "copy": "リンクをコピー",
-                 "auto": "自動で次の曲へ　" + ("ON" if self.auto else "OFF"),
+                 "auto": "自動で次の曲へ　" + ("ON" if self.options["auto"] else "OFF"),
+                 "band": "演奏中の帯　" + ("ON" if self.options["band"] else "OFF"),
                  "history": "受付順" if self.history else "履歴", "close": "閉じる"}
         for name, r in self._button_rects().items():
             on = name == self.at

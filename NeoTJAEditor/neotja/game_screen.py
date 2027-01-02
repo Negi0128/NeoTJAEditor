@@ -4041,6 +4041,13 @@ class _GameScreenBase:
     #: 別に作った CPU 版の画面を使うので、ここが 0 以外になることは無い)。
     _fade_dim = 0.0
 
+    #: 画面の下に重ねる帯(Player の配信リクエスト)。None なら何もしない。
+    _bottom_band = None
+
+    def set_bottom_band(self, band):
+        self._bottom_band = band
+        self.update()
+
     def set_fade_dim(self, v):
         """重ねる黒の濃さを決めて塗り直す。"""
         try:
@@ -5176,6 +5183,8 @@ class _GameScreenBase:
         self._draw_plugin_overlays(p)
 
         # --- 画面切り替えの黒(Player のフェード。既定 0 で何もしない) ---
+        if self._bottom_band is not None:
+            self._bottom_band.paint(p, self._dpr)
         self._draw_fade_dim(p)
 
     #: プラグインの重ね描き。[(関数, 持ち主の PluginInfo)]。クラス全体で共有
@@ -5294,7 +5303,13 @@ class _GameScreenBase:
             return
         for text, alpha in layers:
             if text and alpha > 0.0:
+                if self._bottom_band is None:
+                    self._draw_lyric_text(p, text, min(1.0, alpha))
+                    continue
+                p.save()                # 下の帯に隠れないように上げる
+                p.translate(0, -self._bottom_band.height)
                 self._draw_lyric_text(p, text, min(1.0, alpha))
+                p.restore()
 
     def _lyric_layers(self, now):
         """その時刻に描く歌詞 [(文字, 不透明度)]。"""

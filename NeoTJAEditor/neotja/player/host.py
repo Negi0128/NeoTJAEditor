@@ -1854,6 +1854,7 @@ class PlayerHost(QWidget):
             except Exception:  # noqa: BLE001
                 pass
         self.play_mode = "detail"
+        self.requests.show_band(False)
         self.play_page.set_detail(True)
         self._apply_fps_overlay()
         self._set_value_readout(True)
@@ -1893,6 +1894,7 @@ class PlayerHost(QWidget):
             except Exception:  # noqa: BLE001
                 pass
         self.play_mode = "normal"
+        self.requests.show_band(True)
         self.play_page.set_detail(False)
         self._apply_fps_overlay()
         self._set_value_readout(False)
@@ -2149,6 +2151,7 @@ class PlayerHost(QWidget):
             dan.end()
             self.play_page.menu.set_dan_mode(False)
         self._play_ctx = None
+        self.requests.show_band(False)
         self.play_page.hide_menu()
         self.play_page.unlock()
         if self.play_mode == "detail":

@@ -35,7 +35,7 @@ _SETTINGS_KEYS = (
     # 難易度選択: 譜面ごとのジャケット・背景(表示用)と、表示の ON/OFF。
     "player_chart_art", "player_show_jacket", "player_show_bg", "player_show_lyric",
     "player_wasapi_exclusive", "player_clear_voice", "player_window_mode", "player_dan_to_end",
-    "player_keys", "editor_keys", "player_request_auto",
+    "player_keys", "editor_keys", "player_request_auto", "player_request_band",
     # オート演奏・FPS表示・インプットラグ・全体OFFSET。既定を変えるときは
     # play_options.py と difficulty.py の既定もそろえる。
     "player_auto", "player_show_fps", "player_input_lag", "player_global_offset",
@@ -405,6 +405,8 @@ def default_settings() -> dict:
                         "faster": [67], "slower": [90], "lyric": [76]},
         # 配信リクエスト: 成績を閉じたら次の曲へ進む。
         "player_request_auto": True,
+        # 配信リクエストの曲を演奏しているあいだ、下に曲の帯を出すか。
+        "player_request_band": True,
         "player_auto": True,
         "player_show_fps": False,
         "player_input_lag": 0,
