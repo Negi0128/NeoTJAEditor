@@ -462,7 +462,7 @@ class RequestPanel(QWidget):
         out = []
         for kind, _t, w in acts:
             if kind == "save":          # 曲名の右の星
-                out.append(self._star_rect(self.rows[self.at], top, h))
+                out.append(self._star_rect(top, h))
                 continue
             up = 14 if kind == "play" else 0        # 演奏だけ大きい
             out.append(QRectF(x, top + h - 68 - up, w, 50 + up))
@@ -470,18 +470,16 @@ class RequestPanel(QWidget):
         return out
 
     @staticmethod
-    def _star_rect(r, top, h):
-        """選んだ行の、曲名のすぐ右の星。"""
-        room = 560 if r.get("ran") else 630
-        px = look.fit_text(r["title"], look.song_font, 54, room, 54 * 1.25, keep=0.0, floor=6.0)[0]
-        w = QFontMetricsF(look.song_font(px)).horizontalAdvance(r["title"])
-        return QRectF(_x(top + h) + 56 + 130 + min(w, room) + 14, top + 24, 52, 52)
+    def _star_rect(top, h):
+        """選んだ行の右の星。ボタンの並びより上の、真ん中。"""
+        cy = top + (h - 78) / 2
+        return QRectF(1802, cy - 38, 76, 76)
 
     @staticmethod
     def _star(p, cx, cy, r, ink, fill):
-        """保存の星。保存してあれば塗る。"""
+        """保存の星。fill は中の色(無ければ輪郭だけ)。"""
         p.setPen(QPen(ink, r * .17, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.setBrush(ink if fill else Qt.NoBrush)
+        p.setBrush(fill or Qt.NoBrush)
         p.drawPolygon(QPolygonF([QPointF(cx + q * math.sin(i * math.pi / 5),
                                          cy + r * .06 - q * math.cos(i * math.pi / 5))
                                  for i, q in enumerate((r, r * .44) * 5)]))
@@ -685,7 +683,7 @@ class RequestPanel(QWidget):
                 room = (min(690, right - 190) if ran else 740) - (40 if saved else 0)
                 end = self._title(q, 130, 30, r["title"], 36, WHITE, room)
                 if saved:
-                    self._star(q, end + 24, 30, 13, GOLD, True)
+                    self._star(q, end + 24, 30, 13, GOLD, GOLD)
                 end = self._who(q, 132, 61, r["sender"], 23, NAME, 300)
                 if talk:
                     look.text_at(q, end + 22, 61, talk, 21, DIM, (min(800, right - 60) if ran else 850) - end)
@@ -706,9 +704,9 @@ class RequestPanel(QWidget):
                 if ran:
                     q.setOpacity(0.72)
                 look.text_mid(q, 50, full / 2, no, 104, RED, 116)
-                self._title(q, 130, 50, r["title"], 54, look.TEXT_ON, 560 if ran else 630)
+                self._title(q, 130, 50, r["title"], 54, look.TEXT_ON, 590 if ran else 650)
                 if talk:
-                    size, lines = look.fit_text(talk, look.ui_font, 28, 700, 62, keep=0.8)
+                    size, lines = look.fit_text(talk, look.ui_font, 28, 590 if ran else 650, 62, keep=0.8)
                     look.draw_lines(q, 132, 117 - len(lines) * size * look.LINE / 2, lines, size,
                                     look.ui_font, QColor(70, 70, 71))
                 self._who(q, 132, full - 43, r["sender"], 32, look.TEXT_ON, room)
@@ -722,14 +720,13 @@ class RequestPanel(QWidget):
             self._bake(p, ("high", room) + key, x, top, 850, full, big)
             self._bake(p, ("side", act, ran, self.history, tuple(r["courses"])), 880, top + full - HIGH,
                        1030, HIGH, side)
-            b, lit = self._star_rect(r, top, full), act is not None and self.actions()[act][0] == "save"
-            if lit:
-                p.fillRect(b, RED)
-            self._star(p, b.center().x(), b.center().y(), 19,
-                       WHITE if lit else QColor(214, 150, 0) if r.get("saved") else QColor(120, 120, 121),
-                       bool(r.get("saved")))
+            b, have = self._star_rect(top, full), bool(r.get("saved"))
+            lit = act is not None and self.actions()[act][0] == "save"
+            self._star(p, b.center().x(), b.center().y(), 36 if lit else 31,
+                       RED if lit else QColor(214, 150, 0) if have else QColor(90, 90, 91),
+                       QColor(246, 190, 40) if have else None)
             if ran:
-                self._check(p, 1852, top + 50, 24, QColor(22, 120, 66))
+                self._check(p, 1766, b.center().y(), 24, QColor(22, 120, 66))
         p.setOpacity(1.0)
 
     @staticmethod
