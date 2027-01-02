@@ -1,13 +1,14 @@
 """配信リクエストの曲を演奏しているあいだ、画面の下に出す帯。
 
-左の白い所がいまの曲(番号・曲名・コメント・送った人)、右へ次の4曲。
+左の白い所がいまの曲(番号・曲名・送った人)、右へ次の4曲。コメントは出さない
+(利用者の指定 2027-01-02)。
 ゲーム画面は OS 側の窓で、部品を重ねられないので、画面自身に描いてもらう
 (game_screen.set_bottom_band)。1マスずつ絵にしておき、毎コマは貼るだけ。
 """
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPixmap, QPolygonF
+from PySide6.QtGui import QPainter, QPixmap, QPolygonF
 
 from neotja.player import look
 from neotja.player.request_panel import BLUE, DIM, EDGE, RED, WHITE, RequestPanel
@@ -29,7 +30,7 @@ class RequestBand:
         self.set_rows(now, rows)
 
     def set_rows(self, now, rows):
-        keys = ("no", "ticket", "title", "sender", "comment")
+        keys = ("no", "ticket", "title", "sender")
         self.cells = [{k: r.get(k) for k in keys} for r in [now] + list(rows)[:NEXT]]
 
     def paint(self, p, scale):
@@ -77,13 +78,8 @@ class RequestBand:
     def _now(self, q, r):
         self._face(q, -60, CUR + 60, look.SELECT)
         look.text_mid(q, 88, H / 2, str(r["ticket"] or r["no"]), 104, RED, 130)
-        talk = r["comment"]
-        self._title(q, 172, 34 if talk else 52, r["title"], 46 if talk else 52, look.TEXT_ON, 466)
-        if talk:
-            size, lines = look.fit_text(talk, look.ui_font, 25, 450, 58, keep=1.0)
-            look.draw_lines(q, 174, 85 - len(lines) * size * look.LINE / 2, lines, size,
-                            look.ui_font, QColor(70, 70, 71))
-        RequestPanel._who(q, 174, 128 if talk else 112, r["sender"], 26, look.TEXT_ON, 400)
+        self._title(q, 172, 54, r["title"], 54, look.TEXT_ON, 466)
+        RequestPanel._who(q, 174, 114, r["sender"], 30, look.TEXT_ON, 400)
 
     def _next(self, q, r):
         self._face(q, 0, CELL, look.CARD)
