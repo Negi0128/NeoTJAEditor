@@ -50,6 +50,32 @@ class EnvelopeTests(unittest.TestCase):
         self.assertEqual(intro_volume(9.0, 0.8), 0.0)
 
 
+class OpenTests(unittest.TestCase):
+    @real_qt_test
+    def test_moving_picture_ends_as_the_still_one(self):
+        from neotja.player.intro import IntroPage, OPEN_SEC
+        page = IntroPage({})
+        page.resize(960, 540)
+        page.set_song(_chart(Path(_TMP) / 'open', '動く曲名'), 'Oni', 9)
+        still = page.grab().toImage()
+        page.hold_open()
+        first = page.grab().toImage()
+        self.assertTrue(page.moving())
+        for i in range(1, 9):
+            page.step_open(OPEN_SEC * i / 9)
+            self.assertNotEqual(page.grab().toImage(), first)
+        page.step_open(OPEN_SEC)
+        self.assertFalse(page.moving())
+        last = page.grab().toImage()
+        far = max(abs(a - b) for x in range(0, 960, 3) for y in range(0, 540, 3)
+                  for a, b in zip(still.pixelColor(x, y).getRgb(), last.pixelColor(x, y).getRgb()))
+        self.assertLess(far, 48)        # 縁の丸めの差だけ
+        page.hold_open()                # 途中でプレイリストになっても、隠れたままにならない
+        page.playlist = (1, 2)
+        self.assertFalse(page.moving())
+        page.deleteLater()
+
+
 class SequenceTests(unittest.TestCase):
     def _seq(self, ready_at=None, load_ok=True):
         from neotja.player.intro import IntroSequence

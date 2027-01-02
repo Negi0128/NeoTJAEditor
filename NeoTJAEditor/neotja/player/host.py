@@ -1585,7 +1585,8 @@ class PlayerHost(QWidget):
         seq.finished.connect(lambda: self._enter_play(path, course))
         seq.failed.connect(lambda: self._intro_failed(path))
         self._seq = seq
-        self._set_page(self.intro, fade="cross")
+        self.intro.hold_open()
+        self._set_page(self.intro, fade="cross", done=self.intro.start_open)
         if prev_clear is not None:
             # 前の画面の絵は、クロスフェード用に撮ったあとで外す。
             prev_clear()

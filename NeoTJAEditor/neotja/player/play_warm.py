@@ -14,7 +14,7 @@ from PySide6.QtOpenGL import QOpenGLFramebufferObject, QOpenGLPaintDevice
 from shiboken6 import isValid
 
 #: 曲名表示が落ち着いてから始めるまでと、1つごとの間(ms)。
-INTRO_WAIT, INTRO_STEP = 650, 160
+INTRO_WAIT, INTRO_STEP = 1150, 160
 #: 黒にしているあいだの間(ms)。
 BLACK_STEP = 8
 #: 下ごしらえに使う、見えない GPU の面の一辺。

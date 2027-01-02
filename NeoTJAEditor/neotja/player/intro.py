@@ -12,9 +12,9 @@ import math
 import time
 
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 
-from neotja.player import look
+from neotja.player import look, reveal
 from neotja.player.canvas import Canvas, SongColumn, paint_course, paint_jacket
 from neotja.player.difficulty import COURSE_COLOR, FlatButton, StageCard, paint_option_icons
 
@@ -22,6 +22,10 @@ from neotja.player.difficulty import COURSE_COLOR, FlatButton, StageCard, paint_
 INTRO_SEC = 5.0
 #: 試聴をそのままの音量で流す長さ(秒)。そのあと INTRO_SEC まで下げる。
 HOLD_SEC = 2.0
+#: 出てくる動き {部分: (始まり, 長さ)}(秒)。線が走り、帯が開いて、中身が入る。
+OPEN = {"line": (0.0, 0.16), "band": (0.13, 0.30), "jacket": (0.26, 0.32),
+        "title": (0.36, 0.34), "course": (0.56, 0.24)}
+OPEN_SEC = max(a + b for a, b in OPEN.values())
 #: 見張りの間合い(ms)。
 TICK_MS = 30
 
@@ -201,6 +205,13 @@ class IntroPage(Canvas):
                           first=lambda: self.btn_play)
         #: 時計(試験で差し替える)。
         self.clock = time.monotonic
+        #: 出てくる動きの秒。None なら出そろっている(録画はいつもこれ)。
+        self._open = None
+        self._open_t0 = 0.0
+        self._layers = {}
+        self._open_timer = QTimer(self)
+        self._open_timer.setTimerType(Qt.PreciseTimer)
+        self._open_timer.timeout.connect(self._tick_open)
 
     @property
     def DIM(self):
@@ -468,7 +479,95 @@ class IntroPage(Canvas):
         ev.accept()
 
     # ------------------------------------------------------------------
+    # --- 出てくる動き -------------------------------------------------------
+    def hold_open(self):
+        """まだ何も出ていない画面にする(この画面へ替えるあいだ)。"""
+        self._open_timer.stop()
+        self._layers = {}
+        self._open = 0.0
+        self.touch()
+
+    def start_open(self):
+        if self._open is not None:
+            self._open_t0 = time.perf_counter()
+            self._open_timer.start(look.tick_ms(self))
+
+    def _tick_open(self):
+        self.step_open(time.perf_counter() - self._open_t0)
+
+    def step_open(self, t):
+        if t < OPEN_SEC and self._open is not None:
+            self._open = t
+            self.update()
+            return
+        self._open_timer.stop()
+        key, pm = self._still
+        if self._open is not None and key is not None and key[-1]:
+            # 止まった絵は、いまの絵の部品から作る(字を描き直すと重い)。
+            self._open = OPEN_SEC
+            q = QPainter(pm)
+            self.paint_moving(q, key[3] or key[4] is not None)
+            q.end()
+            self._still = (key[:-1] + (False,), pm)
+        self._open, self._layers = None, {}
+        self.update()
+
+    def moving(self):
+        return self._open is not None and self.playlist is None
+
+    def _layer(self, name, r, draw):
+        """中身を1枚の絵にしておく(縁取りの字は毎コマ描くと重い)。"""
+        pm = self._layers.get(name)
+        if pm is None:
+            k = self.place()[0] * self.devicePixelRatioF()
+            pm = QPixmap(max(1, math.ceil(r.width() * k)), max(1, math.ceil(r.height() * k)))
+            pm.fill(Qt.transparent)
+            q = QPainter(pm)
+            q.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+            q.scale(k, k)
+            q.translate(-r.topLeft())
+            draw(q)
+            q.end()
+            self._layers[name] = pm
+        return pm
+
+    def paint_moving(self, p, over):
+        t, full = self._open, self.full()
+        u = {k: max(0.0, min(1.0, (t - a) / b)) for k, (a, b) in OPEN.items()}
+        s, ox, oy = self.place()
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        p.translate(ox, oy)
+        p.scale(s, s)
+        # 線が左から走り、2本に分かれて帯が開く。
+        edge = QColor(COURSE_COLOR.get(self.course, "#888888"))
+        v = reveal.out(u["band"])
+        wide = full.width() * reveal.out(u["line"])
+        if v > 0:
+            p.fillRect(QRectF(full.x(), 540 - 240 * v, full.width(), 480 * v),
+                       QColor(22, 22, 23, 238) if over else QColor(44, 44, 45))
+        for y in (535 - 235 * v, 535 + 235 * v):
+            p.fillRect(QRectF(full.x(), y, wide, 10), edge)
+        for name, r, draw, dx in (
+                ("jacket", self.jacket_box().adjusted(-4, -4, 4, 4),
+                 lambda q: paint_jacket(q, self._jacket, self.jacket_box(), 60), -160),
+                ("title", QRectF(730, 312, 1190, 300), self._paint_title, 140),
+                ("course", QRectF(730, 620, 1190, 140), self._paint_course, 0)):
+            pm = self._layer(name, r, draw)
+            if u[name] <= 0:
+                continue
+            p.save()
+            if dx:
+                p.setOpacity(min(1.0, u[name] * 1.8))
+                p.translate(dx * (1 - reveal.out(u[name])), 0)
+                p.drawPixmap(r, pm, QRectF(pm.rect()))
+            else:
+                reveal.pop(p, 1000, 690, u[name],
+                           lambda: p.drawPixmap(r, pm, QRectF(pm.rect())), .35)
+            p.restore()
+
     def paint_still(self, p, over):
+        if self.moving():
+            return
         if self.playlist is None:
             self._paint_card(p, over)
         else:
@@ -483,12 +582,18 @@ class IntroPage(Canvas):
         for y in (300, 770):
             p.fillRect(QRectF(full.x(), y, full.width(), 10), edge)
         paint_jacket(p, self._jacket, self.jacket_box(), 60)
-        look.draw_head(p, 760, 460, self.title, self.subtitle, 1)
-        x = paint_course(p, 756, 690, self.course, self.level) + 6
-        paint_option_icons(p, x, 690, self.icons, 60)
+        self._paint_title(p)
+        self._paint_course(p)
         if self.counter:
             look.text_at(p, 1810, 250, "%d / %d" % tuple(self.counter), 54,
                          QColor(240, 240, 241), right=True)
+
+    def _paint_title(self, p):
+        look.draw_head(p, 760, 460, self.title, self.subtitle, 1)
+
+    def _paint_course(self, p):
+        x = paint_course(p, 756, 690, self.course, self.level) + 6
+        paint_option_icons(p, x, 690, self.icons, 60)
 
     def _paint_playlist(self, p, over):
         """連続再生: 左に曲、右に曲順の板。"""

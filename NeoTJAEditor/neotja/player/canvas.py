@@ -151,7 +151,7 @@ class Canvas(QWidget):
         over = bg is not None or vid is not None
         dpr = self.devicePixelRatioF()
         key = (self.width(), self.height(), dpr, vid is not None,
-               bg.cacheKey() if bg is not None else None)
+               bg.cacheKey() if bg is not None else None, self.moving())
         if self._still[0] != key:
             pm = QPixmap(max(1, round(key[0] * dpr)), max(1, round(key[1] * dpr)))
             pm.setDevicePixelRatio(dpr)
@@ -174,12 +174,21 @@ class Canvas(QWidget):
             from neotja.player.demo_video import draw_cover
             draw_cover(p, self.width(), self.height(), vid)
         p.drawPixmap(0, 0, self._still[1])
+        if key[-1]:
+            self.paint_moving(p, over)
         p.end()
 
     def full(self):
         """窓いっぱいを 1920x1080 の数で表した四角(帯や板を端まで伸ばす用)。"""
         s, ox, oy = self.place()
         return QRectF(-ox / s, -oy / s, self.width() / s, self.height() / s)
+
+    def moving(self):
+        """出てくる動きの途中か。そのあいだは paint_still の上に paint_moving を描く。"""
+        return False
+
+    def paint_moving(self, p, over):
+        pass
 
     def paint_still(self, p, over):
         raise NotImplementedError
