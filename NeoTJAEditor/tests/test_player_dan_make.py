@@ -334,7 +334,7 @@ class Flow(Base):
         self.assertEqual(len(plan.parts), 3)
         self.assertLess(plan.parts[2].over, plan.result_at)
         self.assertEqual(plan.cues[0][1], "ka")
-        self.assertEqual(sum(k == "pom" for _t, k in plan.cues), 3)
+        self.assertEqual(sum(k == "pom" for _t, k in plan.cues), 3 * 4 + 7)   # 曲ごとに4つ、合計で7つ
         show.begin_offline_render()
         seen = []
         for t in (0, 2, plan.parts[0].music, plan.parts[1].music, plan.parts[2].music,

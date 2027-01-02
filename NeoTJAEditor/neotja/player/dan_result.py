@@ -9,7 +9,7 @@ from PySide6.QtGui import (QColor, QFontMetricsF, QImage, QLinearGradient, QPain
                            QPen, QPixmap)
 from PySide6.QtWidgets import QWidget
 
-from neotja.player import look
+from neotja.player import look, reveal
 from neotja.player.dan_board import FAIL, GOLD, DanBoard, _ink, _solid, _text
 from neotja.player.dan_view import (ORDER, _order, _round, _whole, paint_caption,
                                     paint_nameplate, paint_plate, paint_seal)
@@ -79,13 +79,17 @@ def song_cards(dan):
             for i in range(len(dan.songs))]
 
 
-def paint_numbers(p, dan, songs):
-    """1枚目の、曲ごとの数だけ。"""
-    for got, c in zip(songs, song_cards(dan)):
-        for key, b in _cells(c):
-            k = c.height() / 285
-            _kantei(p, b.right() - 20, b.center().y(), "{:,}".format(got[key]), 46 * k, 9 * k,
-                    align=1)
+def paint_numbers(p, dan, songs, t=1e9):
+    """1枚目の、曲ごとの数だけ。t は始めてからの秒(省くと全部出終わった絵)。"""
+    for i, (got, c) in enumerate(zip(songs, song_cards(dan))):
+        k = c.height() / 285
+        for j, (key, b) in enumerate(_cells(c)):
+            u = (t - FIRST - EVERY * i - STEP * j) / POP
+            if u <= 0:
+                continue
+            text, x, cy = "{:,}".format(got[key]), b.right() - 20, b.center().y()
+            half = QFontMetricsF(title_font(46 * k)).horizontalAdvance(text) / 2
+            reveal.pop(p, x - half, cy, u, lambda: _kantei(p, x, cy, text, 46 * k, 9 * k, align=1))
 
 
 def _cells(c):
@@ -216,29 +220,65 @@ def _gauge(p, board, y, percent, red, grade, soul, now, move, grow):
     _text(p, mark + 45, y + 80, "%d%%以上" % red, 18, 4, align=1)
 
 
-def _numbers(p, result):
-    """上の段。スコアと、数の表(3行ずつ)。"""
-    _round(p, QRectF(277, 88, 370, 98), DARK, 10)
-    if result["new"]:
+_BOXES = ((658, 320, (0, 1, 2)), (989, 372, (3, 4, 5)))
+NAMES = ("good", "ok", "bad", "rolls", "max_combo", "hits")
+
+
+def _numbers(p, result, t=None):
+    """上の段。スコアと、数の表(3行ずつ)。t が None なら地だけ、数なら t 秒のときの数。"""
+    if t is None:
+        _round(p, QRectF(277, 88, 370, 98), DARK, 10)
+        for bx, bw, keys in _BOXES:
+            box = QPainterPath()
+            box.addRoundedRect(QRectF(bx, 88, bw, 129), 10, 10)
+            p.save()
+            p.setClipPath(box)
+            for i, key in enumerate(keys):
+                p.fillRect(QRectF(bx, 88 + i * 43, bw, 43),
+                           QColor(62, 62, 63) if i % 2 == 0 else QColor(50, 50, 51))
+                _label(p, key, bx + 9, 110 + i * 43, 1.05)
+            p.restore()
+        return
+    for bx, bw, keys in _BOXES:
+        for i, key in enumerate(keys):
+            u = (t - COUNT_AT - COUNT * key) / POP
+            if u > 0:
+                text, x, cy = "{:,}".format(result[NAMES[key]]), bx + bw - 11, 109.5 + i * 43
+                half = QFontMetricsF(title_font(29)).horizontalAdvance(text) / 2
+                reveal.pop(p, x - half, cy, u, lambda: _kantei(p, x, cy, text, 29, 6, align=1))
+    u = (t - SCORE_AT) / ROLL
+    if u > 0:
+        text, cy = "{:,}".format(result["score"]), 151 if result["new"] else 137
+        x = 462 - QFontMetricsF(title_font(48)).horizontalAdvance(text) / 2
+        shown = reveal.rolling(text, u, int(u * 12))
+        v = 1.0 if u < 1 else min(1.0, .3 + (t - SCORE_AT - ROLL) / .18 * .7)
+        reveal.pop(p, 462, cy, v, lambda: _kantei(p, x, cy, shown, 48, 9.5), .3)
+    u = reveal.out((t - BEST_AT) / .4)
+    if result["new"] and u > 0:
+        p.save()
+        p.setClipRect(QRectF(277, 88, 370 * u, 29))
         _round(p, QRectF(277, 88, 370, 29), look.SELECT, 10)
         p.fillRect(QRectF(277, 103, 370, 14), look.SELECT)
         gain = "" if result["best_score"] is None else "+{:,}".format(result["score"] - result["best_score"])
         _kantei(p, 289 if gain else 462, 102.5, "ベストスコア更新", 18, 0, "#121213",
                 0 if gain else .5)
         _kantei(p, 635, 102.5, gain, 18, 0, "#121213", 1)
-    _kantei(p, 462, 151 if result["new"] else 137, "{:,}".format(result["score"]), 48, 9.5, align=.5)
-    names = ("good", "ok", "bad", "rolls", "max_combo", "hits")
-    for bx, bw, keys in ((658, 320, (0, 1, 2)), (989, 372, (3, 4, 5))):
-        box = QPainterPath()
-        box.addRoundedRect(QRectF(bx, 88, bw, 129), 10, 10)
-        p.save()
-        p.setClipPath(box)
-        for i, key in enumerate(keys):
-            p.fillRect(QRectF(bx, 88 + i * 43, bw, 43),
-                       QColor(62, 62, 63) if i % 2 == 0 else QColor(50, 50, 51))
-            _label(p, key, bx + 9, 110 + i * 43, 1.05)
-            _kantei(p, bx + bw - 11, 109.5 + i * 43, "{:,}".format(result[names[key]]), 29, 6, align=1)
         p.restore()
+
+
+def _to_ac(p):
+    """AC の画面の数で描けるようにする。"""
+    p.translate(TOTAL.topLeft())
+    p.scale(TOTAL.height() / AC.height(), TOTAL.height() / AC.height())
+    p.translate(-AC.topLeft())
+
+
+def paint_counts(p, result, t=1e9):
+    """2枚目の上の段の数(t は2枚目に替わってからの秒)。"""
+    p.save()
+    _to_ac(p)
+    _numbers(p, result, t)
+    p.restore()
 
 
 def paint_total(p, dan, board, result, soul=(None, None), now=0.0, move=False, grow=1.0):
@@ -252,9 +292,7 @@ def paint_total(p, dan, board, result, soul=(None, None), now=0.0, move=False, g
         _round(p, TOTAL, look.PLANE, 18)
         paint_caption(p, dan.caption, *CAPTION)
     p.save()
-    p.translate(TOTAL.topLeft())
-    p.scale(TOTAL.height() / AC.height(), TOTAL.height() / AC.height())
-    p.translate(-AC.topLeft())
+    _to_ac(p)
     if not move:
         _numbers(p, result)
 
@@ -296,14 +334,30 @@ def paint_total(p, dan, board, result, soul=(None, None), now=0.0, move=False, g
 
 #: 段位の題のブロックの右の端と、真ん中の高さ(パネルの右上に重なる)。
 CAPTION = 1868, 151
-#: 1枚目: 最初の曲の数が出る時刻・次の曲までの間・出てくる長さ。
-FIRST, EVERY, POP = 0.6, 2.0, 0.12
+#: 1枚目: 最初の曲の数が出る時刻・次の曲までの間・曲の中の次の数までの間・出てくる長さ。
+FIRST, EVERY, STEP, POP = 0.6, 2.0, 0.14, 0.22
+#: 1曲の数が出そろうまで。
+SONG = STEP * 3 + POP
 #: 出そろってから、この間の入力は受けない(続けて叩いた面で先へ進まないように)。
 REST = 0.35
-#: 2枚目: 1枚目から溶けて替わる長さ・棒が伸び始める時刻と長さ・印の音・音から
-#: 印が押されるまで。
-TURN, GROW_AT, GROW, SEAL_AT, LAND = 0.4, 0.45, 0.8, 1.65, 0.2
+#: 2枚目: 1枚目から溶けて替わる長さ・棒が伸び始める時刻と長さ(ゲージの音は 1.2 秒で
+#: 「ドン」)・印の音・音から印が押されるまで。
+TURN, GROW_AT, GROW, SEAL_AT, LAND = 0.4, 1.75, 1.2, 3.35, 0.2
 STAMP = 0.14
+#: 2枚目の上の段: 数の始まりと間・スコアが回り始める時刻と長さ・更新の帯・印の光の長さ。
+COUNT_AT, COUNT, SCORE_AT, ROLL, BEST_AT, GLOW = 0.45, 0.1, 1.05, 0.45, 1.6, 0.8
+
+
+def song_cues(n):
+    """1枚目の音 [(秒, 種類)]。録画も同じものを使う。"""
+    return [(FIRST + EVERY * i + STEP * j, "pom") for i in range(n) for j in range(4)]
+
+
+def total_cues(seal):
+    """2枚目の音。"""
+    return ([(COUNT_AT + COUNT * i, "pom") for i in range(6)]
+            + [(SCORE_AT + ROLL, "pom"), (GROW_AT, "gauge"),
+               (SEAL_AT, ("dan_fail", "dan_red", "dan_gold")[seal])])
 
 
 class _Veil(QWidget):
@@ -354,9 +408,9 @@ class DanResultPage(QWidget):
         self._board, self._soul = None, (None, None)
         #: 0 = 曲ごと、1 = 合計。
         self.page = 0
-        self._t0, self._started, self._sounded = 0.0, False, False
-        #: 1枚目で、数を出し終えた曲の数。
-        self._shown = 0
+        self._t0, self._started = 0.0, False
+        #: まだ鳴らしていない音 [(秒, 種類)]。
+        self._cues = []
         self._layers = {}
         self.btn_retry, self.btn_back = FlatButton("もう一度"), FlatButton("段位選択へ")
         for b in (self.btn_retry, self.btn_back):
@@ -382,7 +436,7 @@ class DanResultPage(QWidget):
         self._soul = _skin_pm("Result_Soul_Fire.png"), _skin_pm("Result_Soul_Text.png")
         self._art = {"seals": _skin_pm("Result_DanRank.png"),
                      "failed": _skin_pm("Result_DanFailed.png")}
-        self.page, self._started, self._sounded = 0, False, False
+        self.page, self._started, self._cues = 0, False, []
         self._veil.fade(0)
         self._layers = {}
         self._timer.stop()
@@ -392,7 +446,8 @@ class DanResultPage(QWidget):
 
     def start(self):
         """画面が明けた。数を1曲ずつ出す。"""
-        self._started, self._t0, self._shown = True, self._clock(), 0
+        self._started, self._t0 = True, self._clock()
+        self._cues = song_cues(len(self.result["songs"]))
         self._timer.start(8)
         self.update()
 
@@ -403,7 +458,7 @@ class DanResultPage(QWidget):
         """いまのページの動きが終わる時刻。"""
         if self.page:
             return SEAL_AT + LAND + STAMP
-        return FIRST + EVERY * (len(self.result["songs"]) - 1) + POP
+        return FIRST + EVERY * (len(self.result["songs"]) - 1) + SONG
 
     def moving(self):
         return self._now() < self._length()
@@ -411,7 +466,8 @@ class DanResultPage(QWidget):
     def next_page(self):
         """合計のページへ。"""
         self._veil.cover(self.grab())
-        self.page, self._t0, self._sounded = 1, self._clock(), False
+        self.page, self._t0 = 1, self._clock()
+        self._cues = total_cues(self.result["seal"][0])
         for b in (self.btn_retry, self.btn_back):
             b.show()
         self.btn_retry.setFocus(Qt.OtherFocusReason)
@@ -421,33 +477,21 @@ class DanResultPage(QWidget):
     def finish(self):
         """残りの動きをとばす。"""
         self._t0 = min(self._t0, self._clock() - self._length())
-        self._pom()
-        self._seal_sound()
+        if self._cues:                  # 残りの音は、最後の1つだけ
+            self.sound_requested.emit(self._cues[-1][1])
+            self._cues = []
         self.update()
 
-    def _pom(self):
-        """1枚目: 新しく数が出た曲の音。"""
-        n = 0 if self.page else sum(self._now() >= FIRST + EVERY * i
-                                    for i in range(len(self.result["songs"])))
-        if n > self._shown:
-            self._shown = n
-            self.sound_requested.emit("pom")
-
-    def _seal_sound(self):
-        if self.page and not self._sounded:
-            self._sounded = True
-            self.sound_requested.emit(("dan_fail", "dan_red", "dan_gold")[self.result["seal"][0]])
-
     def _tick(self):
-        self._pom()
+        now = self._now()
+        while self._cues and self._cues[0][0] <= now:
+            self.sound_requested.emit(self._cues.pop(0)[1])
         if not self._veil.isHidden():           # 録画では画面に出ていない
             self._veil.fade(1 - self._now() / TURN)
-        if self.page and self._now() >= SEAL_AT:
-            self._seal_sound()
         if not self.moving():
             if not self.page:
                 self._timer.stop()
-            elif self._timer.interval() < 30:
+            elif now > self._length() + GLOW and self._timer.interval() < 30:
                 self._timer.start(33)       # あとは虹と炎だけ
         self.update()
 
@@ -540,17 +584,22 @@ class DanResultPage(QWidget):
         return pm
 
     def _paint_numbers(self, p, t):
-        s, ox, oy = self._place()
-        pm = self._layer("numbers", lambda q: paint_numbers(q, self.dan, self.result["songs"]))
-        for i, c in enumerate(song_cards(self.dan)[:len(self.result["songs"])]):
-            u = (t - FIRST - EVERY * i) / POP if self._started else 0.0
-            if u <= 0:
-                continue
-            p.setOpacity(min(1.0, u))
-            p.setClipRect(QRectF(ox + c.x() * s, oy + c.y() * s, c.width() * s, c.height() * s))
-            p.drawPixmap(0, 0, pm)
-        p.setOpacity(1.0)
-        p.setClipping(False)
+        if not self._started:
+            return
+        songs = self.result["songs"]
+        done = sum(t >= FIRST + EVERY * i + SONG for i in range(len(songs)))
+        # 出そろった曲は絵にしておく。
+        p.drawPixmap(0, 0, self._layer(("numbers", done), lambda q: paint_numbers(
+            q, self.dan, songs[:done])))
+        if done < len(songs):
+            s, ox, oy = self._place()
+            p.save()
+            p.translate(ox, oy)
+            p.scale(s, s)
+            c = song_cards(self.dan)[done]
+            p.setClipRect(c)
+            paint_numbers(p, self.dan, songs, t)
+            p.restore()
 
     def paintEvent(self, _ev):
         look.own_all(self)
@@ -574,13 +623,23 @@ class DanResultPage(QWidget):
             return
         p.drawPixmap(0, 0, self._layer("total", lambda q: paint_total(
             q, self.dan, self._board, self.result)))
+        counted = t >= BEST_AT + .4
+        if counted:
+            p.drawPixmap(0, 0, self._layer("counts", lambda q: paint_counts(q, self.result)))
         p.translate(ox, oy)
         p.scale(s, s)
+        if not counted:
+            paint_counts(p, self.result, t)
         u = max(0.0, min(1.0, (t - GROW_AT) / GROW))
         paint_total(p, self.dan, self._board, self.result, self._soul, t, True, 1 - (1 - u) ** 2)
         u = (t - SEAL_AT - LAND) / STAMP + 1        # 音の山で押し終わる
         if u > 0:
             u = min(1.0, u)
             p.setOpacity(u)
-            paint_mark(p, self.result["seal"], self._art, 1 + .7 * (1 - u) ** 2)
+            paint_mark(p, self.result["seal"], self._art, 1 + 1.3 * (1 - u) ** 2)
+            p.setOpacity(1.0)
+            grade = self.result["seal"][0]
+            if grade:
+                reveal.burst(p, 200, 620, 150, (t - SEAL_AT - LAND) / GLOW,
+                             ("", "#ff5a3c", "#ffd45a")[grade], 12 + 10 * (grade == 2))
         p.end()

@@ -80,8 +80,8 @@ class DanResultTests(unittest.TestCase):
         self.assertEqual((page.page, heard), (0, []))
         page.start()
         self._later(page, 1)
-        self._later(page, 2.7)
-        self.assertEqual(heard, ["pom", "pom"])     # 2秒ごと
+        self._later(page, 3.2)
+        self.assertEqual(heard, ["pom"] * 8)        # 2秒ごとに、1曲の4つの数
         self._later(page, 60)
         self.assertEqual(page.page, 0)              # 放っておいても進まない
         page.start()
@@ -100,7 +100,7 @@ class DanResultTests(unittest.TestCase):
         self.assertNotIn("dan_red", heard)
         self._later(page, dan_result.SEAL_AT + .05)
         self._later(page, 5)
-        self.assertEqual(heard, ["don", "dan_red"])
+        self.assertEqual(heard, ["don"] + ["pom"] * 7 + ["gauge", "dan_red"])
         QTest.keyClick(page.btn_retry, Qt.Key_K)
         self.assertTrue(page._timer.isActive())
         page.btn_back.setFocus()

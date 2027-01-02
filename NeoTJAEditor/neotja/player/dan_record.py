@@ -131,7 +131,8 @@ class DanShow(QWidget):
 
     def _make_plan(self):
         """時刻と、鳴らす音と、成績の数を先に決める。"""
-        from neotja.player.dan_result import EVERY, FIRST, LAND, POP, SEAL_AT, STAMP
+        from neotja.player.dan_result import (EVERY, FIRST, LAND, SEAL_AT, SONG, STAMP, song_cues,
+                                              total_cues)
         plan, st, t = self.plan, self._new_stage(), SELECT_END
         plan.cues += [(MOVE_AT, "ka"), (DECIDE_AT, "don")]
         for i, (part, s) in enumerate(zip(plan.parts, self.screens)):
@@ -151,11 +152,10 @@ class DanShow(QWidget):
         plan.result = dict(st.result(s), best_score=None, new=False)
         plan.result_at = t + ENDING
         show = plan.result_at + DARK
-        plan.cues += [(show + FIRST + EVERY * i, "pom") for i in range(len(plan.parts))]
-        plan.page2 = show + FIRST + EVERY * (len(plan.parts) - 1) + POP + HOLD1
+        plan.cues += [(show + at, k) for at, k in song_cues(len(plan.parts))]
+        plan.page2 = show + FIRST + EVERY * (len(plan.parts) - 1) + SONG + HOLD1
         plan.cues.append((plan.page2, "don"))
-        plan.cues.append((plan.page2 + SEAL_AT,
-                          ("dan_fail", "dan_red", "dan_gold")[plan.result["seal"][0]]))
+        plan.cues += [(plan.page2 + at, k) for at, k in total_cues(plan.result["seal"][0])]
         plan.end = plan.page2 + SEAL_AT + LAND + STAMP + HOLD2
 
     # --- 時刻を渡す ----------------------------------------------------------
@@ -279,7 +279,7 @@ def recorder_offset(text):
 
 def make_audio(plan, sounds, don, ka, song_volume, sfx_volume, fps, cancel=None):
     """全部の音を1本にする(Qt に触らない。裏で呼ぶ)。RecordingPlan を返す。"""
-    from neotja.mixer_engine import _load_sfx_or_none
+    from neotja.player import ui_sound
     sr = recorder.SAMPLE_RATE
     out = np.zeros((int(round(plan.end * sr)), 2), dtype=np.float32)
 
@@ -319,7 +319,7 @@ def make_audio(plan, sounds, don, ka, song_volume, sfx_volume, fps, cancel=None)
                 loaded[kind] = recorder._load_hit_pcm(don if kind == "don" else ka, synth, sr)
             else:
                 path = sounds.get(kind) or (kind if os.path.isfile(kind) else "")
-                loaded[kind] = _load_sfx_or_none(path, sr) if path else None
+                loaded[kind] = ui_sound.load(kind, path, sr) if path else None
         if loaded[kind] is not None:
             put(loaded[kind] * np.float32(sfx_volume), at)
     np.clip(out, -1.0, 1.0, out=out)

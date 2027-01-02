@@ -54,6 +54,20 @@ def audible_seconds(pcm, sr):
     return float(np.nonzero(a > top * 0.01)[0][-1] + 1) / float(sr)
 
 
+def load(kind, path, sr):
+    """効果音を読む(SKIP の頭はとばす)。読めなければ None。"""
+    import numpy as np
+    from neotja.mixer_engine import _load_sfx_or_none
+    pcm = _load_sfx_or_none(path, sr)
+    if pcm is None or kind not in SKIP:
+        return pcm
+    pcm = pcm[int(SKIP[kind] * sr):].copy()
+    n = min(len(pcm), int(0.06 * sr))           # 途中から鳴らすので、頭をならす
+    ramp = np.linspace(0.0, 1.0, n, dtype=pcm.dtype)
+    pcm[:n] *= ramp[:, None] if pcm.ndim > 1 else ramp
+    return pcm
+
+
 class UiSounds:
     """audio_provider() が返す音声エンジンへ操作音を投げる。"""
 
@@ -91,15 +105,8 @@ class UiSounds:
     def _load(self, eng, kind, path):
         """ミキサーに積む(同じ先へは1回だけ)。"""
         sr = eng.device_sr
-        import numpy as np
-        from neotja.mixer_engine import _load_sfx_or_none
-        pcm = _load_sfx_or_none(path, sr)
+        pcm = load(kind, path, sr)
         if pcm is not None:
-            if kind in SKIP:
-                pcm = pcm[int(SKIP[kind] * sr):].copy()
-                n = min(len(pcm), int(0.06 * sr))       # 途中から鳴らすので、頭をならす
-                ramp = np.linspace(0.0, 1.0, n, dtype=pcm.dtype)
-                pcm[:n] *= ramp[:, None] if pcm.ndim > 1 else ramp
             self._secs[kind] = audible_seconds(pcm, sr)
             eng.core.post(("sfx", "ui_" + kind, pcm))
             self._loaded[(id(eng.core), kind)] = (eng.core, sr)     # 積んでから印
