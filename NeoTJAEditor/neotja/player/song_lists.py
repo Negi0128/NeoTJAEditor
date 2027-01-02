@@ -21,7 +21,7 @@ import time
 import unicodedata
 
 from neotja.player.library import _read_text, _header_value
-from neotja.start_screen import COURSE_NAMES, COURSE_ORDER
+from neotja.start_screen import COURSE_ORDER, course_name
 
 #: 最近開いた楽曲に残す件数。
 RECENT_LIMIT = 30
@@ -371,8 +371,7 @@ def song_info(path):
         s = raw.split("//")[0].strip()
         up = s.upper()
         if up.startswith("COURSE:"):
-            v = s[7:].strip()
-            cur = COURSE_NAMES.get(v.lower(), v or "?")
+            cur = course_name(s[7:])
             if cur not in order:
                 order.append(cur)
         elif up.startswith("LEVEL:"):

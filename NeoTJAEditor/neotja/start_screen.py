@@ -88,6 +88,18 @@ COURSE_NAMES = {
     "5": "Tower", "tower": "Tower",
     "6": "Dan", "dan": "Dan",
 }
+
+
+def course_name(v):
+    """COURSE: の中身 → こちらの呼び名。知らない名前はそのまま。
+
+    譜面を読む側(tja_analyzer)と同じ表で決める。別々に決めると、一覧に出るのに
+    演奏できない・演奏できるのに出ない譜面ができる。"""
+    from neotja.tja_analyzer import TJACourseAnalyzer
+    v = v.split("//", 1)[0].strip()
+    return COURSE_NAMES.get(v.lower()) or TJACourseAnalyzer.course_key(v, v or "?")
+
+
 #: 画面に並べる順(難しいほうから)。知らない名前は最後。
 COURSE_ORDER = ["Edit", "Oni", "Hard", "Normal", "Easy", "Tower", "Dan"]
 #: 難易度の札の色。本家の色づかい(かんたん=赤、ふつう=緑、むずかしい=青、
@@ -135,8 +147,7 @@ def scan_tja_header(path):
         if not title and up.startswith("TITLE:"):
             title = s[6:].strip()
         elif up.startswith("COURSE:"):
-            key = s[7:].strip().lower()
-            name = COURSE_NAMES.get(key, s[7:].strip() or "?")
+            name = course_name(s[7:])
             if name not in courses:
                 courses.append(name)
         elif up.startswith("#START"):

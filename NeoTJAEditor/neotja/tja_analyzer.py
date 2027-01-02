@@ -143,7 +143,13 @@ class TJACourseAnalyzer:
             "2": "Hard", "Hard": "Hard", "3": "Oni", "Oni": "Oni",
             "4": "Edit", "Edit": "Edit",
             "Ura": "Edit", "UraOni": "Edit", "Ura Oni": "Edit",
-            "Oni_Ura": "Edit", "OniUra": "Edit", "Edit Oni": "Edit"}
+            "Oni_Ura": "Edit", "OniUra": "Edit", "Edit Oni": "Edit",
+            "Oni Edit": "Edit", "Inner": "Edit", "Inner Oni": "Edit",
+            "かんたん": "Easy", "簡単": "Easy", "ふつう": "Normal", "普通": "Normal",
+            "むずかしい": "Hard", "難しい": "Hard", "おに": "Oni", "鬼": "Oni",
+            "おに(表)": "Oni", "鬼(表)": "Oni", "裏": "Edit", "裏譜面": "Edit",
+            "うら": "Edit", "おに裏": "Edit", "鬼裏": "Edit", "裏おに": "Edit",
+            "裏鬼": "Edit", "おに(裏)": "Edit", "鬼(裏)": "Edit"}
     #: 大文字小文字を無視して引くための控え。
     _DIFF_CI = {k.lower().replace(" ", "").replace("_", ""): v
                 for k, v in DIFF.items()}
@@ -151,9 +157,10 @@ class TJACourseAnalyzer:
     @classmethod
     def course_key(cls, name, fallback="Oni"):
         """COURSE: の中身 → こちらの呼び名。大文字小文字と空白は問わない。"""
-        s = str(name or "").strip()
+        s = str(name or "").split("//", 1)[0].strip()
         if s in cls.DIFF:
             return cls.DIFF[s]
+        s = s.replace("（", "(").replace("）", ")").replace("\u3000", "")
         return cls._DIFF_CI.get(
             s.lower().replace(" ", "").replace("_", ""), fallback)
     DIFF_LABEL = {"Easy": "かんたん", "Normal": "ふつう", "Hard": "むずかしい", "Oni": "おに", "Edit": "おに(裏)"}
