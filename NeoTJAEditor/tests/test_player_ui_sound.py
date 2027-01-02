@@ -81,22 +81,28 @@ class RevealTests(unittest.TestCase):
         from neotja.player import results
         vals = {"cleared": True, "note_count": 5, "good": 5, "ok": 0, "bad": 0, "score": 1000000}
         page = results.ResultsPage({"master_volume": 0.0})
-        page.REVEAL_MS = page.CROWN_WAIT_MS = 5
+        now = [0.0]
+        page._clock = lambda: now[0]
         got, out = [], []
         page.sound_requested.connect(got.append)
         page.retry_requested.connect(lambda: out.append(1))
         page.resize(960, 540)
         page.show()
         page.set_result("x.tja", "Oni", 10, vals)
-        self.assertEqual(page._num("good"), "5")         # 頼まなければ全部出ている
+        self.assertEqual(page._u("good"), 1.0)           # 頼まなければ全部出ている
         page.hide_values()
-        self.assertEqual(page._num("good"), "")
+        self.assertEqual(page._u("good"), 0.0)
         page.start_reveal()
-        for _ in range(100):
+        for _ in range(200):
             if not page.revealing():
                 break
-            QTest.qWait(10)
-        self.assertEqual(got, ["pom"] * 6 + ["crown_rainbow"])
+            now[0] += .05
+            page._reveal_tick()
+            page.grab()
+        self.assertEqual([k for k in got if k != "rank"], ["gauge"] + ["pom"] * 6 + ["crown_rainbow"])
+        moved = page.grab().toImage()
+        page.set_result("x.tja", "Oni", 10, vals)       # 動き終わった絵は、初めから止まった絵と同じ
+        self.assertEqual(moved, page.grab().toImage())
         # 途中で叩いたら残りを出すだけ。次の1打で決まる。
         del got[:]
         page.set_result("x.tja", "Oni", 10, dict(vals, good=4, ok=1))

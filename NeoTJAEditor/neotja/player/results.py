@@ -12,6 +12,7 @@ TNDE の 6_Result(skin キャッシュの Result_*)。無ければ自前で描�
 
 import math
 import os
+import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (QBrush, QColor, QFontMetricsF, QImage,
@@ -19,7 +20,7 @@ from PySide6.QtGui import (QBrush, QColor, QFontMetricsF, QImage,
 from PySide6.QtWidgets import QWidget
 
 from neotja import settings as settings_mod
-from neotja.player import look, song_lists
+from neotja.player import look, reveal, song_lists
 from neotja.player.difficulty import (FALLBACK_MARK, NAVY, SLOT_NAMES, FlatButton,
                                       course_mark, draw_outlined, paint_option_icons, title_font)
 
@@ -262,6 +263,9 @@ def _fmt(n):
     return "{:,}".format(int(n or 0))
 
 
+#: 王冠の光の色。
+SHINE = {"silver": "#dfe8f5", "gold": "#ffd45a", "rainbow": "#ff9ae6"}
+
 def _ordinal(n):
     if n % 100 not in (11, 12, 13):
         return "%d%s" % (n, {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th"))
@@ -314,7 +318,14 @@ class ResultsPage(QWidget):
         #: 王冠の素材の場所(試験で差し替える)。None なら skin キャッシュ。
         self.crown_sheet = None
         self._reveal_timer = QTimer(self)
-        self._reveal_timer.timeout.connect(self._reveal_next)
+        self._reveal_timer.setTimerType(Qt.PreciseTimer)
+        self._reveal_timer.timeout.connect(self._reveal_tick)
+        #: 出す順の時刻表 {名前: (始まり, 長さ)} と、鳴らす音 [(時刻, 種類)]。
+        self._plan, self._cues = {}, []
+        #: 始めた時刻。None なら全部出ている。まだ始めていなければ _wait。
+        self._t0, self._wait = None, False
+        #: 動かない絵(_still)に、もう描き込んだもの。
+        self._inked = set()
         self._anim = QTimer(self)
         self._anim.setInterval(self.ANIM_MS)
         self._anim.timeout.connect(self._animate)
@@ -346,7 +357,8 @@ class ResultsPage(QWidget):
         self.timing = timing(self.values.get("offsets"))
         self.table, self.best, self.mine, self.icons = list(table), best, mine, list(icons)
         self._reveal_timer.stop()
-        self._step = len(self.REVEAL) + 1
+        self._t0, self._wait = None, False
+        self._make_plan()
         self._plate = nameplate_pixmap(self.cfg)
 
         from neotja.player.demo_video import is_video_path
@@ -364,53 +376,102 @@ class ResultsPage(QWidget):
                                    or int(self.values.get("score") or 0) > self.best)
 
     # ------------------------------------------------------------------
-    # 数字を1つずつ出す(出るたびに "pom"、最後に王冠と、その王冠の音)
-    REVEAL = ("good", "ok", "bad", "rolls", "max_combo", "score")
-    REVEAL_MS = 150
-    CROWN_WAIT_MS = 350
-    #: いくつ出したか。REVEAL の数に、王冠で1つ足したら全部。ふだんは全部。
-    _step = len(REVEAL) + 1
+    # 出てくる動き。ゲージが伸びる → 数が1つずつ → スコアが回って止まる →
+    # ランク・グラフ・順位 → 王冠 → ベストスコア更新。F・J で残りをいっぺんに出す。
+    #: 時計(絵の試験と動画では差し替える)。
+    _clock = staticmethod(time.perf_counter)
+    #: ゲージの「ドン」が鳴る時刻。数と数の間。
+    GAUGE_S, EVERY_S = 1.2, 0.16
 
-    def _num(self, key):
-        if self.REVEAL.index(key) >= self._step:
-            return ""
-        return _fmt(self.values.get(key))
+    def _make_plan(self):
+        plan, cues = {"gauge": (0.0, self.GAUGE_S)}, [(0.0, "gauge")]
+        t = self.GAUGE_S + 0.2
+        for key, _text, _c in LABELS:
+            plan[key] = (t, 0.22)
+            cues.append((t, "pom"))
+            t += self.EVERY_S
+        plan["score"] = (t + 0.05, 0.6)
+        t += 0.65
+        cues.append((t, "pom"))
+        plan["chart"], plan["table"] = (t + 0.15, 0.5), (t + 0.15, 0.55)
+        if self.rank is not None:
+            plan["rank"] = (t + 0.15, 0.6)
+            cues.append((t + 0.24, "rank"))
+            t += 0.6
+        # 王冠の音は、鳴らしてから 0.1 秒で山が来る。
+        plan["crown"] = (t + 0.15, 1.1 if self.crown else 0.3)
+        cues.append((t + 0.15 + (1.1 * reveal.HIT - 0.1 if self.crown else 0.0),
+                     "crown_" + self.crown if self.crown else "fail"))
+        t += 0.15 + 1.1 * reveal.HIT
+        if self.new_best():
+            plan["best"] = (t + 0.75, 0.4)
+            cues.append((t + 0.75, "best"))
+        self._plan, self._cues = plan, cues
+
+    def _u(self, name):
+        """その部分の進み(0 = まだ、1 = 出終わった)。"""
+        if self._wait:
+            return 0.0
+        if self._t0 is None:
+            return 1.0
+        at, long = self._plan[name]
+        return max(0.0, min(1.0, (self._clock() - self._t0 - at) / long))
+
+    def _area(self, name):
+        """その部分が動くあいだに触る所。"""
+        r = self.PANEL
+        x, y = r.left(), r.top() + 204
+        if name == "gauge":
+            return self.GAUGE_AREA
+        if name in ("score", "best"):
+            return QRectF(x, y - 20, 490, 210)
+        if name in ("rank", "crown"):
+            return QRectF(x - 50, y + 20, 720, 540)
+        if name == "chart":
+            return self.CHART
+        if name == "table":
+            return self.TABLE
+        i = [k for k, _t, _c in LABELS].index(name)
+        return QRectF(r.right() - 330, y + i * 74 - 30, 330, 134)
 
     def revealing(self):
-        return self._step < len(self.REVEAL) + 1
+        return self._wait or self._t0 is not None
 
     def hide_values(self):
         """数字と王冠をまだ出さない(画面が開くまで)。"""
-        self._step = 0
+        self._wait, self._t0, self._still = True, None, None
         self.update()
 
     def start_reveal(self):
-        self._reveal_timer.start(self.REVEAL_MS)
+        self._wait, self._t0 = False, self._clock()
+        self._make_plan()
+        self._reveal_timer.start(look.tick_ms(self))
+        self._reveal_tick()
 
-    def _reveal_next(self):
-        if not self.isVisible() or not self.revealing():
+    def _reveal_tick(self):
+        if not self.isVisible():
             self._reveal_timer.stop()
-            self._step = len(self.REVEAL) + 1
+            self._t0, self._wait = None, False
             return
-        self._step += 1
-        if self._step == len(self.REVEAL):
-            self._reveal_timer.start(self.CROWN_WAIT_MS)
-        if self.revealing():
-            self.sound_requested.emit("pom")
-        else:
-            self._crown_in()
-        self.update()
+        now = self._clock() - self._t0
+        for name, (at, long) in self._plan.items():     # 動いている所だけ描き直す
+            if at <= now <= at + long + .5:
+                self.update(self._map(self._area(name)).toAlignedRect())
+        while self._cues and self._cues[0][0] <= now:
+            self.sound_requested.emit(self._cues.pop(0)[1])
+        if now >= max(a + n for a, n in self._plan.values()):
+            self._reveal_timer.stop()
+            self._t0 = None
+            self.update()
 
     def finish_reveal(self):
         """残りをいっぺんに出す。"""
-        self._step = len(self.REVEAL) + 1
-        self._crown_in()
-        self.update()
-
-    def _crown_in(self):
         self._reveal_timer.stop()
-        if self.crown:
-            self.sound_requested.emit("crown_" + self.crown)
+        last = [k for _t, k in self._cues if k.startswith("crown_")]
+        self._t0, self._wait, self._cues = None, False, []
+        if last:
+            self.sound_requested.emit(last[0])
+        self.update()
 
     def crown_pixmap(self):
         return crown_pixmap(self.crown, self.crown_sheet)
@@ -534,16 +595,32 @@ class ResultsPage(QWidget):
         over = vid is not None or bg is not None
         if over:
             p.fillRect(self.rect(), QColor(18, 18, 19, 140))
-        p.drawPixmap(0, 0, self._still_pixmap(over))
+        still = self._still_pixmap(over)
+        todo = [n for n in self._plan if n != "gauge" and n not in self._inked]
+        done = [n for n in todo if self._u(n) >= 1.0]
+        if done:                        # 出終わった物は、動かない絵に描き込む
+            q = QPainter(still)
+            q.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+            q.translate(ox, oy)
+            q.scale(s, s)
+            for n in done:
+                self._paint_part(q, n, 1.0)
+            q.end()
+            self._inked.update(done)
+        p.drawPixmap(0, 0, still)
         p.translate(ox, oy)
         p.scale(s, s)
+        for n in todo:
+            u = self._u(n)
+            if 0.0 < u < 1.0:
+                self._paint_part(p, n, u)
         self._paint_gauge(p)
         p.end()
 
     def _still_pixmap(self, over):
         """動かない所をまとめて描いた絵(背景の動画の1コマごとに描き直さない)。"""
         dpr = self.devicePixelRatioF()
-        key = (self.width(), self.height(), dpr, over, self._step, self.title_room)
+        key = (self.width(), self.height(), dpr, over, self.title_room)
         if self._still is not None and self._still_key == key:
             return self._still
         s, ox, oy = self._place()
@@ -561,7 +638,7 @@ class ResultsPage(QWidget):
         self._paint_chart(p)
         self._paint_table(p)
         p.end()
-        self._still, self._still_key = pm, key
+        self._still, self._still_key, self._inked = pm, key, set()
         return pm
 
     def _paint_head(self, p):
@@ -600,35 +677,7 @@ class ResultsPage(QWidget):
 
         # スコア(自己ベストを超えたら上に帯)
         sx, sw, sy = x + 24, 440, y + 204
-        done = not self.revealing()
         p.fillRect(QRectF(sx, sy, sw, 170), QColor(24, 24, 25))
-        best = done and self.new_best()
-        if best:
-            p.fillRect(QRectF(sx, sy, sw, 44), look.SELECT)
-            _kantei(p, sx + 16, sy + 22, "ベストスコア更新！", 26, color="#121213")
-            if self.best is not None:
-                _kantei(p, sx + sw - 14, sy + 22, "+" + _fmt(int(v.get("score") or 0) - self.best),
-                        26, color="#121213", align=1)
-        _kantei(p, sx + sw / 2, sy + (107 if best else 85), self._num("score"), 74, 16, align=.5)
-
-        # ランクと王冠
-        if done:
-            sheet = _skin_pm("ScoreRank.png")
-            if self.rank is not None and sheet is not None:
-                p.drawPixmap(QRectF(sx + 20, sy + 196, 190, 163), sheet,
-                             QRectF(0, self.rank * 120, 140, 120))
-            elif self.rank is not None:
-                _kantei(p, sx + 115, sy + 278, RANKS[self.rank][0], 110, 16,
-                        RANKS[self.rank][1], .5)
-            cr = QRectF(sx + 236, sy + 201, 178, 162)
-            pm = self.crown_pixmap()
-            if pm is not None:
-                p.drawPixmap(cr, pm, QRectF(pm.rect()))
-            elif self.crown:
-                draw_crown_fallback(p, cr, self.crown)
-            elif v:
-                draw_crown_outline(p, cr, 1.6)
-
         # 良・可・不可・連打数・最大コンボ数
         nx, nw, high = x + 490, r.width() - 490 - 24, 74
         for i, (key, _text, _c) in enumerate(LABELS):
@@ -636,12 +685,84 @@ class ResultsPage(QWidget):
             p.fillRect(QRectF(nx, ny, nw, high), QColor(62, 62, 63) if i % 2 == 0
                        else QColor(50, 50, 51))
             self._paint_label(p, i, nx + 16, ny + high / 2, 1.62, 0)
-            _kantei(p, nx + nw - 22, ny + high / 2, self._num(key), 46, 12, align=1)
         if self._plate is not None:
             k = min(.95, 440 / self._plate.width(), 150 / self._plate.height())
             h = self._plate.height() * k
             p.drawPixmap(QRectF(sx, r.bottom() - 22 - h, self._plate.width() * k, h), self._plate,
                          QRectF(self._plate.rect()))
+
+    def _paint_part(self, p, name, u):
+        """出てくる部分を1つ。u = 1 なら出終わった絵。"""
+        r, v = self.PANEL, self.values
+        sx, sy, sw = r.left() + 24, r.top() + 204, 440
+        keys = [k for k, _t, _c in LABELS]
+        if name in keys:
+            x, cy = r.right() - 46, sy + keys.index(name) * 74 + 37
+            text = _fmt(v.get(name))
+            half = QFontMetricsF(title_font(46)).horizontalAdvance(text) / 2
+            reveal.pop(p, x - half, cy, u, lambda: _kantei(p, x, cy, text, 46, 12, align=1))
+        elif name == "score":
+            text, cy = _fmt(v.get("score")), sy + (107 if self.new_best() else 85)
+            x = sx + sw / 2 - QFontMetricsF(title_font(74)).horizontalAdvance(text) / 2
+            shown = reveal.rolling(text, u / 0.7, int(u * 24))
+            reveal.pop(p, sx + sw / 2, cy, 1.0 if u < 0.7 else min(1.0, .3 + (u - .7) / .3 * .7),
+                       lambda: _kantei(p, x, cy, shown, 74, 16), .3)
+        elif name == "best":
+            p.save()
+            p.setClipRect(QRectF(sx, sy, sw * reveal.out(u), 44))
+            p.fillRect(QRectF(sx, sy, sw, 44), look.SELECT)
+            _kantei(p, sx + 16, sy + 22, "ベストスコア更新！", 26, color="#121213")
+            if self.best is not None:
+                _kantei(p, sx + sw - 14, sy + 22, "+" + _fmt(int(v.get("score") or 0) - self.best),
+                        26, color="#121213", align=1)
+            if u < 1.0:                 # 光が左から右へ通る
+                p.fillRect(QRectF(sx + sw * reveal.out(u) - 90, sy, 90, 44),
+                           QColor(255, 255, 255, int(230 * (1 - u))))
+            p.restore()
+        elif name == "rank":
+            self._paint_rank(p, QRectF(sx + 20, sy + 196, 190, 163), u)
+        elif name == "crown":
+            self._paint_crown(p, QRectF(sx + 236, sy + 201, 178, 162), u)
+        elif name == "chart":
+            self._paint_bars(p, u)
+        elif name == "table":
+            self._paint_rows(p, u)
+
+    def _paint_rank(self, p, r, u):
+        sheet, c = _skin_pm("ScoreRank.png"), r.center()
+
+        def draw():
+            if sheet is not None:
+                p.drawPixmap(r, sheet, QRectF(0, self.rank * 120, 140, 120))
+            else:
+                _kantei(p, c.x(), c.y(), RANKS[self.rank][0], 110, 16, RANKS[self.rank][1], .5)
+        reveal.burst(p, c.x(), c.y(), 78, (u - reveal.HIT) / (1 - reveal.HIT), RANKS[self.rank][1])
+        reveal.stamp(p, c.x(), c.y(), u, draw)
+
+    def _paint_crown(self, p, r, u):
+        pm, c = self.crown_pixmap(), r.center()
+        if not self.crown:
+            p.save()
+            p.setOpacity(u)
+            if self.values:
+                draw_crown_outline(p, r, 1.6)
+            p.restore()
+            return
+
+        def draw(white=0.0):
+            if pm is None:
+                draw_crown_fallback(p, r, self.crown)
+                return
+            p.drawPixmap(r, pm, QRectF(pm.rect()))
+            if white > 0:
+                p.save()
+                p.setOpacity(white)
+                p.drawPixmap(r, reveal.whiten(pm), QRectF(pm.rect()))
+                p.restore()
+        v = (u - reveal.HIT) / (1 - reveal.HIT)
+        reveal.burst(p, c.x(), c.y(), 86, v, SHINE[self.crown],
+                     {"silver": 0, "gold": 14, "rainbow": 22}[self.crown])
+        reveal.stamp(p, c.x(), c.y(), u, lambda: draw(max(0.0, 1 - v * 3) if 0 <= v < 1 else 0.0))
 
     def _paint_label(self, p, i, x, cy, k, align):
         pm = _label_pm(i)
@@ -655,34 +776,48 @@ class ResultsPage(QWidget):
         """叩いたずれ。左が早い・右が遅い、明るい帯が良の幅。"""
         r = self.CHART
         p.fillRect(r, QColor(36, 36, 37, 238))
-        mid, u, top, base = r.center().x(), 5.0, r.top() + 34, r.top() + 366
-        edge = GOOD_MS * u
+        mid, top, base = r.center().x(), r.top() + 34, r.top() + 366
+        edge = GOOD_MS * 5.0
         p.fillRect(QRectF(mid - edge, top, edge * 2, base - top), QColor(56, 56, 57))
-        t = self.timing if not self.revealing() else None
-        if t is not None:
-            most, n = max(t["bins"]), len(t["bins"]) // 2
-            for i, v in enumerate(t["bins"]):
-                ms = (i - n) * BIN_MS
-                col = QColor(FAST if ms < 0 else LATE)
-                if not -GOOD_MS <= ms < GOOD_MS:
-                    col = col.darker(200)
-                h = 310.0 * v / most if v else 0.0
-                p.fillRect(QRectF(mid + ms * u + 2, base - max(h, 3.0), BIN_MS * u - 4,
-                                  max(h, 3.0)), col)
         p.setPen(QPen(QColor(235, 235, 236), 2))
         p.drawLine(QPointF(mid, top), QPointF(mid, base))
         p.setPen(QPen(QColor(150, 150, 151), 2, Qt.DashLine))
         for d in (-edge, edge):
             p.drawLine(QPointF(mid + d, top), QPointF(mid + d, base))
         look.text_at(p, r.left() + 30, r.top() + 36, "Analysis", 30, QColor(235, 235, 236))
-        for x, right, name, key, col in ((r.left() + 30, False, "FAST", "fast", FAST),
-                                         (r.right() - 30, True, "LATE", "late", LATE)):
+        for x, right, name, col in ((r.left() + 30, False, "FAST", FAST),
+                                    (r.right() - 30, True, "LATE", LATE)):
             look.text_at(p, x, base + 38, name, 28, col, right=right)
-            if t is not None:
-                look.text_at(p, x, base + 82, str(t[key]), 42, col, right=right)
         look.text_mid(p, mid, base + 38, "Average", 28, QColor(190, 190, 191))
-        if t is not None:
-            look.text_mid(p, mid, base + 82, "%+.1fms" % t["mean"], 42, QColor(235, 235, 236))
+
+    def _paint_bars(self, p, u):
+        """グラフの棒が真ん中から順に伸び、数が濃くなる。"""
+        t = self.timing
+        if t is None:
+            return
+        r = self.CHART
+        mid, k, base = r.center().x(), 5.0, r.top() + 366
+        most, n = max(t["bins"]), len(t["bins"]) // 2
+        for i, v in enumerate(t["bins"]):
+            ms = (i - n) * BIN_MS
+            col = QColor(FAST if ms < 0 else LATE)
+            if not -GOOD_MS <= ms < GOOD_MS:
+                col = col.darker(200)
+            late = abs(i - n + .5) / n * .4
+            h = 310.0 * v / most * reveal.out((u - late) / .6) if v else 0.0
+            p.fillRect(QRectF(mid + ms * k + 2, base - max(h, 3.0), BIN_MS * k - 4,
+                              max(h, 3.0)), col)
+        p.setPen(QPen(QColor(235, 235, 236), 2))        # 棒に隠れた線
+        p.drawLine(QPointF(mid, r.top() + 34), QPointF(mid, base))
+        p.setPen(QPen(QColor(150, 150, 151), 2, Qt.DashLine))
+        for d in (-GOOD_MS * k, GOOD_MS * k):
+            p.drawLine(QPointF(mid + d, r.top() + 34), QPointF(mid + d, base))
+        p.save()
+        p.setOpacity(min(1.0, u * 2))
+        look.text_at(p, r.left() + 30, base + 82, str(t["fast"]), 42, FAST)
+        look.text_at(p, r.right() - 30, base + 82, str(t["late"]), 42, LATE, right=True)
+        look.text_mid(p, mid, base + 82, "%+.1fms" % t["mean"], 42, QColor(235, 235, 236))
+        p.restore()
 
     def _paint_table(self, p):
         r = self.TABLE
@@ -694,20 +829,35 @@ class ResultsPage(QWidget):
             self._paint_label(p, i, cx, r.top() + head / 2 + 2, 1.0, .5)
         high = (r.height() - head) / 3
         for i in range(3):
-            y = r.top() + head + i * high
-            row = self.table[i] if i < len(self.table) and not self.revealing() else None
-            me = row is not None and row[2]
-            p.fillRect(QRectF(x, y, r.width(), high - 4 if i < 2 else high),
-                       look.SELECT if me else QColor(50, 50, 51))
-            if row is None:
-                continue
-            cy, ink = y + high / 2, look.TEXT_ON if me else QColor(230, 230, 231)
-            look.text_at(p, x + 30, cy, _ordinal(row[0]), 34, ink)
-            p.fillRect(QRectF(x + 116, y + 20, 2, high - 44),
-                       QColor(150, 150, 151) if me else QColor(100, 100, 101))
-            _kantei(p, x + 140, cy, _fmt(row[1]["score"]), 46, color=ink.name())
-            for (key, _t, _c), cx in zip(LABELS, cols):
-                look.text_mid(p, cx, cy, str(row[1].get(key, 0)), 36, ink, width=100)
+            p.fillRect(QRectF(x, r.top() + head + i * high, r.width(), high - 4 if i < 2 else high),
+                       QColor(50, 50, 51))
+
+    def _paint_rows(self, p, u):
+        """順位の行が右から1つずつ入る。"""
+        r, head = self.TABLE, 64
+        x, high = r.left(), (r.height() - head) / 3
+        cols = (x + 440, x + 548, x + 650, x + 762)
+        for i, row in enumerate(self.table[:3]):
+            v = reveal.out((u - i * .2) / .6)
+            if v > 0:
+                p.save()
+                p.setClipRect(r)
+                p.setOpacity(v)
+                p.translate(160 * (1 - v), 0)
+                self._paint_row(p, i, row, x, r.top() + head + i * high, high, cols)
+                p.restore()
+
+    def _paint_row(self, p, i, row, x, y, high, cols):
+        r, me = self.TABLE, row[2]
+        p.fillRect(QRectF(x, y, r.width(), high - 4 if i < 2 else high),
+                   look.SELECT if me else QColor(50, 50, 51))
+        cy, ink = y + high / 2, look.TEXT_ON if me else QColor(230, 230, 231)
+        look.text_at(p, x + 30, cy, _ordinal(row[0]), 34, ink)
+        p.fillRect(QRectF(x + 116, y + 20, 2, high - 44),
+                   QColor(150, 150, 151) if me else QColor(100, 100, 101))
+        _kantei(p, x + 140, cy, _fmt(row[1]["score"]), 46, color=ink.name())
+        for (key, _t, _c), cx in zip(LABELS, cols):
+            look.text_mid(p, cx, cy, str(row[1].get(key, 0)), 36, ink, width=100)
 
     # 魂ゲージ。素材の原点は虹のコマ(487x31)に合わせてある。
     GAUGE_K = (960 - 150) / 487.0
@@ -716,8 +866,9 @@ class ResultsPage(QWidget):
     def _paint_gauge(self, p):
         k = self.GAUGE_K
         gx, gy, bd = self.PANEL.left() + 28, self.PANEL.top() + 98, 8
-        ratio = max(0.0, min(1.0, float(self.values.get("gauge_ratio") or 0.0)))
-        cleared = bool(self.values.get("cleared"))
+        grown = self._u("gauge")
+        ratio = max(0.0, min(1.0, float(self.values.get("gauge_ratio") or 0.0))) * grown
+        cleared = bool(self.values.get("cleared")) and grown >= 1.0
         cut, low, w, h = 381 * k, 13 * k, 487 * k, 31 * k
         edge = QPainterPath()
         edge.setFillRule(Qt.WindingFill)
@@ -745,6 +896,9 @@ class ResultsPage(QWidget):
         if full and fire is not None:
             p.drawPixmap(QRectF(sx - 111, sy - 97.5, 225, 196.5), fire,
                          QRectF(self._frame % 8 * 150, 0, 150, 131))
+        flash = (self._clock() - self._t0 - self.GAUGE_S) / .45 if self._t0 is not None else 1.0
+        if cleared:
+            reveal.burst(p, sx, sy, 44, flash, "#ffb43c")
         if soul is not None:
             p.drawPixmap(QRectF(sx - 36, sy - 36, 72, 72), soul,
                          QRectF(37 if cleared else 0, 0, 37, 37))

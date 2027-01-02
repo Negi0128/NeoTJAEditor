@@ -26,6 +26,10 @@ FILES = {
     "error": "Error.ogg",                       # できない操作
     "arrive": "CardSuccess.ogg",                # 配信リクエストが届いた
     "pom": "Result_Pom.ogg",                    # 結果: 数字が出る
+    "gauge": "Result_Gauge.ogg",                # 結果: ゲージが伸びて「ドン」
+    "rank": "RankIn.ogg",                       # 結果: ランク
+    "best": "BestScore.ogg",                    # 結果: ベストスコア更新
+    "fail": "Result_Failed.ogg",                # 結果: クリアできなかった
     "dan_door": "Dan/Section.ogg",              # 段位: ふすまが閉まって開く
     "dan_red": "Dan/Result_Red.ogg",            # 段位の成績: 合格・金合格・不合格の印
     "dan_gold": "Dan/Result_Golden.ogg",
@@ -34,6 +38,8 @@ FILES = {
     "crown_gold": "CrownIn_FullCombo.ogg",
     "crown_rainbow": "CrownIn_DondaFullCombo.ogg",
 }
+#: 頭をとばす秒。ゲージの音は 3.3 秒かけて「ドン」まで上がるので、終わりの 1.2 秒を使う。
+SKIP = {"gauge": 2.1}
 #: 音が無いときの代わり。ここに無いもの(結果・できない操作)は鳴らさない。
 FALLBACK = {"back": "don", "jump": "ka", "swap": "don", "menu": "don"}
 
@@ -85,9 +91,15 @@ class UiSounds:
     def _load(self, eng, kind, path):
         """ミキサーに積む(同じ先へは1回だけ)。"""
         sr = eng.device_sr
+        import numpy as np
         from neotja.mixer_engine import _load_sfx_or_none
         pcm = _load_sfx_or_none(path, sr)
         if pcm is not None:
+            if kind in SKIP:
+                pcm = pcm[int(SKIP[kind] * sr):].copy()
+                n = min(len(pcm), int(0.06 * sr))       # 途中から鳴らすので、頭をならす
+                ramp = np.linspace(0.0, 1.0, n, dtype=pcm.dtype)
+                pcm[:n] *= ramp[:, None] if pcm.ndim > 1 else ramp
             self._secs[kind] = audible_seconds(pcm, sr)
             eng.core.post(("sfx", "ui_" + kind, pcm))
             self._loaded[(id(eng.core), kind)] = (eng.core, sr)     # 積んでから印
