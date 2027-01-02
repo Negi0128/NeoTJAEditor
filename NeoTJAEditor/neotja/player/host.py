@@ -1641,7 +1641,7 @@ class PlayerHost(QWidget):
         pl = None
         if self._pl_session is not None:
             pl = self.library.playlist_store().get(self._pl_session["pid"])
-        core.genre_name = (pl or {}).get("title", "")
+        core.genre_name = (pl or {}).get("title", "") or self.requests.genre(path)
         # 演奏オプションは1曲ずつ遊ぶときだけ(連続再生・判定の調整では素のまま)。
         from neotja.player import play_options
         core.play_options = (play_options.chosen(self.cfg)

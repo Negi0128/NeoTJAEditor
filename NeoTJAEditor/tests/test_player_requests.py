@@ -174,6 +174,8 @@ class RequestTests(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
         rows = self.req.rows()
+        self.assertEqual(self.req.genre(str(self.req.store().path(rows[0]))), "配信リクエスト")
+        self.assertEqual(self.req.genre("C:/other.tja"), "")
         self.host._play_ctx = ("C:/other.tja", "Oni")
         self.host.play_entering.emit()
         self.assertEqual(seen, [])                              # ふつうの曲では出ない

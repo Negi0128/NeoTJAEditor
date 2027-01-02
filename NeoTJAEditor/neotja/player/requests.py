@@ -60,6 +60,11 @@ class Requests(QObject):
         """受付を一度も使っていなければ、フォルダもファイルも作らない。"""
         return self._store is not None or (user_dirs.root() / FOLDER / "受付.sqlite3").is_file()
 
+    def genre(self, path):
+        """届いた譜面のジャンル名。ほかの譜面なら空(ふつうの決め方)。"""
+        root = os.path.normcase(os.path.abspath(user_dirs.root() / FOLDER)) + os.sep
+        return FOLDER if os.path.normcase(os.path.abspath(path)).startswith(root) else ""
+
     # --- 一覧 ------------------------------------------------------------
     def rows(self, history=False, keep=()):
         if not self.has_store():
