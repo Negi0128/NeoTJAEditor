@@ -124,7 +124,7 @@ class RequestTests(unittest.TestCase):
         self.panel.grab()
         self.panel.at = 0
         self.keys(Qt.Key_J, Qt.Key_J)                           # 受付順に戻す
-        self.assertEqual(self.titles(), [])
+        self.assertEqual((self.titles(), self.panel.at), ([], "history"))
         self.panel.at = "history"
         self.keys(Qt.Key_J)
         self.assertEqual(self.titles(), ["A", "B", "C"])        # 番号のとおりの場所へ
@@ -142,6 +142,18 @@ class RequestTests(unittest.TestCase):
         self.host._play_ctx = (self.opened[0], "Oni")
         self.host.play_entering.emit()
         self.assertEqual([r["title"] for r in self.req.rows()], ["B"])
+        self.panel.set_state("off")
+        self.host.toggle_requests()                             # 演奏済みは残り、次の曲を選ぶ
+        self.assertEqual(([(r["title"], r["ran"]) for r in self.panel.rows], self.panel.at),
+                         ([("A", 1), ("B", 0)], 1))
+        self.panel.at = 0
+        self.assertEqual([a[0] for a in self.panel.actions()], ["play", "undo", ""])
+        self.panel.step(1.0)
+        self.panel.grab()
+        self.keys(Qt.Key_J, Qt.Key_K, Qt.Key_J)                 # 未演奏に戻す
+        self.assertEqual([r["title"] for r in self.req.rows()], ["A", "B"])
+        self.host.play_entering.emit()
+        self.panel.drop()
         self.assertFalse(self.req.advance("C:/other.tja"))      # 別の曲の成績では進まない
         self.host.play_entering.emit()                          # もう一度
         self.host._result_ctx = (self.opened[0], "Oni")

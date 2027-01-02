@@ -61,6 +61,9 @@ class Store:
                 db.execute('ALTER TABLE queue ADD COLUMN ticket INTEGER')
             if 'comment' not in {row['name'] for row in db.execute('PRAGMA table_info(queue)')}:
                 db.execute("ALTER TABLE queue ADD COLUMN comment TEXT DEFAULT ''")
+            if 'ran' not in {row['name'] for row in db.execute('PRAGMA table_info(queue)')}:
+                # 1 = 演奏した。played だけなら見送った曲。
+                db.execute('ALTER TABLE queue ADD COLUMN ran INTEGER DEFAULT 0')
             db.execute('CREATE INDEX IF NOT EXISTS by_ticket ON queue(session,ticket)')
 
     @contextlib.contextmanager
@@ -70,14 +73,17 @@ class Store:
             with db:
                 yield db
 
-    def rows(self, history=False):
+    def rows(self, history=False, keep=()):
+        """待っている曲(history なら履歴)。keep の番号の曲は、演奏していても一緒に返す。"""
+        keep = [int(n) for n in keep]
         order = 'played DESC, no DESC' if history else 'priority, no'
-        cond = 'played > 0' if history else 'played = 0'
+        cond = 'played > 0' if history else (
+            'played = 0 OR no IN (%s)' % ','.join(map(str, keep)))
         with self.conn() as db:
             return [dict(r) for r in db.execute(
                 "SELECT queue.*, strftime('%Y/%m/%d %H:%M', stamp,'unixepoch','localtime') received "
                 "FROM queue LEFT JOIN submissions ON submissions.id=queue.folder WHERE "
-                + cond + ' ORDER BY ' + order + ' LIMIT 300')]
+                + cond + ' ORDER BY ' + order + ' LIMIT %d' % (300 + len(keep)))]
 
     def path(self, row):
         if not ID.fullmatch(row['folder']):
@@ -94,8 +100,13 @@ class Store:
             if action == 'done':
                 db.execute('UPDATE queue SET played=? WHERE no=? AND played=0',
                            (int(time.time()*1000), no))
+            elif action == 'ran':
+                db.execute('UPDATE queue SET played=?,ran=1 WHERE no=? AND played=0',
+                           (int(time.time()*1000), no))
+            elif action == 'undo':
+                db.execute('UPDATE queue SET played=0,ran=0 WHERE no=?', (no,))
             elif action == 'restore':
-                db.execute('UPDATE queue SET played=0,priority=0 WHERE no=?', (no,))
+                db.execute('UPDATE queue SET played=0,priority=0,ran=0 WHERE no=?', (no,))
             elif action == 'later':
                 db.execute('UPDATE queue SET priority=(SELECT COALESCE(MAX(priority),0)+1 FROM queue) WHERE no=?', (no,))
             else:

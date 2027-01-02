@@ -35,6 +35,8 @@ class Requests(QObject):
         self._since = 0.0
         #: いま演奏している(し終えた)リクエストの譜面。
         self._active = None
+        #: 起動してから演奏した曲の番号。薄くして、一覧に残しておく。
+        self._ran = set()
         p = self.panel = RequestPanel(host)
         p.sound_requested.connect(host.sounds.play)
         p.start_requested.connect(self.start)
@@ -57,11 +59,11 @@ class Requests(QObject):
         return self._store is not None or (user_dirs.root() / FOLDER / "受付.sqlite3").is_file()
 
     # --- 一覧 ------------------------------------------------------------
-    def rows(self, history=False):
+    def rows(self, history=False, keep=()):
         if not self.has_store():
             return []
         try:
-            return self.store().rows(history)
+            return self.store().rows(history, keep)
         except (OSError, sqlite3.Error):
             self.panel.tell("一覧を読めませんでした。ユーザーデータのフォルダを確認してください。")
             return []
@@ -75,7 +77,7 @@ class Requests(QObject):
             return
         lists = []
         for history in (False, True):
-            rows = self.rows(history)
+            rows = self.rows(history, () if history else self._ran)
             for r in rows:
                 try:
                     r["courses"] = song_lists.song_info(str(self.store().path(r)))["courses"]
@@ -115,6 +117,7 @@ class Requests(QObject):
         except ValueError:
             self._on_failed("")
             return
+        self._since = time.monotonic()  # ここから受付中の時間
         self.refresh()
 
     def _on_failed(self, _why):
@@ -146,6 +149,8 @@ class Requests(QObject):
             return
         try:
             self.store().change(row["no"], action)
+            if action in ("undo", "restore"):
+                self._ran.discard(row["no"])
         except (OSError, sqlite3.Error):
             self.panel.tell("保存できませんでした。空き容量を確認してください。")
         self.refresh()
@@ -165,7 +170,7 @@ class Requests(QObject):
         return path
 
     def play(self, row):
-        """難易度選択を開く。一覧から消えるのは演奏が始まったとき。"""
+        """難易度選択を開く。演奏済みになるのは演奏が始まったとき。"""
         path = self._path(row)
         if path is None:
             return
@@ -178,7 +183,7 @@ class Requests(QObject):
         h._opened_play(path)
 
     def _on_entering(self):
-        """演奏が始まった。待っていた譜面なら、履歴へ移す。"""
+        """演奏が始まった。待っていた譜面なら、演奏済みにする。"""
         h, self._active = self.host, None
         if (not self.has_store() or h._play_ctx is None or h._dan is not None
                 or h._calib is not None or h.playlist_session() is not None):
@@ -190,7 +195,8 @@ class Requests(QObject):
         for r in self.rows():
             try:
                 if _same(str(self.store().path(r)), path):
-                    self.store().change(r["no"], "done")
+                    self.store().change(r["no"], "ran")
+                    self._ran.add(r["no"])
                     break
             except (ValueError, OSError, sqlite3.Error):
                 continue

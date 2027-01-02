@@ -28,6 +28,7 @@ TOP, BOTTOM = 264, 968
 SLIDE_MS, QUICK = 130, 20.0
 ACTIONS = (("play", "遊ぶ", 116), ("later", "最後に回す", 172), ("done", "見送る", 128),
            ("", "戻る", 104))
+AGAIN = (("play", "もう一度遊ぶ", 176), ("undo", "未演奏に戻す", 176), ("", "戻る", 104))
 BACK = (("restore", "受付順に戻す", 220), ("", "戻る", 104))
 
 
@@ -41,7 +42,7 @@ class RequestPanel(QWidget):
     stop_requested = Signal()
     copy_requested = Signal()
     auto_changed = Signal(bool)
-    #: (すること, 行)。play / later / done / restore。
+    #: (すること, 行)。play / later / done / undo / restore。
     row_action = Signal(str, object)
     #: 開くところ(一覧を読み直す)。
     opening = Signal()
@@ -68,7 +69,7 @@ class RequestPanel(QWidget):
         self._timer = QTimer(self)
         self._timer.setTimerType(Qt.PreciseTimer)
         self._timer.timeout.connect(self._on_tick)
-        self._clock = QTimer(self)              # 準備中の時間と、知らせの片付け
+        self._clock = QTimer(self)              # 準備中・受付中の時間と、知らせの片付け
         self._clock.setInterval(500)
         self._clock.timeout.connect(self._on_clock)
         self.hide()
@@ -87,7 +88,7 @@ class RequestPanel(QWidget):
                 (i for i, r in enumerate(self.rows) if r["no"] == was), None)
             if new is None:
                 self.act = None
-                new = min(self.at, len(self.rows) - 1) if self.rows else self.buttons()[0]
+                new = min(self.at, len(self.rows) - 1) if self.rows else self.order()[0]
             self.at = new
         self._go()
 
@@ -126,7 +127,9 @@ class RequestPanel(QWidget):
         return isinstance(self.at, int) and self.at < len(self.rows)
 
     def actions(self):
-        return BACK if self.history else ACTIONS
+        if self.history:
+            return BACK
+        return AGAIN if self._on_row() and self.rows[self.at].get("ran") else ACTIONS
 
     # --- 出し入れ --------------------------------------------------------
     def is_open(self):
@@ -146,7 +149,9 @@ class RequestPanel(QWidget):
         self.show()
         self.raise_()
         self.opening.emit()
-        self.at = 0 if self.rows else self.buttons()[0]
+        # まだ演奏していない最初の曲から。
+        self.at = (next((i for i, r in enumerate(self.rows) if not r.get("ran")), 0)
+                   if self.rows else self.buttons()[0])
         self._settle()
         self._pm = None
         self.setFocus(Qt.OtherFocusReason)
@@ -190,7 +195,7 @@ class RequestPanel(QWidget):
         if self._note and time.monotonic() > self._note_until:
             self._note = ""
             self.update()
-        elif self.state == "wait":
+        elif self.state != "off":
             self.update()
 
     def _targets(self):
@@ -446,6 +451,8 @@ class RequestPanel(QWidget):
         d = self.devicePixelRatioF()
         if self._baked_for != (k, d):
             self._baked, self._baked_for = {}, (k, d)
+        if key[0] == "frame" and key not in self._baked:    # 大きいので1枚だけ持つ
+            self._baked = {n: v for n, v in self._baked.items() if n[0] != "frame"}
         pm = self._baked.get(key)
         if pm is None:
             if len(self._baked) > 120:
@@ -472,13 +479,18 @@ class RequestPanel(QWidget):
         high = self._high()
         note = self._note if time.monotonic() < self._note_until else ""
         at = None if isinstance(self.at, int) else self.at
-        self._bake(p, ("frame", self.state, self.history, self.auto, at, note, len(self.rows),
-                       self._waited() if self.state == "wait" else 0), 700, 0, 1220, high,
+        self._bake(p, ("frame", self.state, self.history, self.auto, at, note, not self.rows), 700, 0, 1220, high,
                    lambda q: (q.translate(-700, 0), self._draw_frame(q, high, note)))
+        if not self.history:
+            left = sum(not r.get("ran") for r in self.rows)
+            self._bake(p, ("head", self.state, left, self._waited() if self.state != "off" else 0),
+                       1350, 0, 540, 92, lambda q: self._draw_state(q, left))
         p.setClipRect(QRectF(700, self._top(), 1220, BOTTOM - self._top()))
         for i, y, h in self._row_spans():
             g = self._grow.get(self.rows[i]["no"], 0.0)
-            self._side(p, y, y + h, 16, look.mix(look.CARD, look.SELECT, g))
+            low, high = ((look.mix(look.BASE, look.CARD, 0.4), look.mix(look.CARD, look.SELECT, 0.72))
+                         if self.rows[i].get("ran") else (look.CARD, look.SELECT))
+            self._side(p, y, y + h, 16, look.mix(low, high, g))
             self._draw_row(p, self.rows[i], y, h, g, i == self.at)
         p.restore()
 
@@ -500,7 +512,7 @@ class RequestPanel(QWidget):
         p.setBrush(EDGE)
         p.drawPolygon(QPolygonF([QPointF(_x(0) - 14, 0), QPointF(_x(0) + 2, 0),
                                  QPointF(_x(high) + 2, high), QPointF(_x(high) - 14, high)]))
-        self._draw_head(p)
+        look.text_at(p, 1065, 48, "履歴" if self.history else "配信リクエスト", 40, WHITE)
         if not self.rows:
             look.text_mid(p, 1405, 560, "履歴はありません" if self.history
                           else "届いた曲はありません", 34, DIM)
@@ -513,55 +525,88 @@ class RequestPanel(QWidget):
             p.setBrush(look.SELECT if on else BOX)
             p.drawRect(r)
             look.text_mid(p, r.center().x(), r.center().y(), names[name],
-                          30 if name == "start" else 27, look.TEXT_ON if on else WHITE)
+                          30, look.TEXT_ON if on else WHITE)
         if note:
             look.text_mid(p, 1400, 988, note, 23, GREEN if self._note_good else GOLD, 920)
 
-    def _draw_head(self, p):
-        look.text_at(p, 1065, 48, "履歴" if self.history else "配信リクエスト", 40, WHITE)
-        if self.history:
-            return
-        n = "待ち %d" % len(self.rows)
-        w = look.text_at(p, 1880, 48, n, 36, WHITE, right=True)
-        text, ink = {"off": ("受付停止中", DIM), "open": ("受付中", GREEN),
-                     "wait": ("準備中 %d:%02d" % divmod(self._waited(), 60),
-                              GOLD)}[self.state]
-        x = 1880 - w - 36
+    def _draw_state(self, p, left):
+        """受付の様子と時間、待っている曲の数(右の端が 530)。"""
+        w = look.text_at(p, 530, 48, "待ち %d" % left, 36, WHITE, right=True)
+        m, s = divmod(self._waited(), 60)
+        t = "%d:%02d:%02d" % (m // 60, m % 60, s) if m >= 60 else "%d:%02d" % (m, s)
+        text, ink = {"off": ("受付停止中", DIM), "open": ("受付中 " + t, WHITE),
+                     "wait": ("準備中 " + t, GOLD)}[self.state]
+        x = 530 - w - 36
         w = look.text_at(p, x, 48, text, 36, ink, right=True)
         if self.state != "off":
             p.setPen(Qt.NoPen)
+            if self.state == "open":    # 録画中のように、赤い丸が1秒ごとに光る
+                ink = look.mix(look.BAND, RED, 0.35 if s % 2 else 1.0)
             p.setBrush(ink)
-            p.drawEllipse(QPointF(x - w - 22, 48), 10, 10)
+            p.drawEllipse(QPointF(x - w - 24, 48), 12, 12)
+
+    @staticmethod
+    def _check(p, cx, cy, r, ink):
+        """演奏済みの印。"""
+        p.setPen(QPen(ink, r * 0.34, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(Qt.NoBrush)
+        p.drawPolyline(QPolygonF([QPointF(cx - r * 0.75, cy + r * 0.05),
+                                  QPointF(cx - r * 0.2, cy + r * 0.58),
+                                  QPointF(cx + r * 0.8, cy - r * 0.55)]))
+
+    @staticmethod
+    def _who(p, x, cy, name, px, ink, room):
+        """人のマークと、送った人の名前。右の端を返す。"""
+        r = px * 0.5
+        p.setPen(Qt.NoPen)
+        p.setBrush(ink)
+        p.drawEllipse(QPointF(x + r, cy - r * 0.48), r * 0.5, r * 0.5)
+        p.drawChord(QRectF(x + r * 0.1, cy + r * 0.2, r * 1.8, r * 1.6), 0, 180 * 16)
+        x += r * 2 + px * 0.3
+        # 長い名前は、まず字を縮める。
+        size = look.fit_text(name, look.ui_font, px, room, px * 1.25, keep=0.0, floor=px * 0.6)[0]
+        return x + look.text_at(p, x, cy, name, size, ink, room)
 
     def _draw_row(self, p, r, y, h, g, on):
         x, no = _x(y + h) + 56, str(r.get("ticket") or r["no"])
         talk, full = r.get("comment") or "", self._full(r)
-        key = (r["no"], r["title"], r["sender"], no, talk)
+        ran = bool(r.get("ran"))
+        key = (r["no"], r["title"], r["sender"], no, talk, ran)
         if g < 0.5:                     # 普段の行
             p.setOpacity(1.0 - 2.0 * g)
 
             def small(q):
+                if ran:                 # 演奏済み: 薄くして、右の端に印
+                    self._check(q, right - 24, LOW / 2, 17, GREEN)
+                    q.setOpacity(0.45)
                 look.text_mid(q, 50, LOW / 2, no, 46, BLUE, 100)
-                self._title(q, 130, 30, r["title"], 36, WHITE, 740)
-                w = look.text_at(q, 132, 61, r["sender"], 23, NAME, 300)
+                self._title(q, 130, 30, r["title"], 36, WHITE, 690 if ran else 740)
+                end = self._who(q, 132, 61, r["sender"], 23, NAME, 300)
                 if talk:
-                    look.text_at(q, 132 + w + 22, 61, talk, 21, DIM, 720 - w)
+                    look.text_at(q, end + 22, 61, talk, 21, DIM, (800 if ran else 850) - end)
+            right = int(1880 - _x(y + LOW) - 56)
+            if ran:                     # 印の場所は高さで変わる
+                key += (right,)
             self._bake(p, ("low",) + key, x, y + (h - LOW) / 2, 900, LOW, small)
         elif g > 0.5:                   # 選んだ行
             p.setOpacity(2.0 * g - 1.0)
             p.fillRect(QRectF(1912, y, 8, h), RED)
             act = self.act if on else None
 
-            room = 150 if act is not None or len(r["courses"]) > 3 else 300
+            room = 130 if len(r["courses"]) > 3 else 260
+            if act is not None:         # 名前は、することの手前まで
+                room = int(self._action_rects(0, HIGH)[0].left() - x - 190)
 
             def big(q):
+                if ran:
+                    q.setOpacity(0.72)
                 look.text_mid(q, 50, full / 2, no, 104, RED, 116)
-                self._title(q, 130, 50, r["title"], 54, look.TEXT_ON, 700)
+                self._title(q, 130, 50, r["title"], 54, look.TEXT_ON, 660 if ran else 700)
                 if talk:
                     size, lines = look.fit_text(talk, look.ui_font, 28, 700, 62, keep=0.8)
                     look.draw_lines(q, 132, 117 - len(lines) * size * look.LINE / 2, lines, size,
                                     look.ui_font, QColor(70, 70, 71))
-                look.text_at(q, 132, full - 43, r["sender"], 32, look.TEXT_ON, room)
+                self._who(q, 132, full - 43, r["sender"], 32, look.TEXT_ON, room)
 
             def side(q):                # 右の端(1880)が絵の 1000
                 if act is None:
@@ -571,8 +616,9 @@ class RequestPanel(QWidget):
             top = y + (h - full) / 2
             self._bake(p, ("high", room) + key, x, top, 850, full, big)
             self._bake(p, ("side", act, self.history, tuple(r["courses"])), 880, top + full - HIGH,
-                       1030,
-                       HIGH, side)
+                       1030, HIGH, side)
+            if ran:
+                self._check(p, 1852, top + 50, 24, QColor(22, 120, 66))
         p.setOpacity(1.0)
 
     @staticmethod
